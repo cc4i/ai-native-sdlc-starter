@@ -110,6 +110,8 @@ Detailed operational guides, scalability patterns, and complete file anatomy:
 - 📖 **[Developer & Team Onboarding Guide](ONBOARDING.md)**: Role-by-role practical workflows, prompt recipes, and complete repository anatomy.
 - 🦖 **[End-to-End Walkthrough: Dinosaur Runner Case Study](ONBOARDING.md#4-end-to-end-walkthrough-the-dinosaur-runner-case-study)**: Real-world walkthrough showing greenfield build, feature expansion, bug fixing (reproducing test first), and telemetry remediation.
 - 🧠 **[Codebase Intelligence & Scalability Guide](docs/architecture/SCALING_AND_CODEGRAPH.md)**: Integrating CodeGraph (`colbymchenry/codegraph`) to eliminate context bloat on large codebases.
+- 🗺️ **[Living Feature Map](docs/FEATURE-MAP.md)** & **[Generated Artifact Index](docs/INDEX.md)**: Surface-diff tracking (`scripts/check_feature_map.py`) and zero-conflict YAML initiative index (`scripts/generate_docs_index.py`).
+- 🧭 **[Lessons](docs/references/lessons.md)** & **[Operational Recipes](docs/references/operational-recipes.md)**: Post-mortems, `.env.example` parity tests, concurrent test-DB `flock` locking, and offline CI credential isolation.
 - 🚀 **[Release Management & Governance](docs/RELEASES.md)**: Semantic versioning, verification checklists, and release automation.
 - 🛡️ **[Code Review Policy (REVIEW.md)](REVIEW.md)**: PR review severity ladder (Blocker/Important/Nit) and human governance rules.
 
@@ -145,9 +147,10 @@ Detailed operational guides, scalability patterns, and complete file anatomy:
 ### 4. Stage 4: Test (Feedback Loop & Continuous Evals)
 * **Goal**: Give the agent a deterministic way to verify its own work before a human reviews it.
 * **How to run**:
-  1. Run `make verify` (or `./scripts/verify.sh`). The agent fixes any lint or test failures automatically (33 tests pass in <0.3s).
-  2. For bug fixes: write the failing test first, commit it, then instruct the agent to make it pass without modifying the test.
-  3. Run continuous evals via `make eval` to verify that prompt and skill modifications do not cause regressions.
+  1. Run `make verify` (or `./scripts/verify.sh`). Runs YAML docs-chain checks (`scripts/check_docs_chain.py`), index freshness (`scripts/generate_docs_index.py`), directive drift checks (`scripts/check_agents_md.py`), Python layer boundaries (`scripts/check_boundaries.py`), feature-map checks (`scripts/check_feature_map.py`), `ruff`, and the full test suite.
+  2. For bug fixes: write the failing test first, commit it, then instruct the agent to make it pass without modifying the test (see `.gemini/skills/tdd/SKILL.md`).
+  3. Run continuous evals via `make eval` (automatically enforces SHA-256 dataset locks via `scripts/audit_eval_integrity.py` and planted-mutant grader validation via `scripts/validate_eval_graders.py` when `evals/manifest.json` is present).
+  4. Optional Tier 3 live verification gate: configure `live-suites.json` from `docs/templates/live-suites.template.json` and run `scripts/verify_live_receipt.py` alongside `enable_live_receipt_gate` in `sdlc-guard.json`.
 
 ### 5. Stage 5: Deploy (Automated PR Review & Merge Gate)
 * **Goal**: Multi-perspective AI code review on PR diffs; human code owner makes the release decision.
@@ -192,11 +195,14 @@ Detailed operational guides, scalability patterns, and complete file anatomy:
 ## ⚡ Quick Start for New Projects
 
 ### Option A: Zero-Clone One-Liner Bootstrap (Fastest)
-You do **not** even need to clone this repository. You can bootstrap any new or existing directory directly using the standalone bootstrap script:
+You do **not** even need to clone this repository. You can bootstrap any new or existing directory directly using the standalone bootstrap script (installs Tiers 1–2 by default; add `--with-live-gate` and/or `--with-eval-integrity` for Tier 3 addons):
 
 ```bash
-# 1. Run bootstrap in a new or existing project folder:
+# 1. Default Tiers 1-2 scaffold (hooks, YAML chain, feature map, boundaries, ratchets, recipes):
 curl -fsSL https://raw.githubusercontent.com/cc4i/ai-native-sdlc-starter/main/bootstrap.sh | bash -s -- /path/to/my-new-project --name="My Awesome Service" --stack=python
+
+# 1b. With opt-in Tier 3 addons (cryptographic live receipt gate + eval SHA-256/grader validation):
+curl -fsSL https://raw.githubusercontent.com/cc4i/ai-native-sdlc-starter/main/bootstrap.sh | bash -s -- /path/to/my-new-project --name="My AI Service" --stack=python --with-live-gate --with-eval-integrity
 
 # 2. Enter your new project:
 cd /path/to/my-new-project

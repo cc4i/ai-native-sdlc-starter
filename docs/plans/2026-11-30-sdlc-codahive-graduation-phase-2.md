@@ -1,8 +1,9 @@
 ---
 slug: sdlc-codahive-graduation
 kind: plan
-status: in-progress
+status: shipped
 parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
+shipped: ece1225
 ---
 
 # Plan (Phase 2): Tier 2 Configurable Controls & Operational Recipes
@@ -10,7 +11,7 @@ parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
 **Linked Spec**: [2026-11-30-sdlc-codahive-graduation-design.md](../specs/2026-11-30-sdlc-codahive-graduation-design.md)  
 **Author**: Antigravity Architect  
 **Date**: 2026-11-30  
-**Status**: In Progress  
+**Status**: Shipped (`ece1225`)  
 
 ---
 
@@ -48,30 +49,30 @@ parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
 ## 3. Micro-Stepped Execution Groups
 
 ### Execution Group 1: Feature Map & Config-Driven Surface Diff Gate (TDD)
-- [ ] **Step 1.1 (Red)**: Write `tests/unit/test_check_feature_map.py` covering registry edits, surface directory adds/deletes, test-file exclusions, working-tree uncommitted creation preservation (`A` not downgraded to `M`), native git-trailer waiver parsing (rejecting bare `Feature-map: none` and body code-block examples), case-exact map checks, and exit `1` vs `3` separation. Verify tests fail.
-- [ ] **Step 1.2 (Green)**: Create `sdlc-surface.json`, author initial `docs/FEATURE-MAP.md` stamped against `HEAD`, implement `scripts/check_feature_map.py`, wire `gh pr create` exit-`1` blocking into `scripts/agent_guard.py`, and add shipped-plan `docs/FEATURE-MAP.md` accounting to `scripts/check_docs_chain.py`.
-- [ ] **Step 1.3 (Verify)**: Run `python3 scripts/check_feature_map.py` and `make verify`.
+- [x] **Step 1.1 (Red)**: Write `tests/unit/test_check_feature_map.py` covering registry edits, surface directory adds/deletes, test-file exclusions, working-tree uncommitted creation preservation (`A` not downgraded to `M`), native git-trailer waiver parsing (rejecting bare `Feature-map: none` and body code-block examples), case-exact map checks, and exit `1` vs `3` separation. Verify tests fail.
+- [x] **Step 1.2 (Green)**: Create `sdlc-surface.json`, author initial `docs/FEATURE-MAP.md` stamped against `HEAD`, implement `scripts/check_feature_map.py`, wire `gh pr create` exit-`1` blocking into `scripts/agent_guard.py`, and add shipped-plan `docs/FEATURE-MAP.md` accounting to `scripts/check_docs_chain.py`.
+- [x] **Step 1.3 (Verify)**: Run `python3 scripts/check_feature_map.py` and `make verify`.
 
 ### Execution Group 2: Monotonic `mypy` Ratchet (TDD)
-- [ ] **Step 2.1 (Red)**: Write `tests/unit/test_mypy_ratchet.py` verifying parsing of `file:line: error: msg [code]`, line/message invariance (cache phrasing resilience), new-error failure, count increase detection, and `--update` baseline tightening. Verify tests fail.
-- [ ] **Step 2.2 (Green)**: Implement `scripts/mypy_ratchet.py`.
-- [ ] **Step 2.3 (Verify)**: Run `make verify`.
+- [x] **Step 2.1 (Red)**: Write `tests/unit/test_mypy_ratchet.py` verifying parsing of `file:line: error: msg [code]`, line/message invariance (cache phrasing resilience), new-error failure, count increase detection, and `--update` baseline tightening. Verify tests fail.
+- [x] **Step 2.2 (Green)**: Implement `scripts/mypy_ratchet.py`.
+- [x] **Step 2.3 (Verify)**: Run `make verify`.
 
 ### Execution Group 3: Config-Driven AST Affected Test Runner (TDD)
-- [ ] **Step 3.1 (Red)**: Write `tests/unit/test_check_affected_tests.py` testing `git diff -U0` hunk parsing, Python AST function/class/global extraction, matching `tests/` files referencing changed symbols, and TypeScript reverse-import BFS discovery. Verify tests fail.
-- [ ] **Step 3.2 (Green)**: Implement `scripts/check_affected_tests.py` with default `src/` + `tests/` layout plus optional workspace config support, `--dry-run`, and `--working-tree`.
-- [ ] **Step 3.3 (Verify)**: Run `python3 scripts/check_affected_tests.py --dry-run --working-tree` and `make verify`.
+- [x] **Step 3.1 (Red)**: Write `tests/unit/test_check_affected_tests.py` testing `git diff -U0` hunk parsing, Python AST function/class/global extraction, matching `tests/` files referencing changed symbols, and TypeScript reverse-import BFS discovery. Verify tests fail.
+- [x] **Step 3.2 (Green)**: Implement `scripts/check_affected_tests.py` with default `src/` + `tests/` layout plus optional workspace config support, `--dry-run`, and `--working-tree`.
+- [x] **Step 3.3 (Verify)**: Run `python3 scripts/check_affected_tests.py --dry-run --working-tree` and `make verify`.
 
 ### Execution Group 4: Config-Driven AST Architectural Boundary Ratchet (TDD)
-- [ ] **Step 4.1 (Red)**: Write `tests/unit/test_check_boundaries.py` verifying absolute imports, relative `from ..` imports, forbidden layer crossings, and monotonic allowlist ratcheting. Verify tests fail.
-- [ ] **Step 4.2 (Green)**: Create `boundaries.json` (enforcing clean separation such as `src/tools` not importing `src/cli`) and implement `scripts/check_boundaries.py --check`.
-- [ ] **Step 4.3 (Verify)**: Run `python3 scripts/check_boundaries.py --check` and `make verify`.
+- [x] **Step 4.1 (Red)**: Write `tests/unit/test_check_boundaries.py` verifying absolute imports, relative `from ..` imports, forbidden layer crossings, and monotonic allowlist ratcheting. Verify tests fail.
+- [x] **Step 4.2 (Green)**: Create `boundaries.json` (enforcing clean separation such as `src/tools` not importing `src/cli`) and implement `scripts/check_boundaries.py --check`.
+- [x] **Step 4.3 (Verify)**: Run `python3 scripts/check_boundaries.py --check` and `make verify`.
 
 ### Execution Group 5: Operational Recipes, CI Hardening & Verification
-- [ ] **Step 5.1**: Update `docs/plans/README.md` with the spec-amendment-on-removal rule and hard-pause / feature-map contracts.
-- [ ] **Step 5.2**: Author `docs/references/operational-recipes.md` containing the reusable `.env.example` bidirectional parity test recipe, `flock` test-DB locking helper, and offline CI dummy-key / fake-ADC pattern.
-- [ ] **Step 5.3**: Add `.github/dependabot.yml`, harden `.github/workflows/artifact-integrity.yml` (`concurrency`, `permissions: contents: read`, Tier 2 gates), and wire `check_feature_map.py` + `check_boundaries.py --check` into `scripts/verify.sh` and `Makefile`.
-- [ ] **Step 5.4**: Update `docs/FEATURE-MAP.md` to reflect all Phase 1 and Phase 2 commands/gates, regenerate `docs/INDEX.md`, and run `make verify && make eval`.
+- [x] **Step 5.1**: Update `docs/plans/README.md` with the spec-amendment-on-removal rule and hard-pause / feature-map contracts.
+- [x] **Step 5.2**: Author `docs/references/operational-recipes.md` containing the reusable `.env.example` bidirectional parity test recipe, `flock` test-DB locking helper, and offline CI dummy-key / fake-ADC pattern.
+- [x] **Step 5.3**: Add `.github/dependabot.yml`, harden `.github/workflows/artifact-integrity.yml` (`concurrency`, `permissions: contents: read`, Tier 2 gates), and wire `check_feature_map.py` + `check_boundaries.py --check` into `scripts/verify.sh` and `Makefile`.
+- [x] **Step 5.4**: Update `docs/FEATURE-MAP.md` to reflect all Phase 1 and Phase 2 commands/gates, regenerate `docs/INDEX.md`, and run `make verify && make eval`.
 
 ---
 
@@ -87,7 +88,7 @@ parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Command**: `make verify` and `make eval` exit code 0.
-- [ ] **Gates**: `check_feature_map.py`, `check_boundaries.py --check`, `check_affected_tests.py --dry-run`, and `mypy_ratchet.py` self-tests all pass.
-- [ ] **Feature Map**: `docs/FEATURE-MAP.md` is created, stamped against a valid commit, and passes `check_feature_map.py`.
-- [ ] **Zero Anti-Shortcuts**: No `TODO`, `FIXME`, or stub implementations remain.
+- [x] **Command**: `make verify` and `make eval` exit code 0.
+- [x] **Gates**: `check_feature_map.py`, `check_boundaries.py --check`, `check_affected_tests.py --dry-run`, and `mypy_ratchet.py` self-tests all pass.
+- [x] **Feature Map**: `docs/FEATURE-MAP.md` is created, stamped against a valid commit, and passes `check_feature_map.py`.
+- [x] **Zero Anti-Shortcuts**: No `TODO`, `FIXME`, or stub implementations remain.

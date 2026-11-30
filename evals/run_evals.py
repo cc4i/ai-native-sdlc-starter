@@ -5,6 +5,7 @@ Validates skills, rules, templates, and agent directives against regression test
 """
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -100,8 +101,30 @@ def main():
 
     if failed_count > 0:
         sys.exit(1)
-    else:
-        print("✅ All AI regression evaluations passed successfully.")
+
+    # Optional Tier 3 eval integrity & grader meta-validation when evals/manifest.json exists
+    manifest_file = root_dir / "evals" / "manifest.json"
+    if manifest_file.is_file() and "--skip-integrity" not in sys.argv:
+        for script_rel in (
+            "scripts/audit_eval_integrity.py",
+            "scripts/validate_eval_graders.py",
+        ):
+            script_path = root_dir / script_rel
+            if script_path.is_file():
+                res = subprocess.run(
+                    [sys.executable, str(script_path), "--repo", str(root_dir)],
+                    cwd=root_dir,
+                    capture_output=True,
+                    text=True,
+                )
+                if res.stdout.strip():
+                    print(res.stdout.strip())
+                if res.returncode != 0:
+                    if res.stderr.strip():
+                        print(res.stderr.strip(), file=sys.stderr)
+                    sys.exit(res.returncode)
+
+    print("✅ All AI regression evaluations passed successfully.")
 
 
 if __name__ == "__main__":

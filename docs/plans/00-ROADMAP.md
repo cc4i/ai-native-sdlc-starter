@@ -13,6 +13,11 @@ This roadmap tracks all active and planned milestones for the repository across 
 | **010: Remove Legacy Branding References** | [`specs/010-remove-legacy-branding.md`](../specs/010-remove-legacy-branding.md) | [`plans/010-remove-legacy-branding.md`](010-remove-legacy-branding.md) | COMPLETED | `a5b3d51` | @antigravity |
 | **011: Multi-Agent AI SDLC Expansion (Claude Code, Codex, Cursor, Copilot)** | [`specs/011-multi-agent-sdlc-expansion.md`](../specs/011-multi-agent-sdlc-expansion.md) | [`plans/011-multi-agent-sdlc-expansion.md`](011-multi-agent-sdlc-expansion.md) | COMPLETED | - | @antigravity |
 | **012: DeepSeek Harness (DSH) Native SDLC Support & Local UV Isolation** | [`specs/012-dsh-native-sdlc-support.md`](../specs/012-dsh-native-sdlc-support.md) | [`plans/012-dsh-native-sdlc-support.md`](012-dsh-native-sdlc-support.md) | COMPLETED | - | @dsh-agent |
+| **CodaHive SDLC Graduation (Phase 1: Tier 1 Core Controls)** | [`specs/2026-11-30-sdlc-codahive-graduation-design.md`](../specs/2026-11-30-sdlc-codahive-graduation-design.md) | [`plans/2026-11-30-sdlc-codahive-graduation-phase-1.md`](2026-11-30-sdlc-codahive-graduation-phase-1.md) | COMPLETED | `ed472e2` | @antigravity |
+| **CodaHive SDLC Graduation (Phase 2: Tier 2 Configurable Controls)** | [`specs/2026-11-30-sdlc-codahive-graduation-design.md`](../specs/2026-11-30-sdlc-codahive-graduation-design.md) | [`plans/2026-11-30-sdlc-codahive-graduation-phase-2.md`](2026-11-30-sdlc-codahive-graduation-phase-2.md) | COMPLETED | `ece1225` | @antigravity |
+| **CodaHive SDLC Graduation (Phase 3: Tier 3 Addons & Bootstrap Sync)** | [`specs/2026-11-30-sdlc-codahive-graduation-design.md`](../specs/2026-11-30-sdlc-codahive-graduation-design.md) | [`plans/2026-11-30-sdlc-codahive-graduation-phase-3.md`](2026-11-30-sdlc-codahive-graduation-phase-3.md) | IN_CONSTRUCTION | - | @antigravity |
+
+> All new YAML-front-matter initiatives are also auto-indexed in [`docs/INDEX.md`](../INDEX.md).
 
 ---
 

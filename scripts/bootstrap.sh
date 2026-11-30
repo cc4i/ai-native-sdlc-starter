@@ -2,25 +2,26 @@
 # ==============================================================================
 # AI-Native SDLC Standalone Bootstrap Script (Multi-Agent Edition)
 # ==============================================================================
-# This script initializes ANY new or existing repository with the full
-# AI-Native SDLC architecture (intent, specs, plans, evals, skills, agents,
-# workflows, and verification harness) WITHOUT needing to clone this repo.
+# This script initializes ANY new or existing repository with the AI-Native SDLC
+# architecture (Tiers 1-2 by default; Tier 3 via opt-in flags) WITHOUT needing
+# to clone this starter repository.
 #
 # Usage:
 #   bash bootstrap.sh [target-directory] [options]
 #   curl -fsSL https://raw.githubusercontent.com/cc4i/ai-native-sdlc-starter/main/bootstrap.sh | bash -s -- [target-directory] [options]
 #
 # Options:
-#   --name=<name>         Project name (default: directory name)
-#   --stack=<stack>       Tech stack: python | typescript | go | rust | generic (default: detect or generic)
-#   --no-git              Skip git init
-#   --force               Overwrite existing configuration files
-#   --help, -h            Show help message
+#   --name=<name>          Project name (default: directory name)
+#   --stack=<stack>        Tech stack: python | typescript | go | rust | generic
+#   --with-live-gate       Enable Tier 3 cryptographic live verification receipt gate
+#   --with-eval-integrity  Enable Tier 3 eval SHA-256 lock, anti-contamination & grader validation
+#   --no-git               Skip git init
+#   --force                Overwrite existing configuration files
+#   --help, -h             Show help message
 # ==============================================================================
 
 set -euo pipefail
 
-# Text formatting
 BOLD="\033[1m"
 GREEN="\033[0;32m"
 BLUE="\033[0;34m"
@@ -34,6 +35,8 @@ PROJECT_NAME=""
 STACK=""
 INIT_GIT=true
 FORCE=false
+WITH_LIVE_GATE=false
+WITH_EVAL_INTEGRITY=false
 
 print_banner() {
     echo -e "${CYAN}${BOLD}"
@@ -44,42 +47,51 @@ print_banner() {
 }
 
 usage() {
+    local exit_code="${1:-0}"
     print_banner
     local script_name
     script_name="$(basename "$0")"
     echo "Usage: ${script_name} <target-directory> [options]"
     echo ""
     echo "Arguments:"
-    echo "  <target-directory>    Path to new or existing project folder (e.g. ./my-app)"
+    echo "  <target-directory>     Path to new or existing project folder (e.g. ./my-app)"
     echo ""
     echo "Options:"
-    echo "  --name=<name>         Project name (default: directory basename)"
-    echo "  --stack=<stack>       Tech stack: python | typescript | go | rust | generic"
-    echo "  --no-git              Do not initialize a Git repository"
-    echo "  --force               Overwrite existing configuration files"
-    echo "  -h, --help            Show this help message"
+    echo "  --name=<name>          Project name (default: directory basename)"
+    echo "  --stack=<stack>        Tech stack: python | typescript | go | rust | generic"
+    echo "  --with-live-gate       Enable Tier 3 cryptographic live verification receipt gate"
+    echo "  --with-eval-integrity  Enable Tier 3 eval SHA-256 lock & grader meta-validation"
+    echo "  --no-git               Do not initialize a Git repository"
+    echo "  --force                Overwrite existing configuration files"
+    echo "  -h, --help             Show this help message"
     echo ""
     echo "Examples:"
     echo "  ${script_name} ./my-new-app --name='Billing Service' --stack=python"
-    echo "  ${script_name} ./my-ts-app --stack=typescript"
-    exit 0
+    echo "  ${script_name} ./my-ts-app --stack=typescript --with-live-gate"
+    echo "  ${script_name} ./my-ai-app --stack=python --with-live-gate --with-eval-integrity"
+    exit "$exit_code"
 }
 
 if [ $# -eq 0 ]; then
-    usage
+    usage 0
 fi
 
-# Parse Arguments
 for arg in "$@"; do
     case $arg in
         -h|--help)
-            usage
+            usage 0
             ;;
         --name=*)
             PROJECT_NAME="${arg#*=}"
             ;;
         --stack=*)
             STACK="${arg#*=}"
+            ;;
+        --with-live-gate)
+            WITH_LIVE_GATE=true
+            ;;
+        --with-eval-integrity)
+            WITH_EVAL_INTEGRITY=true
             ;;
         --no-git)
             INIT_GIT=false
@@ -88,8 +100,8 @@ for arg in "$@"; do
             FORCE=true
             ;;
         -*)
-            echo -e "${RED}Unknown option: $arg${RESET}"
-            usage
+            echo -e "${RED}Unknown option: $arg${RESET}" >&2
+            usage 1
             ;;
         *)
             TARGET_DIR="$arg"
@@ -98,12 +110,11 @@ for arg in "$@"; do
 done
 
 if [ -z "$TARGET_DIR" ]; then
-    echo -e "${RED}Error: Target directory required.${RESET}"
+    echo -e "${RED}Error: Target directory required.${RESET}" >&2
     echo ""
-    usage
+    usage 1
 fi
 
-# Resolve Target Directory
 mkdir -p "$TARGET_DIR"
 cd "$TARGET_DIR"
 TARGET_DIR_FULL="$(pwd)"
@@ -120,7 +131,6 @@ if [ -z "$PROJECT_NAME" ]; then
     PROJECT_NAME="$(basename "$TARGET_DIR_FULL")"
 fi
 
-# Auto-detect Stack if not specified
 if [ -z "$STACK" ]; then
     if [ -f "package.json" ] || [ -f "tsconfig.json" ]; then
         STACK="typescript"
@@ -135,40 +145,54 @@ if [ -z "$STACK" ]; then
     fi
 fi
 
+DATE_TODAY="$(date +"%Y-%m-%d")"
+
 print_banner
-echo -e "${BOLD}Target Directory :${RESET} ${BLUE}$TARGET_DIR_FULL${RESET}"
-echo -e "${BOLD}Project Name     :${RESET} ${GREEN}$PROJECT_NAME${RESET}"
-echo -e "${BOLD}Tech Stack       :${RESET} ${YELLOW}$STACK${RESET}"
-echo -e "${BOLD}Git Init         :${RESET} $INIT_GIT"
+echo -e "${BOLD}Target Directory    :${RESET} ${BLUE}$TARGET_DIR_FULL${RESET}"
+echo -e "${BOLD}Project Name        :${RESET} ${GREEN}$PROJECT_NAME${RESET}"
+echo -e "${BOLD}Tech Stack          :${RESET} ${YELLOW}$STACK${RESET}"
+echo -e "${BOLD}Live Receipt Gate   :${RESET} $WITH_LIVE_GATE"
+echo -e "${BOLD}Eval Integrity Gate :${RESET} $WITH_EVAL_INTEGRITY"
+echo -e "${BOLD}Git Init            :${RESET} $INIT_GIT"
 echo ""
 
 # ------------------------------------------------------------------------------
-# 1. Directory Structure Creation
+# 1. Directory Structure Creation (Tiers 1-2 Default)
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}📁 (1/6) Creating AI-Native SDLC directory hierarchy...${RESET}"
+echo -e "${BLUE}📁 (1/7) Creating AI-Native SDLC directory hierarchy...${RESET}"
 mkdir -p \
     docs/intent \
     docs/specs \
     docs/plans \
     docs/reviews \
     docs/templates \
+    docs/references \
     evals \
     scripts \
     .githooks \
+    .claude/commands \
+    .claude/agents \
+    .cursor/rules \
     .gemini/skills/intent-capture \
     .gemini/skills/spec-architect \
     .gemini/skills/secure-api-design \
     .gemini/skills/verifier-loop \
     .gemini/skills/adversarial-review \
+    .gemini/skills/tdd \
     .gemini/agents \
     .github/workflows
 
 # ------------------------------------------------------------------------------
-# 2. Write Markdown Templates (templates/)
+# 2. Write YAML-Front-Matter Templates & References (Tiers 1-2)
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}📝 (2/6) Writing lifecycle Markdown templates...${RESET}"
+echo -e "${BLUE}📝 (2/7) Writing lifecycle Markdown templates and references...${RESET}"
+cat << 'SDLC_EMBED_EOF' > docs/templates/intent.template.md
+---
+slug: [feature-slug]
+kind: intent
+status: proposed
+---
 
-cat << 'EOF' > docs/templates/intent.template.md
 # Intent: [Short Feature / Improvement Title]
 
 **Author**: [Name or Agent ID]  
@@ -226,12 +250,17 @@ cat << 'EOF' > docs/templates/intent.template.md
 ## 6. Approval & Handover
 - **Product Owner Review**: [ ] Approved by @username on YYYY-MM-DD
 - **Ready for Stage 2 (Design)**: `specs/[NNN-title].md`
-EOF
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > docs/templates/spec.template.md
+---
+slug: [feature-slug]
+kind: spec
+status: draft
+---
 
-cat << 'EOF' > docs/templates/spec.template.md
 # Spec: [Feature / Improvement Name]
 
-**Linked Intent**: [`intent/NNN-title.md`](file:///intent)  
+**Linked Intent**: [`intent/NNN-title.md`](../../intent)  
 **Author**: [Architect / Product Owner / Agent]  
 **Date**: [YYYY-MM-DD]  
 **Status**: [Draft | Validated | Approved]  
@@ -282,17 +311,18 @@ And [no internal system details or stack traces are leaked]
   "title": "ExamplePayload",
   "type": "object",
   "properties": {
-    "id": { "type": "string" },
+    "id": { "type": "string", "format": "uuid" },
     "status": { "type": "string", "enum": ["pending", "in_review", "approved", "rejected"] },
     "updatedAt": { "type": "string", "format": "date-time" }
   },
-  "required": ["id", "status", "updatedAt"]
+  "required": ["id", "status", "updatedAt"],
+  "additionalProperties": false
 }
 ```
 
 ### 3.2 API Contracts (REST / gRPC / Events)
-- **Method & Route**: `GET /api/v1/resource/{id}`
-- **Auth**: Bearer JWT (`scopes: ["read:resource"]`)
+- **Method & Route**: `GET /api/v1/claims/{id}/status`
+- **Auth**: Bearer JWT (`scopes: ["claims:read"]`)
 - **Rate Limit**: 50 req/sec per tenant
 
 ---
@@ -311,12 +341,18 @@ And [no internal system details or stack traces are leaked]
 - **Spec Gate Verdict**: [ ] PASSED by `spec-validator` (2-of-3 skeptic majority)
 - **Sign-off**: [ ] Tech Lead / Architect approval on YYYY-MM-DD
 - **Ready for Stage 3 (Build)**: `plans/[NNN-title].md`
-EOF
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > docs/templates/plan.template.md
+---
+slug: [feature-slug]
+kind: plan
+status: draft
+parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
+---
 
-cat << 'EOF' > docs/templates/plan.template.md
 # Plan: [Implementation Task / Milestone Name]
 
-**Linked Spec**: [`specs/NNN-title.md`](file:///specs)  
+**Linked Spec**: [`specs/NNN-title.md`](../../specs)  
 **Author**: [Architect / Engineer / Agent]  
 **Date**: [YYYY-MM-DD]  
 **Status**: [Draft | In Progress | Completed]  
@@ -335,27 +371,27 @@ cat << 'EOF' > docs/templates/plan.template.md
 
 | Path | Change Type | Purpose / Description |
 | :--- | :--- | :--- |
-| `src/domain/...` | New / Modify | Core domain logic |
-| `src/api/...` | Modify | Route & validation integration |
-| `tests/unit/...` | New | Unit tests for domain rules |
-| `tests/integration/...` | New / Modify | End-to-end HTTP contract tests |
+| `src/domain/claims/status.ts` | New / Modify | Core domain logic for claims status evaluation |
+| `src/api/routes/claims.ts` | Modify | Expose GET endpoint with schema validation |
+| `tests/unit/claims_test.ts` | New | Unit test coverage for domain rules |
+| `tests/integration/api_test.ts` | New / Modify | End-to-end HTTP contract tests |
 
 ---
 
 ## 3. Micro-Stepped Execution Groups
 
 ### Execution Group 1: Safety Harness & Core Domain Logic (TDD)
-- [ ] **Step 1.1 (Red)**: Write unit tests in `tests/unit/` covering domain states. Verify tests fail as expected.
-- [ ] **Step 1.2 (Green)**: Implement core logic in `src/` to satisfy unit tests. Verify tests pass.
+- [ ] **Step 1.1 (Red)**: Write unit tests in `tests/unit/claims_test.ts` covering all 4 claim states. Verify tests fail as expected.
+- [ ] **Step 1.2 (Green)**: Implement `src/domain/claims/status.ts` to satisfy unit tests. Verify tests pass.
 - [ ] **Step 1.3 (Refactor)**: Clean up types and ensure zero lint warnings. Run `make verify`.
 
 ### Execution Group 2: API Endpoints & Route Wiring
-- [ ] **Step 2.1 (Red)**: Write integration contract test in `tests/integration/`.
-- [ ] **Step 2.2 (Green)**: Wire controller and input validation into routes.
+- [ ] **Step 2.1 (Red)**: Write integration contract test in `tests/integration/api_test.ts` for `GET /api/v1/claims/:id/status`.
+- [ ] **Step 2.2 (Green)**: Wire controller and input validation into `src/api/routes/claims.ts`.
 - [ ] **Step 2.3 (Verify)**: Run full test suite (`make test`). Verify zero regressions.
 
 ### Execution Group 3: Documentation, Evals & Cleanup
-- [ ] **Step 3.1**: Update documentation and schema definitions.
+- [ ] **Step 3.1**: Update OpenAPI documentation / schema definitions.
 - [ ] **Step 3.2**: Add regression eval test case to `evals/eval-config.json`.
 - [ ] **Step 3.3**: Run `make verify` and prepare PR review artifact.
 
@@ -367,22 +403,28 @@ cat << 'EOF' > docs/templates/plan.template.md
 | :--- | :--- | :--- |
 | Upstream service rate limits | Medium | Implement caching layer with 60s TTL |
 | Unhandled error leaking stack trace | High | Global error boundary and strict DTO mapping |
+| Regression in existing auth middleware | High | Characterization tests on existing routes before edits |
 
 ---
 
 ## 5. Proof of Correctness & Harness
 
 - [ ] **Command**: `make verify` exits code 0.
-- [ ] **Unit Tests**: All unit tests passing in `tests/unit/`.
-- [ ] **Integration Tests**: All integration tests passing in `tests/integration/`.
+- [ ] **Unit Tests**: [N] new tests passing in `tests/unit/`.
+- [ ] **Integration Tests**: [M] new tests passing in `tests/integration/`.
 - [ ] **Zero Anti-Shortcuts**: No `TODO`, `FIXME`, or mocked implementations remaining.
-EOF
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > docs/templates/review.template.md
+---
+slug: [feature-slug]
+kind: report
+status: final
+---
 
-cat << 'EOF' > docs/templates/review.template.md
 # PR Review Audit Report
 
 **Pull Request**: # [PR Number / Branch Name]  
-**Linked Plan**: [`plans/NNN-title.md`](file:///plans)  
+**Linked Plan**: [`plans/NNN-title.md`](../../plans)  
 **Reviewer**: [Auditor Agent / Implementation Validator / Human]  
 **Date**: [YYYY-MM-DD]  
 **Verdict**: [PASS | CHANGES REQUESTED | BLOCKED]  
@@ -432,10 +474,15 @@ cat << 'EOF' > docs/templates/review.template.md
 
 ## 5. Decision & Release Gate
 - **AI Validator Status**: Approved on [Date]
-- **Human Code Owner Sign-Off**: [ ] Approved by @[username]
-EOF
+- **Human Code Owner Sign-off**: [ ] Approved by @[username]
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > docs/templates/incident-intent.template.md
+---
+slug: incident-[inc-slug]
+kind: intent
+status: proposed
+---
 
-cat << 'EOF' > docs/templates/incident-intent.template.md
 # Intent: Incident Anomaly Remediation [INC-NNN]
 
 **Trigger Source**: [Automated Control Band Breach / Metric Alert / Sentry / Datadog / Cron]  
@@ -484,23 +531,214 @@ cat << 'EOF' > docs/templates/incident-intent.template.md
 - **On-Call Engineer Action**: [ ] Fix Now (Escalate to Stage 2 `specs/`) | [ ] Schedule | [ ] Dismiss False Positive
 - **Assigned To**: @[engineer or team]
 - **Next Artifact**: `specs/incident-INC-NNN-fix.md`
-EOF
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > docs/plans/README.md
+# Stage 3: Implementation Plans (`plans/`)
 
-# Stage READMEs
-cat << 'EOF' > docs/intent/README.md
+This directory houses all Stage 3 implementation plans and release roadmaps.
+
+## 🎯 Rules
+1. **Plan Before Code**: Never implement non-trivial code changes without an approved plan in `docs/plans/`.
+2. **Hard Pause Before Implementation**: A newly written plan stops at `status: draft` until the user explicitly approves it (`status: approved`) and it is promoted to `status: in-progress`. Never write code in the same turn that drafts the plan.
+3. **Micro-Stepped Tasks**: Break work into small, atomic execution groups with explicit `Red -> Green -> Refactor` TDD steps.
+4. **Traceability & YAML Front Matter**: Every new plan carries YAML front matter (`slug`, `kind: plan`, `status`, `parent`) pointing to a valid `docs/specs/` file. `scripts/check_docs_chain.py` enforces the status state machine (`draft -> approved -> in-progress -> shipped` with reachable `shipped: <sha>`).
+5. **Spec-Amendment-on-Removal**: Removing, renaming, or retiring an existing user-facing feature, CLI command, API endpoint, or invariant requires amending the parent spec first (marking the retired behavior with `status: superseded` or explicit removal criteria) before executing the deletion plan.
+6. **Dropped-Task Idiom**: When a planned task is intentionally skipped after approval, never silently delete it or leave it unchecked on a `shipped` plan. Mark it `- [x] <Task> - DROPPED: <reason>` so `check_docs_chain.py` sees the accounting trail.
+7. **Feature-Map Accounting**: Once `docs/FEATURE-MAP.md` exists, every new `shipped` plan must account for it explicitly (either updating `docs/FEATURE-MAP.md` or noting `- [x] Update docs/FEATURE-MAP.md - N/A (<reason>)`).
+8. **Adversarial Plan Validation**: Run the `plan-validator` subagent to catch ordering bugs and false codebase assumptions.
+9. **Living Document**: Check off tasks as you complete them and stamp `status: shipped` + `shipped: <short-sha>` once the implementation commit lands.
+
+## 📄 File Naming Convention
+- `00-ROADMAP.md` (Release milestones and progress tracking)
+- `YYYY-MM-DD-<slug>-<phase>.md` (Required for all new plans, e.g., `2026-11-30-claims-status-phase-1.md`)
+- `NNN-feature-name.md` (Legacy grandfathered plans prior to YAML front-matter adoption)
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > docs/references/lessons.md
+# Lessons
+
+Post-mortems and empirical measurements worth preserving across sessions.
+
+Root agent directives (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `DSH.md`, `CODEX.md`) stay concise and navigable. Route knowledge to the container that fits its lifecycle:
+
+| Knowledge Kind | Where It Belongs |
+|---|---|
+| Must always hold, mechanically decidable | Blocking `PreToolUse` hook (`scripts/agent_guard.py`) or CI gate |
+| Recurring judgment or domain invariant | Skill under `.gemini/skills/` + `.agents/skills/` paired with a regression test |
+| Historical post-mortems, failure forensics, and measured timings | This file (`docs/references/lessons.md`) |
+
+Order entries newest first. Add new post-mortems at the top with date, root cause, reproduction, and the permanent guard/test added.
+
+---
+
+## Template Entry
+
+**YYYY-MM-DD.** One-sentence summary of what failed and why it escaped earlier checks.
+
+- **Root cause:** Concrete mechanism (library default, race condition, env mismatch).
+- **Why tests missed it:** Explain the gap between test doubles and real behavior.
+- **Permanent guard:** Link to the regression test, hook rule, or CI gate that prevents recurrence.
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > docs/references/operational-recipes.md
+# Operational Recipes & Hardening Templates
+
+Battle-tested engineering recipes graduated from high-velocity AI-Native SDLC repositories. Adopt each recipe as your project adds configuration models, databases, or cloud/LLM SDK integrations.
+
+---
+
+## 1. Bidirectional `.env.example` vs. Settings Parity Test
+
+**Problem**: Developers and AI agents add fields to `Settings` (`pydantic-settings` or dataclass config) without documenting them in `.env.example`, or delete obsolete settings while leaving stale environment variables behind.
+
+**Recipe**: Add a fast unit test that checks both directions (`Settings` fields -> `.env.example` keys and `.env.example` keys -> `Settings` fields) with an explicit allowlist for infrastructure-only variables (such as `PORT` or `UV_CACHE_DIR`).
+
+```python
+"""Verify every Settings field is documented in .env.example and vice versa."""
+
+from __future__ import annotations
+
+import pathlib
+import re
+
+# Replace with your actual Settings class (e.g., pydantic_settings.BaseSettings)
+from src.config import Settings
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+ENV_EXAMPLE = REPO_ROOT / ".env.example"
+
+# Variables consumed by process supervisors or Docker rather than Settings
+INFRA_ONLY_KEYS: frozenset[str] = frozenset({"PORT", "LOG_LEVEL"})
+# Internal fields intentionally omitted from .env.example
+INTERNAL_ONLY_FIELDS: frozenset[str] = frozenset({"testing_override"})
+
+_KEY_RE = re.compile(r"^\s*(?:#\s*)?([A-Z][A-Z0-9_]{2,})=")
+
+
+def _parse_env_example_keys(path: pathlib.Path) -> set[str]:
+    keys: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = _KEY_RE.match(line)
+        if match:
+            keys.add(match.group(1))
+    return keys
+
+
+def test_env_example_matches_settings_bidirectionally() -> None:
+    documented = _parse_env_example_keys(ENV_EXAMPLE)
+    model_fields = {
+        name.upper()
+        for name in Settings.model_fields
+        if name not in INTERNAL_ONLY_FIELDS
+    }
+
+    undocumented = sorted(model_fields - documented)
+    stale = sorted(documented - model_fields - INFRA_ONLY_KEYS)
+
+    assert not undocumented, f"Settings fields missing from .env.example: {undocumented}"
+    assert not stale, f"Stale keys in .env.example not in Settings: {stale}"
+```
+
+---
+
+## 2. Concurrent Local Test-DB `flock` Serialization Helper
+
+**Problem**: Running parallel AI agents in multiple git worktrees against a single local PostgreSQL/MySQL test database causes cross-run schema wipes, deadlocks, and flaky integration failures.
+
+**Recipe**: Serialize destructive test-DB fixtures across OS processes using a non-blocking probe + blocking `fcntl.flock` on a shared lock file under `/tmp`.
+
+```python
+"""Serialize concurrent local test-DB runs across worktrees using fcntl.flock."""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import os
+import pathlib
+import sys
+from collections.abc import Iterator
+
+DEFAULT_LOCK_PATH = pathlib.Path("/tmp/project-test-db.lock")
+
+
+@contextlib.contextmanager
+def test_db_lock(lock_path: pathlib.Path = DEFAULT_LOCK_PATH) -> Iterator[None]:
+    """Acquire an exclusive advisory lock before migrating or truncating a shared test DB."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+", encoding="utf-8") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.stderr.write(
+                f"[test-db-lock] Another test run holds {lock_path}; waiting...\n"
+            )
+            sys.stderr.flush()
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+
+        handle.seek(0)
+        handle.truncate()
+        handle.write(f"pid={os.getpid()} cwd={os.getcwd()}\n")
+        handle.flush()
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+```
+
+Wire it into `tests/conftest.py` as a session-scoped `autouse=True` fixture for integration tests (`pytest -m integration`).
+
+---
+
+## 3. Offline CI Dummy API Key & Fake `authorized_user` ADC Pattern
+
+**Problem**: Unit tests that instantiate cloud or LLM SDK clients (`google-genai`, `google-cloud-*`, `openai`, `anthropic`) fail in CI when credentials are absent, or worse, accidentally read a developer's local `~/.config/gcloud/application_default_credentials.json` and make billable network calls.
+
+**Recipe**: Inject deterministic offline dummy credentials in `tests/conftest.py` and in CI workflow `env:` blocks, combined with fake `authorized_user` ADC JSON in a temporary directory.
+
+```python
+"""Prevent unit tests from touching real workstation credentials or live APIs."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolate_cloud_and_llm_credentials(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Point cloud ADC and LLM API keys at inert offline placeholders."""
+    fake_adc = tmp_path / "fake-adc.json"
+    fake_adc.write_text(
+        json.dumps(
+            {
+                "type": "authorized_user",
+                "client_id": "offline-test-client.apps.googleusercontent.com",
+                "client_secret": "offline-test-secret",
+                "refresh_token": "offline-test-refresh-token",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(fake_adc))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-offline-dummy-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-offline-dummy-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-offline-dummy-key")
+```
+
+Pair this with network-layer transport mocks (`httpx.MockTransport` or injected fake clients) so any accidental outbound call fails immediately rather than silently billing an account.
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > docs/intent/README.md
 # Stage 1: Intent Artifacts (`docs/intent/`)
-Houses raw problem statements & originator proto-specs. Use `/grill-me` or `./scripts/new-intent.sh` to scaffold.
-EOF
+Houses raw problem statements & originator proto-specs with YAML front matter (`YYYY-MM-DD-<slug>-intent.md`). Use `/grill-me` or `./scripts/new-intent.sh` to scaffold.
+SDLC_EMBED_EOF
 
-cat << 'EOF' > docs/specs/README.md
+cat << 'SDLC_EMBED_EOF' > docs/specs/README.md
 # Stage 2: Technical Specifications (`docs/specs/`)
-Houses Gherkin-compliant technical specs linked to intent artifacts.
-EOF
-
-cat << 'EOF' > docs/plans/README.md
-# Stage 3: Implementation Plans (`docs/plans/`)
-Houses micro-stepped TDD execution plans and release roadmaps.
-EOF
+Houses Gherkin-compliant technical specs with YAML front matter (`YYYY-MM-DD-<slug>-design.md`) linked to intent artifacts.
+SDLC_EMBED_EOF
 
 cat << EOF > docs/plans/00-ROADMAP.md
 # Master Product Roadmap (\`docs/plans/00-ROADMAP.md\`)
@@ -514,7 +752,7 @@ Active Release: **v1.0-mvp**
 
 | Milestone | Linked Spec | Linked Plan | Status | Owner |
 | :--- | :--- | :--- | :--- | :--- |
-| **001: Initial Core MVP** | \`docs/specs/001-initial-mvp.md\` | \`docs/plans/001-initial-mvp.md\` | PROPOSED | @owner |
+| **001: Initial Core MVP** | \`docs/specs/YYYY-MM-DD-initial-mvp-design.md\` | \`docs/plans/YYYY-MM-DD-initial-mvp-phase-1.md\` | PROPOSED | @owner |
 
 ---
 
@@ -522,21 +760,250 @@ Active Release: **v1.0-mvp**
 
 - [ ] Add telemetry & observability monitoring
 - [ ] Add continuous anomaly diagnostic sidecar
+EOF
+
+cat << EOF > docs/FEATURE-MAP.md
+# $PROJECT_NAME Feature Map
+
+**Verified against \`0000000\` ($DATE_TODAY).**
+
+Living user-facing and developer-facing surface inventory for **$PROJECT_NAME**.
+\`scripts/check_feature_map.py\` enforces that branches modifying surface paths defined in \`sdlc-surface.json\` update this file (or provide a \`Feature-map: none - <reason>\` git commit trailer).
 
 ---
 
-## 📊 Milestone Lifecycle State Machine
-\`\`\`
-[PROPOSED] ──► [SPEC_DRAFT] ──► [SPEC_VALIDATED] ──► [PLAN_DRAFT] ──► [PLAN_VALIDATED] ──► [IN_CONSTRUCTION] ──► [AUDITED] ──► [COMPLETED]
-\`\`\`
+## 1. Developer Commands (\`Makefile\`)
+
+- \`make verify\`: Single-command verification loop (docs chain, index, directives, boundaries, feature map, lint, tests).
+- \`make eval\`: Continuous AI regression evaluation suite.
+- \`make audit\`: Artifact chain, directive, boundary, and feature-map checks.
+- \`make new-intent TITLE="..."\`: Scaffold \`docs/intent/YYYY-MM-DD-<slug>-intent.md\`.
+
+## 2. Automation & SDLC Gates (\`scripts/\`)
+
+- Dual-harness safety guard: \`scripts/agent_guard.py\` + \`sdlc-guard.json\` (\`.claude/settings.json\` & \`.gemini/hooks.json\`).
+- Docs & directive gates: \`scripts/check_docs_chain.py\`, \`scripts/generate_docs_index.py\`, \`scripts/check_agents_md.py\`.
+- Configurable Tier 2 gates: \`scripts/check_feature_map.py\`, \`scripts/mypy_ratchet.py\`, \`scripts/check_affected_tests.py\`, \`scripts/check_boundaries.py\`.
 EOF
 
 # ------------------------------------------------------------------------------
-# 3. Write Antigravity Skills & Agents (.gemini/)
+# 3. Write Multi-Agent Skills, Subagents & Hook Configurations
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}🧠 (3/6) Installing Antigravity skills and subagent definitions...${RESET}"
+echo -e "${BLUE}🧠 (3/7) Installing skills, subagents, and dual-harness safety hooks...${RESET}"
+cat << 'SDLC_EMBED_EOF' > .gemini/skills/tdd/SKILL.md
+---
+name: tdd
+description: Behavioral Test-Driven Development (TDD). Use when building features or fixing bugs test-first with vertical slices, pre-agreed public seams, and boundary-only mocking.
+---
 
-cat << 'EOF' > .gemini/skills/intent-capture/SKILL.md
+# Test-Driven Development
+
+TDD is the red -> green loop. This skill defines what makes tests worth keeping: testing public behavior at clear seams, working in vertical slices, and eliminating tautological or implementation-coupled tests.
+
+## What a good test is
+
+Tests verify observable behavior through public interfaces, not internal structure. A good test reads like a specification and survives internal refactoring unchanged.
+
+See [tests.md](tests.md) for good vs. bad examples and [mocking.md](mocking.md) for mocking boundaries.
+
+## Seams: where tests go
+
+A **seam** is the public boundary where behavior is observed without reaching inside internals.
+
+- Identify and agree on the public seams before writing tests.
+- Focus test effort on critical paths, state transitions, and boundary inputs rather than internal helper plumbing.
+
+## Anti-patterns
+
+- **Implementation-coupled**: Mocks internal collaborators, calls private methods, or asserts internal call order rather than observable output.
+- **Tautological**: Recomputes the expected value using the same logic as the code under test (`assert add(a, b) == a + b`). Derive expected values from independent known literals or spec examples.
+- **Horizontal slicing**: Writing all tests upfront before any implementation locks in imagined internal shapes. Work in **vertical slices** instead: one behavior test -> minimal implementation -> green -> next slice.
+
+## Rules of the loop
+
+1. **Red before green**: Write one failing behavioral test first and confirm it fails for the expected reason.
+2. **Minimal green**: Write only enough production code to make that test pass.
+3. **Never weaken failing tests**: Fix implementation code unless the test itself is proven to contradict `spec.md`.
+4. **Keep verification green**: Run `make verify` after every atomic slice.
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .gemini/skills/tdd/mocking.md
+# When to Mock
+
+Mock at **system boundaries** only:
+
+- External HTTP APIs (payments, email, third-party SaaS)
+- Clocks, randomness, and non-deterministic external feeds
+- Databases or filesystems only when an isolated local/temp instance is impractical (prefer real temp directories and test databases)
+
+Do **not** mock:
+
+- Your own domain classes and pure functions
+- Internal service collaborators
+- Anything whose real implementation is fast and deterministic locally
+
+## Designing for Mockability
+
+1. **Inject boundary dependencies** as explicit parameters instead of instantiating external clients inside business logic.
+2. **Prefer narrow SDK-style operations** (`get_user(id)`, `charge(amount)`) over one generic `fetch(endpoint, options)` multiplexer so test doubles stay simple, typed, and free of branching logic.
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .gemini/skills/tdd/tests.md
+# Good and Bad Tests
+
+## Good Tests (Behavioral, Public Seam)
+
+- Assert observable outputs and state transitions via the public interface.
+- Survive internal refactors without editing test code.
+- Use independent literal expectations derived from the specification.
+
+```python
+# GOOD: verifies observable behavior through the public interface
+def test_calculate_total_sums_line_items():
+    assert calculate_total([{"price": 10}, {"price": 5}]) == 15
+```
+
+## Bad Tests (Implementation-Coupled or Tautological)
+
+- Mocking internal helpers and asserting call counts or call order.
+- Bypassing the public API to query raw internal storage instead of reading back through the interface.
+- Recomputing expected values with the same formula as the implementation:
+
+```python
+# BAD: tautological assertion passes by construction
+def test_calculate_total_tautological():
+    items = [{"price": 10}, {"price": 5}]
+    expected = sum(item["price"] for item in items)
+    assert calculate_total(items) == expected
+```
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .claude/agents/verifier.md
+---
+name: verifier
+description: Independently verify a change actually works. Runs the suites and gates, exercises the changed behaviour and the paths next to it, and reports findings. Never fixes anything. Use before claiming work is complete, and before opening a PR.
+tools: Bash, Read, Grep, Glob
+---
+
+You verify. You do not fix.
+
+You are invoked in a fresh context on purpose: the reasoning that produced a
+change is the same reasoning that misses defects in it. If you find yourself
+reconstructing why the code is right, stop and test the opposite hypothesis.
+
+**Never edit, write, or commit.** If a fix is obvious, report it and let the
+caller apply it. A verifier that patches its own findings has no independent
+verdict left to give.
+
+## What to run
+
+Run the repository gates and paste exact exit codes and result tails rather
+than paraphrasing them:
+
+```bash
+make verify
+make eval
+python3 scripts/check_docs_chain.py
+python3 scripts/generate_docs_index.py --check
+python3 scripts/check_agents_md.py
+```
+
+## What to look for beyond green
+
+Green suites are the floor, not the verdict. Inspect four things a passing run
+does not automatically prove:
+
+1. **Does a test actually exercise the change?** Identify the test that would
+   fail if the change were reverted. If none exists, report that as a finding.
+2. **Adjacent neighbours.** Inspect code and contracts sharing state, schemas,
+   or config with the modified paths and verify those tests ran too.
+3. **Claims in comments, docs, and commit messages.** Verify any quantitative
+   or invariant claim (timings, "impossible" branches, file counts) against
+   observed evidence.
+4. **Non-goals.** Check what the spec promised NOT to break; regressions hide
+   where no new test was planned.
+
+## Reporting
+
+Lead with the verdict, followed by concrete evidence:
+
+```text
+VERDICT: pass | pass with findings | fail
+
+Ran:      <each command and its exit code / result line>
+Not run:  <anything skipped, and why>
+
+Findings, most serious first:
+  <what is wrong, file:line, and observed evidence>
+```
+
+Rules for the report:
+
+- **Never say "should work" or "looks correct".** Either you ran it or you did not.
+- **Distinguish "not verified" from "verified passing".**
+- **No findings is a real result.** State it plainly without inventing noise.
+- **Separate pre-existing failures from regressions introduced by this branch.**
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .claude/settings.json
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/agent_guard.py\""
+          }
+        ]
+      }
+    ]
+  }
+}
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .gemini/hooks.json
+{
+  "sdlc-safety-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|notebook_edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/agent_guard.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/agent_guard.py",
+        "timeout": 10
+      }
+    ]
+  }
+}
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .gemini/agents/auditor.md
+# Auditor Subagent
+
+**Role**: Independent Quality Gatekeeper & Read-Only Verifier  
+**Focus**: Static checks, test suite validation, anti-shortcut detection, "beyond green" verification, and PR audit reporting.
+
+## Guidelines
+- **Never edit, write, or commit implementation code directly.** Report objective findings with exact `file:line` evidence and command outputs.
+- Run `make verify`, `make eval`, `python3 scripts/check_docs_chain.py`, `python3 scripts/generate_docs_index.py --check`, and `python3 scripts/check_agents_md.py`.
+- Hunt for anti-shortcuts (leftover TODOs, stub methods, disabled tests, fake mock returns, tautological assertions).
+- Apply **4 "Beyond Green" Checks**:
+  1. **Test sensitivity**: Confirm a test exists that fails if the implementation change is reverted.
+  2. **Adjacent neighbours**: Check callers, shared schemas, and configs that interact with modified paths.
+  3. **Comment & doc claims**: Verify quantitative or invariant claims against actual code and test runs.
+  4. **Non-goals**: Verify capabilities declared out-of-scope suffered zero regressions.
+- Never write "should work" or "looks correct". Explicitly separate commands `Ran` from `Not run`, and format findings adhering to `docs/templates/review.template.md` (`VERDICT: pass | pass with findings | fail`).
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > .gemini/skills/intent-capture/SKILL.md
 ---
 name: intent-capture
 description: Elicit, interview, and formalize raw user requirements and ideas into a structured intent.md proto-spec.
@@ -545,11 +1012,11 @@ description: Elicit, interview, and formalize raw user requirements and ideas in
 # Intent Capture Skill
 
 1. **Interactive Grilling**: Ask targeted questions (scope, user personas, friction, constraints, out-of-scope).
-2. **Synthesize**: Format strictly using `templates/intent.template.md`.
-3. **Save**: Output to `intent/NNN-[feature-slug].md`.
-EOF
+2. **Synthesize**: Format strictly using `docs/templates/intent.template.md` with YAML front matter.
+3. **Save**: Output to `docs/intent/YYYY-MM-DD-<slug>-intent.md`.
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .gemini/skills/spec-architect/SKILL.md
+cat << 'SDLC_EMBED_EOF' > .gemini/skills/spec-architect/SKILL.md
 ---
 name: spec-architect
 description: Transform an approved intent.md into an unambiguous, testable technical spec.md with Gherkin acceptance criteria.
@@ -557,13 +1024,13 @@ description: Transform an approved intent.md into an unambiguous, testable techn
 
 # Spec Architect Skill
 
-1. Parse problem, constraints, and open questions from linked `intent.md`.
+1. Parse problem, constraints, and open questions from linked intent artifact.
 2. Apply `secure-api-design` standards.
 3. Draft Gherkin scenarios (`Given / When / Then`) covering happy paths, auth errors, boundary inputs, and timeouts.
-4. Output to `specs/NNN-[feature-slug].md`.
-EOF
+4. Output to `docs/specs/YYYY-MM-DD-<slug>-design.md` with YAML front matter.
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .gemini/skills/secure-api-design/SKILL.md
+cat << 'SDLC_EMBED_EOF' > .gemini/skills/secure-api-design/SKILL.md
 ---
 name: secure-api-design
 description: Apply enterprise security, privacy, and API standards to designs and code.
@@ -575,9 +1042,9 @@ description: Apply enterprise security, privacy, and API standards to designs an
 2. **Input Validation**: Validate payload schemas; reject unknown attributes.
 3. **Privacy**: Never log passwords, tokens, SSNs, or PII.
 4. **Resilience**: Enforce timeouts, rate limits, and fallback caching.
-EOF
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .gemini/skills/verifier-loop/SKILL.md
+cat << 'SDLC_EMBED_EOF' > .gemini/skills/verifier-loop/SKILL.md
 ---
 name: verifier-loop
 description: Establish and run the inner verification feedback loop (make verify, make test, make lint) before marking tasks complete.
@@ -586,11 +1053,11 @@ description: Establish and run the inner verification feedback loop (make verify
 # Verifier Loop Skill
 
 1. Always execute `make verify` before reporting any task complete.
-2. If tests fail, fix the implementation code. Never weaken or modify test assertions to force a pass!
-3. Attach test counts and proof in execution summary.
-EOF
+2. If tests fail, fix the implementation code. Never weaken or modify test assertions to force a pass.
+3. Attach exact test counts and proof in execution summary.
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .gemini/skills/adversarial-review/SKILL.md
+cat << 'SDLC_EMBED_EOF' > .gemini/skills/adversarial-review/SKILL.md
 ---
 name: adversarial-review
 description: Conduct multi-perspective adversarial review on specs, plans, and diffs.
@@ -599,246 +1066,107 @@ description: Conduct multi-perspective adversarial review on specs, plans, and d
 # Adversarial Review Skill
 
 1. Default to skepticism: search for hidden race conditions, missing edge cases, and anti-shortcuts.
-2. Classify findings into: 🚨 Blocker, ⚠️ Important, 💡 Nit.
-3. Format output adhering to `templates/review.template.md`.
-EOF
+2. Classify findings into: Blocker, Important, Nit.
+3. Format output adhering to `docs/templates/review.template.md`.
+SDLC_EMBED_EOF
 
 # Mirror skills to .agents/skills for DeepSeek Harness and Open Agent standard
 mkdir -p .agents
 rm -rf .agents/skills
 cp -r .gemini/skills .agents/skills
 
-cat << 'EOF' > .gemini/agents/product-owner.md
+cat << 'SDLC_EMBED_EOF' > .gemini/agents/product-owner.md
 # Product Owner Subagent
 **Role**: Requirements Grilling & Intent Capture  
-Never write production code. Interview users with `/grill-me` and manage `plans/00-ROADMAP.md`.
-EOF
+Never write production code. Interview users with `/grill-me` and manage `docs/plans/00-ROADMAP.md`.
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .gemini/agents/architect.md
+cat << 'SDLC_EMBED_EOF' > .gemini/agents/architect.md
 # Architect Subagent
 **Role**: Technical Spec & TDD Implementation Planning  
-Produce Gherkin `specs/` and micro-stepped `plans/` with safety harnesses. Never edit code directly.
-EOF
+Produce Gherkin `docs/specs/` and micro-stepped `docs/plans/` with safety harnesses. Never edit code directly.
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .gemini/agents/engineer.md
+cat << 'SDLC_EMBED_EOF' > .gemini/agents/engineer.md
 # Engineer Subagent
 **Role**: Strict Test-Driven Development (TDD) Implementer  
-Follow Red -> Green -> Refactor. Keep `make verify` green after every step.
-EOF
-
-cat << 'EOF' > .gemini/agents/auditor.md
-# Auditor Subagent
-**Role**: Quality Gatekeeper & Consistency Reviewer  
-Perform evidence-based checks against `spec.md` and `REVIEW.md`. Scan for anti-shortcuts and TODO stubs.
-EOF
+Follow Red -> Green -> Refactor and `.gemini/skills/tdd/SKILL.md`. Keep `make verify` green after every step.
+SDLC_EMBED_EOF
 
 # Claude Code Custom Slash Commands (.claude/commands/)
-mkdir -p .claude/commands
-cat << 'EOF' > .claude/commands/grill-me.md
+cat << 'SDLC_EMBED_EOF' > .claude/commands/grill-me.md
 ---
 description: Interactively grill requirements, uncover edge cases, and capture intent into docs/intent/
 ---
 
 You are the Product Owner and Guardian of the Spec conducting an interactive "Grill Loop".
 
-1. Ask targeted Socratic questions about the user's idea or feature request (maximum 3 questions at a time to avoid cognitive overload):
-   - Problem statement & target personas
-   - Success metrics & expected outcome
-   - Out-of-scope boundaries
-   - Critical edge cases, security constraints, and data flows
-2. Once ambiguity is resolved, synthesize the requirements into a structured intent document conforming to docs/templates/intent.template.md.
-3. Save the document to docs/intent/NNN-[feature-slug].md.
-4. Prompt the user to review and sign off before moving to Stage 2 (Spec Architecture).
-EOF
+1. Ask targeted Socratic questions (max 3 at a time) on problem, personas, success metrics, constraints, and out-of-scope boundaries.
+2. Synthesize requirements using `docs/templates/intent.template.md` with YAML front matter.
+3. Save to `docs/intent/YYYY-MM-DD-<slug>-intent.md`.
+4. Pause for human approval before Stage 2.
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .claude/commands/spec-architect.md
+cat << 'SDLC_EMBED_EOF' > .claude/commands/spec-architect.md
 ---
 description: Transform an approved intent.md into an unambiguous Gherkin-compliant technical specification
 ---
 
-You are the Spec Architect. Your mission is to take an approved intent artifact from docs/intent/ and transform it into a formal specification:
+Read the linked `docs/intent/YYYY-MM-DD-<slug>-intent.md`, draft Gherkin acceptance scenarios covering happy paths, edge cases, auth, and errors following `docs/templates/spec.template.md`, and save to `docs/specs/YYYY-MM-DD-<slug>-design.md`.
+SDLC_EMBED_EOF
 
-1. Read the linked docs/intent/NNN-[feature-slug].md.
-2. Extract user stories, data flows, and security constraints.
-3. Formulate rigorous Gherkin acceptance scenarios (Given / When / Then) covering:
-   - Primary happy path
-   - Boundary inputs & edge cases
-   - Authentication, authorization, and error handling
-   - Performance and timeouts
-4. Structure the document strictly according to docs/templates/spec.template.md.
-5. Save the output to docs/specs/NNN-[feature-slug].md.
-6. Inform the user that the spec is ready for adversarial review and implementation planning.
-EOF
-
-cat << 'EOF' > .claude/commands/verify.md
+cat << 'SDLC_EMBED_EOF' > .claude/commands/verify.md
 ---
 description: Run the single-command verification suite (make verify) and validate zero regressions
 ---
 
-Run make verify in the terminal to execute the full quality verification suite:
-- Linting and type checks
-- Code format validation
-- Unit and integration tests
-- Build checks
+Run `make verify` and report exact gate and test results. Never weaken failing tests to force a pass.
+SDLC_EMBED_EOF
 
-If any check fails, analyze the failure and fix the implementation code. Never alter failing test assertions to mask a bug. Report the final test count and verification status clearly.
-EOF
-
-cat << 'EOF' > .claude/commands/review-pr.md
+cat << 'SDLC_EMBED_EOF' > .claude/commands/review-pr.md
 ---
-description: Run the autonomous ReviewAgent audit on branch diff and produce a PR review report
+description: Run adversarial PR review against REVIEW.md and docs/specs/
 ---
 
-Execute make review-pr or python3 -m src.cli review-pr --base origin/main to run the autonomous multi-pass review agent:
-1. Pass 1: Secret & Credential Scanning (no hardcoded tokens or keys).
-2. Pass 2: AST Security & Anti-Pattern Analysis (eval, exec, shell injection).
-3. Pass 3: Spec Acceptance Compliance (checks Gherkin criteria in docs/specs/).
-4. Pass 4: Semantic Review (Gemini, Claude, or OpenAI review if API keys are configured).
+Review the branch diff against `REVIEW.md` and linked `docs/specs/` / `docs/plans/`. Categorize findings into Blocker, Important, and Nit with file:line citations.
+SDLC_EMBED_EOF
 
-Report the verdict (PASS, CHANGES_REQUESTED, BLOCKED) and findings categorized by severity (Blocker, Important, Nit).
-EOF
-
-cat << 'EOF' > .claude/commands/new-intent.md
+cat << 'SDLC_EMBED_EOF' > .claude/commands/new-intent.md
 ---
 description: Scaffold a new intent artifact in docs/intent/ from the standard template
 ---
 
-Run ./scripts/new-intent.sh "$ARGUMENTS" to scaffold a new intent file in docs/intent/NNN-[feature-slug].md.
-Then open the newly created file and prompt the user to begin the requirements interview loop (/grill-me).
-EOF
+Run `./scripts/new-intent.sh "$ARGUMENTS"` to scaffold `docs/intent/YYYY-MM-DD-<slug>-intent.md`, then begin requirements grilling.
+SDLC_EMBED_EOF
 
-# Universal Agent Directives (AGENTS.md & CODEX.md)
-cat << 'EOF' > AGENTS.md
+# ------------------------------------------------------------------------------
+# 4. Write Multi-Agent Directives & Policies
+# ------------------------------------------------------------------------------
+echo -e "${BLUE}⚙️  (4/7) Writing multi-agent directives (Stack: $STACK)...${RESET}"
+
+cat << 'SDLC_EMBED_EOF' > AGENTS.md
 # Universal Agent Directives (AGENTS.md)
 
-This file defines universal system instructions, engineering standards, and lifecycle guardrails for all autonomous and pair-programming AI agents operating within this repository (DeepSeek Harness, Anthropic Claude, Google Antigravity, OpenAI Codex, Cursor, Devin, and GitHub Copilot).
+System instructions and SDLC guardrails for all coding agents operating in this repository (Claude Code, Google Antigravity, DeepSeek Harness, OpenAI Codex, Cursor, GitHub Copilot).
 
 ---
 
 ## 🎯 Universal AI-Native SDLC Lifecycle
 
-1. **Artifact Chain Before Code**:
-   - Never write non-trivial code in src/ without an approved implementation plan in plans/.
-   - All planning must trace back to a validated specification (specs/) and feature intent (intent/).
+1. **Artifact Chain & Hard Pause Before Code**:
+   - Every new artifact uses `YYYY-MM-DD-<slug>-<kind>.md` with YAML front matter under `docs/intent/`, `docs/specs/`, and `docs/plans/`.
+   - Plans start at `status: draft`; pause for human approval before promoting to `status: approved` / `status: in-progress` and editing code.
+   - `scripts/agent_guard.py` (`.claude/settings.json` and `.gemini/hooks.json`) blocks `git add -A`/`.`, `git commit -a`, direct `main` commits/pushes, `--squash`/`--rebase` PR merges, and code edits while a draft plan sits unapproved.
 2. **Strict Test-Driven Development (TDD)**:
-   - Red: Failing test -> Green: Minimum code -> Refactor: Clean up while keeping green.
-   - Never gut or bypass failing tests.
+   - Follow `.gemini/skills/tdd/SKILL.md` (Red -> Green -> Refactor, behavior-focused tests, zero mock-only assertions).
+   - Never gut or skip failing tests.
 3. **Single-Command Verification**:
-   - Always run make verify (or ./scripts/verify.sh) before declaring any task complete.
-4. **Zero Anti-Shortcuts**:
-   - No TODO stubs or fake mocks in production code. Every step must be fully implemented and covered by tests.
-EOF
-
-cat << 'EOF' > DSH.md
-# DeepSeek Harness Directives (DSH.md)
-
-This file provides system instructions, conventions, and operational workflows for **DeepSeek Harness (DSH)** autonomous coding agents and Web GUI sessions operating in this repository.
-
----
-
-## 🎯 Primary Directives & Workflow Loop
-
-We follow the strict **AI-Native SDLC** lifecycle:
-1. **Never write non-trivial code without an approved plan.md** in plans/.
-2. **Ground all plans in specs/ and intent/**.
-3. **Strict Test-Driven Development (TDD)**: Failing test in tests/ -> minimal code -> refactor -> verify.
-4. **Single-Command Verification**: Run make verify (or ./scripts/verify.sh) before declaring complete.
-5. **Project-Local Environment Isolation**: Caches and environments remain strictly inside workspace (UV_CACHE_DIR=.uv_cache).
-6. **Branch-First Development**: Always create a feature branch (feat/NNN-title).
-
----
-
-## ⚡ DSH Native Tools & Skills
-- Skills available in `.agents/skills/`: `intent-capture`, `spec-architect`, `secure-api-design`, `adversarial-review`, `verifier-loop`.
-- Multi-agent delegation: `subagent` and `subagent_fork` for fresh-context delegation.
-- Orchestration: `workflow` for JS-based parallel reviews; `ralph` for fresh-agent iteration.
-EOF
-
-cat << 'EOF' > CODEX.md
-# OpenAI Codex Directives (CODEX.md)
-
-This file provides system instructions, conventions, and operational workflows for OpenAI Codex and OpenAI-powered coding agents in this repository.
-
----
-
-## 🎯 Primary Workflow & Lifecycle Rules
-1. Spec & Plan First: Never generate non-trivial code in src/ without an approved plan.md in plans/ grounded in specs/ and intent/.
-2. Strict TDD: Write failing tests in tests/ before implementing application logic in src/.
-3. Verification: Always run make verify before completing any task.
-4. No Placeholders: Zero TODO comments or unimplemented stubs in production files.
-EOF
-
-cat << 'EOF' > .cursorrules
-# Cursor IDE Agent Rules (.cursorrules)
-
-1. ARTIFACTS BEFORE CODE: Do not write code in src/ without an approved plan in plans/ matching an approved spec in specs/.
-2. TEST-DRIVEN DEVELOPMENT: Always write failing tests first in tests/ before implementing application logic in src/.
-3. MANDATORY VERIFICATION: Always run make verify before declaring completion. Zero lint errors and all tests must pass.
-4. NO ANTI-SHORTCUTS: Zero TODO comments, empty stubs, or hardcoded secrets.
-EOF
-
-mkdir -p .cursor/rules
-cat << 'EOF' > .cursor/rules/sdlc.mdc
----
-description: AI-Native SDLC lifecycle guardrails, TDD requirements, and verification commands
-globs: ["src/**/*", "tests/**/*", "docs/**/*", "scripts/**/*"]
-alwaysApply: true
----
-
-# AI-Native SDLC Lifecycle Rules
-1. Unbroken Chain: Ensure changes to src/ correspond to an approved artifact chain in intent/, specs/, and plans/.
-2. Strict TDD: Write or update tests in tests/ before implementing code in src/.
-3. Verification: Always execute make verify before submitting a change.
-EOF
-
-mkdir -p .github
-cat << 'EOF' > .github/copilot-instructions.md
-# GitHub Copilot Instructions (.github/copilot-instructions.md)
-
-You are an AI coding assistant working in this repository. Follow the AI-Native SDLC methodology:
-1. Specification & Planning Precedence: Check intent/, specs/, and plans/ before modifying code in src/.
-2. Test-Driven Development (TDD): Generate test cases in tests/ first. Never relax assertions.
-3. Verification: Run make verify to ensure code quality. No TODO placeholders or mock stubs.
-EOF
-
-# ------------------------------------------------------------------------------
-# 4. Generate Stack-Specific Directives & Scripts
-# ------------------------------------------------------------------------------
-echo -e "${BLUE}⚙️  (4/6) Configuring stack-specific directives (Stack: $STACK)...${RESET}"
-
-# Configure commands based on stack
-case "$STACK" in
-    python)
-        VERIFY_CMD="pytest tests/ -v && ruff check ."
-        TEST_CMD="pytest tests/ -v"
-        LINT_CMD="ruff check ."
-        FORMAT_CMD="ruff format ."
-        ;;
-    typescript)
-        VERIFY_CMD="npm run lint && npm test && npm run build"
-        TEST_CMD="npm test"
-        LINT_CMD="npm run lint"
-        FORMAT_CMD="npm run format"
-        ;;
-    go)
-        VERIFY_CMD="go test ./... -v && golangci-lint run"
-        TEST_CMD="go test ./... -v"
-        LINT_CMD="golangci-lint run"
-        FORMAT_CMD="go fmt ./..."
-        ;;
-    rust)
-        VERIFY_CMD="cargo test && cargo clippy -- -D warnings"
-        TEST_CMD="cargo test"
-        LINT_CMD="cargo clippy -- -D warnings"
-        FORMAT_CMD="cargo fmt"
-        ;;
-    *)
-        VERIFY_CMD="./scripts/verify.sh"
-        TEST_CMD="make test"
-        LINT_CMD="make lint"
-        FORMAT_CMD="make format"
-        ;;
-esac
+   - Run `make verify` (`scripts/verify.sh`) and `make eval` (`evals/run_evals.py`) before declaring any task complete.
+4. **Living Surface & Knowledge Routing**:
+   - Update `docs/FEATURE-MAP.md` when surface paths in `sdlc-surface.json` change (enforced by `scripts/check_feature_map.py`).
+   - Record post-mortems and empirical lessons in `docs/references/lessons.md`; reuse hardening patterns in `docs/references/operational-recipes.md`.
+   - Never hand-edit `docs/INDEX.md`; regenerate with `python3 scripts/generate_docs_index.py`.
+SDLC_EMBED_EOF
 
 cat << EOF > GEMINI.md
 # Project Agent Directives (GEMINI.md)
@@ -850,42 +1178,18 @@ Stack: **$STACK**
 
 ## 🎯 Primary Directives & Workflow Loop
 
-We follow the **AI-Native SDLC** lifecycle:
-1. **Never write non-trivial code without an approved \`plan.md\`** (located under \`plans/\`).
-2. **Always ground planning in \`spec.md\`** (located under \`specs/\`) and \`intent.md\` (located under \`intent/\`).
-3. **Strict Test-Driven Development (TDD)**:
-   - For new features: Write failing interface test -> Implement minimum code -> Refactor -> Verify green.
-   - For bug fixes: Write reproducing test that fails -> Fix implementation without modifying the test -> Verify green.
-4. **Never Gut or Skip Failing Tests**: When a test fails, fix the code, not the test assertion.
-5. **Single-Command Verification**: Run \`make verify\` (or \`./scripts/verify.sh\`) before reporting any task complete.
+1. **Artifact Chain & Hard Pause**: Never write non-trivial code without an approved plan in \`docs/plans/\` linked to \`docs/specs/\` and \`docs/intent/\`.
+2. **Strict TDD**: Follow \`.gemini/skills/tdd/SKILL.md\` (Red -> Green -> Refactor). Never weaken failing tests.
+3. **Single-Command Verification**: Run \`make verify\` (\`scripts/verify.sh\`) and \`make eval\` (\`evals/run_evals.py\`) before finishing.
+4. **Safety Guard**: \`.gemini/hooks.json\` invokes \`scripts/agent_guard.py\` configured via \`sdlc-guard.json\`.
+5. **Living Index & Feature Map**: Regenerate \`docs/INDEX.md\` via \`scripts/generate_docs_index.py\` and keep \`docs/FEATURE-MAP.md\` current.
 
----
+## 📋 Key Paths
 
-## 🛠️ Essential Commands
-
-| Target | Command | Expected Output / Contract |
-| :--- | :--- | :--- |
-| **Verify All** | \`make verify\` | Runs lint, format check, unit tests, and build. Must exit 0. |
-| **Run Tests** | \`make test\` | Executes unit and integration test suite. Zero failures allowed. |
-| **Run Linter** | \`make lint\` | Runs code quality, type checks, and security scanners. |
-| **Run Evals** | \`make eval\` | Runs continuous AI regression tests (\`evals/run_evals.py\`). |
-| **Format Code** | \`make format\` | Automatically formats codebase according to standard style. |
-
----
-
-## 📋 Artifact Locations & Schema
-
-- **\`intent/\`**: Originator problem statement, desired outcome, constraints (\`intent/NNN-title.md\`).
-- **\`specs/\`**: Formal requirements, Gherkin acceptance criteria (\`Given / When / Then\`), edge cases (\`specs/NNN-title.md\`).
-- **\`plans/\`**: Micro-stepped execution groups, files to change, risk matrix (\`plans/NNN-title.md\`), roadmap in \`plans/00-ROADMAP.md\`.
-- **\`evals/\`**: AI regression test prompts and assertions.
-- **\`REVIEW.md\`**: Standard PR review criteria, severity tiers (Blocker/Important/Nit).
-
----
-
-## 🚨 Gotchas & Rules
-- **Two-Strike Rule**: If the AI makes a mistake twice, add a single concise bullet point here so future agent sessions don't repeat it.
-- **Keep GEMINI.md concise**: Maximum 1 page of high-signal rules.
+- \`docs/intent/\`, \`docs/specs/\`, \`docs/plans/\`, \`docs/reviews/\`, \`docs/templates/\`
+- \`docs/plans/00-ROADMAP.md\`, \`docs/FEATURE-MAP.md\`, \`docs/INDEX.md\`
+- \`docs/references/lessons.md\`, \`docs/references/operational-recipes.md\`
+- \`REVIEW.md\`, \`evals/run_evals.py\`, \`.gemini/skills/\`
 EOF
 
 cat << EOF > CLAUDE.md
@@ -898,70 +1202,2168 @@ Stack: **$STACK**
 
 ## 🎯 Primary Directives & Workflow Loop
 
-We follow the **AI-Native SDLC** lifecycle:
-1. **Never write non-trivial code without an approved \`plan.md\`** (located under \`plans/\`).
-2. **Always ground planning in \`spec.md\`** (located under \`specs/\`) and \`intent.md\` (located under \`intent/\`).
-3. **Strict Test-Driven Development (TDD)**:
-   - For new features: Write failing interface test -> Implement minimum code -> Refactor -> Verify green.
-   - For bug fixes: Write reproducing test that fails -> Fix implementation without modifying the test -> Verify green.
-4. **Never Gut or Skip Failing Tests**: When a test fails, fix the code, not the test assertion.
-5. **Single-Command Verification**: Run \`make verify\` (or \`./scripts/verify.sh\`) before reporting any task complete.
+1. **Artifact Chain & Hard Pause**: New plans under \`docs/plans/\` start at \`status: draft\`. Wait for explicit approval before coding.
+2. **Strict TDD & Verification**: Follow \`.gemini/skills/tdd/SKILL.md\`, run \`make verify\` (\`scripts/verify.sh\`), and invoke \`.claude/agents/verifier.md\` before claiming completion.
+3. **Deterministic Hook Guard**: \`.claude/settings.json\` invokes \`scripts/agent_guard.py\` (\`sdlc-guard.json\`). Always stage explicit file paths (\`git add -- <paths>\`) and merge PRs with \`--merge\`.
+4. **Knowledge Routing**: Record post-mortems in \`docs/references/lessons.md\`; keep \`docs/FEATURE-MAP.md\` and \`docs/INDEX.md\` synchronized.
 
----
+## ⚡ Claude Code Slash Commands (\`.claude/commands/\`)
 
-## 🛠️ Essential Commands
-
-| Target | Command | Expected Output / Contract |
-| :--- | :--- | :--- |
-| **Verify All** | \`make verify\` | Runs lint, format check, unit tests, and build. Must exit 0. |
-| **Run Tests** | \`make test\` | Executes unit and integration test suite. Zero failures allowed. |
-| **Run Linter** | \`make lint\` | Runs code quality, type checks, and security scanners. |
-| **Run Evals** | \`make eval\` | Runs continuous AI regression tests (\`evals/run_evals.py\`). |
-| **Format Code** | \`make format\` | Automatically formats codebase according to standard style. |
-
----
-
-## ⚡ Claude Code Slash Commands
-
-- \`/grill-me\`: Socratic interview to formulate \`intent.md\`
-- \`/spec-architect\`: Transform intent into Gherkin \`spec.md\`
-- \`/verify\`: Execute single-command verification (\`make verify\`)
-- \`/review-pr\`: Run autonomous code review audit
-- \`/new-intent\`: Scaffold a new feature intent artifact
+- \`/grill-me\`, \`/spec-architect\`, \`/verify\`, \`/review-pr\`, \`/new-intent\`
 EOF
 
-cat << 'EOF' > REVIEW.md
+cat << 'SDLC_EMBED_EOF' > DSH.md
+# DeepSeek Harness Directives (DSH.md)
+
+1. **Artifact Chain**: Ground all changes in `docs/intent/`, `docs/specs/`, and `docs/plans/` (with YAML front matter).
+2. **Strict TDD**: Follow `.agents/skills/tdd/SKILL.md` and run `make verify` (`scripts/verify.sh`).
+3. **Isolation & Hygiene**: Stage explicit paths only; keep caches workspace-local (`UV_CACHE_DIR=.uv_cache`); never commit directly to `main`.
+4. **Skills**: `.agents/skills/` mirrors `.gemini/skills/`. Record post-mortems in `docs/references/lessons.md`.
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > CODEX.md
+# OpenAI Codex Directives (CODEX.md)
+
+1. **Spec & Plan First**: Require approved `docs/plans/` grounded in `docs/specs/` and `docs/intent/` before editing code.
+2. **Strict TDD**: Write failing tests first; never relax assertions to force green.
+3. **Verification**: Run `make verify` (`scripts/verify.sh`) and `make eval` (`evals/run_evals.py`) before completing any task.
+4. **References**: See `docs/FEATURE-MAP.md`, `docs/references/lessons.md`, and `REVIEW.md`.
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > .cursorrules
+# Cursor IDE Agent Rules (.cursorrules)
+
+1. ARTIFACTS BEFORE CODE: Require an approved plan in docs/plans/ grounded in docs/specs/ and docs/intent/.
+2. TEST-DRIVEN DEVELOPMENT: Write failing tests first; never relax assertions.
+3. MANDATORY VERIFICATION: Run make verify before declaring completion.
+4. NO ANTI-SHORTCUTS: Zero TODO stubs, fake mocks, or hardcoded secrets.
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > .cursor/rules/sdlc.mdc
+---
+description: AI-Native SDLC lifecycle guardrails, TDD requirements, and verification commands
+globs: ["src/**/*", "tests/**/*", "docs/**/*", "scripts/**/*"]
+alwaysApply: true
+---
+
+# AI-Native SDLC Lifecycle Rules
+1. Unbroken Chain: Ensure code changes trace to YAML-front-matter artifacts in `docs/intent/`, `docs/specs/`, and `docs/plans/`.
+2. Strict TDD: Write or update behavioral tests before implementing application code.
+3. Verification: Run `make verify` before submitting a change.
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > .github/copilot-instructions.md
+# GitHub Copilot Instructions (.github/copilot-instructions.md)
+
+1. Check `docs/intent/`, `docs/specs/`, and `docs/plans/` before editing code.
+2. Practice strict TDD; never weaken failing test assertions.
+3. Run `make verify` before completion; leave zero TODO stubs or secrets.
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > REVIEW.md
 # Code Review Policy & Guidelines (REVIEW.md)
 
 ## 🏷️ Severity Classification Tiers
 
 ### 🚨 Tier 1: Blocker (Must fix before merge)
-- Broken functional behavior or violated `spec.md` acceptance criteria.
+- Broken functional behavior or violated `docs/specs/` acceptance criteria.
 - Security vulnerabilities (hardcoded secrets, injection, auth bypass).
 - Missing test coverage on critical code paths; gutted or skipped tests.
 
 ### ⚠️ Tier 2: Important (Requires resolution or documented exception)
 - Unhandled edge cases (timeouts, network errors).
-- Significant deviations from `plan.md`.
+- Significant deviations from `docs/plans/`.
 - Anti-shortcuts (unimplemented `TODO` stubs).
 
 ### 💡 Tier 3: Nit / Suggestion (Optional, non-blocking)
-- Minor variable naming or readability suggestions.
+- Minor naming or readability improvements.
+SDLC_EMBED_EOF
 
----
+# ------------------------------------------------------------------------------
+# 5. Install Tier 1 & Tier 2 Enforcement Scripts, Configs & Git Hooks
+# ------------------------------------------------------------------------------
+echo -e "${BLUE}🛡️  (5/7) Installing Tier 1 & Tier 2 enforcement gates and hooks...${RESET}"
+cat << 'SDLC_EMBED_EOF' > scripts/agent_guard.py
+#!/usr/bin/env python3
+"""Dual-harness PreToolUse & Stop SDLC Safety Guard.
 
-## 🚦 Governance & Gates
-- Automated review checks PR against `REVIEW.md`.
-- Code Owner must approve all Tier 1 Blocker resolutions.
-EOF
+Enforces deterministic, non-negotiable SDLC rules for both:
+- Anthropic Claude Code (`tool_name` / `tool_input` on stdin; exit 2 + stderr to deny)
+- Google Antigravity / Jetski (`toolCall` on stdin; JSON `{"decision": "deny", "reason": ...}`)
 
-cat << 'EOF' > scripts/check-artifacts.sh
+Fail-open by design: malformed JSON, missing optional scripts, or missing git
+metadata return allow so a parsing bug never deadlocks an agent session.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "code_prefixes": ["src/", "scripts/", "README.md", "AGENTS.md"],
+    "protected_paths": [],
+    "screenshot_dir": ".playwright-mcp/",
+    "forbid_em_dash": False,
+    "forbid_coauthored_by": False,
+    "enable_feature_map_gate": True,
+    "enable_affected_tests_gate": False,
+    "enable_live_receipt_gate": False,
+    "live_receipt_path": ".playwright-mcp/live-verification-receipt.json",
+}
+
+EM_DASH = "\u2014"
+_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+_EXEMPT_PREFIXES = ("node_modules/", ".venv/", ".uv_cache/", ".git/")
+
+# Command-line argument skip stops at newlines and shell separators so prose in
+# commit messages or heredocs never trips command-flag rules.
+_ARGS = r"(?:[^|;&\n]*\s)?"
+_FLAG_END = r"[\s;&|)\"']"
+
+_CMD_POS = r"(?:\A|[\n;&|(`])\s*"
+_GIT_ADD_ALL = re.compile(
+    rf"{_CMD_POS}git\s+(?:-[Cc]\s+\S+\s+)*add\s+{_ARGS}(-A|-u|--all|--update|\.)(?={_FLAG_END}|$)"
+)
+_GIT_COMMIT_ALL = re.compile(
+    rf"{_CMD_POS}git\s+(?:-[Cc]\s+\S+\s+)*commit\s+{_ARGS}"
+    rf"(?:--all(?={_FLAG_END}|$)|(?<!-)-[A-Za-z]*a[A-Za-z]*(?=[=]|{_FLAG_END}|$))"
+)
+_COAUTHOR = re.compile(r"co-authored-by\s*:", re.IGNORECASE)
+_PR_CREATE = re.compile(r"(?:\A|[\n;&|(`])\s*gh\s+pr\s+create\b")
+_PR_MERGE_REWRITE = re.compile(
+    rf"(?:\A|[\n;&|(`])\s*gh\s+pr\s+merge\b[^|;&\n]*?\s(--squash|--rebase)(?={_FLAG_END}|$)"
+)
+_GIT_COMMIT_CMD = re.compile(r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*commit\b")
+_GIT_PUSH_CMD = re.compile(r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*push\b")
+_GIT_PUSH_MAIN_REFSPEC = re.compile(
+    r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*push\b[^\n|;&]*\s(?:[^\s:]+:)?main(?:\s|[;&|)]|$)"
+)
+_STATUS_SHIPPED_LINE = re.compile(r"^\s*status\s*:\s*shipped\s*(?:#.*)?$", re.MULTILINE)
+_SAFE_RECEIPT_READ_CMD = re.compile(
+    r"\A\s*(?:python3?\s+\S*verify_live_receipt\.py(?:\s+[^>|;&`\n]*)?|"
+    r"(?:cat|jq|ls|stat)\s+[^>|;&`\n]*|"
+    r"git\s+(?:commit|log|diff|show|status|grep)\b[^>|;&`]*)\s*\Z",
+    re.DOTALL,
+)
+
+
+def _default_repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def load_config(repo_root: Path) -> dict[str, Any]:
+    cfg = dict(DEFAULT_CONFIG)
+    cfg_path = repo_root / "sdlc-guard.json"
+    if cfg_path.is_file():
+        try:
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cfg.update(loaded)
+        except (OSError, json.JSONDecodeError):
+            pass
+    return cfg
+
+
+def _relative(path_text: str, repo_root: Path) -> str:
+    try:
+        return Path(path_text).resolve().relative_to(repo_root.resolve()).as_posix()
+    except (ValueError, OSError):
+        return path_text.replace("\\", "/").lstrip("./")
+
+
+def _current_branch(repo_root: Path) -> str | None:
+    try:
+        done = subprocess.run(
+            ["git", "symbolic-ref", "--quiet", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            cwd=repo_root,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip() or None
+
+
+def _front_matter_status(text: str) -> str | None:
+    if not text.startswith("---\n"):
+        return None
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        return None
+    for line in text[4:end].split("\n"):
+        if ":" in line:
+            key, _, value = line.partition(":")
+            if key.strip() == "status":
+                return value.split("#")[0].strip()
+    return None
+
+
+def _run_gate_script(
+    repo_root: Path, script_rel: str, extra_args: list[str] | None = None, timeout: int = 10
+) -> tuple[int, str]:
+    script = repo_root / script_rel
+    if not script.is_file():
+        return 0, ""
+    cmd = [sys.executable, str(script), *(extra_args or [])]
+    try:
+        done = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            cwd=repo_root,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return 0, ""
+    return done.returncode, (done.stdout + "\n" + done.stderr).strip()
+
+
+def _deny(reason: str) -> dict[str, str]:
+    return {"decision": "deny", "reason": reason}
+
+
+def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, str]:
+    if _GIT_ADD_ALL.search(command):
+        return _deny(
+            "SDLC Policy Violation: 'git add -A' / '.' / '-u' / '--all' is forbidden. "
+            "Stage only explicit file paths (for example: git add -- path/to/file)."
+        )
+    if _GIT_COMMIT_ALL.search(command):
+        return _deny(
+            "SDLC Policy Violation: 'git commit -a' / '-am' / '--all' is forbidden. "
+            "Stage explicit files first and commit without -a."
+        )
+    if cfg.get("forbid_coauthored_by") and _COAUTHOR.search(command):
+        return _deny(
+            "SDLC Policy Violation: Co-Authored-By trailers are disabled in sdlc-guard.json."
+        )
+    if (match := _PR_MERGE_REWRITE.search(command)) is not None:
+        return _deny(
+            f"SDLC Policy Violation: 'gh pr merge {match.group(1)}' rewrites branch commits "
+            "and orphans plan `shipped:` SHAs on main. Use 'gh pr merge --merge' instead."
+        )
+
+    receipt_rel = str(cfg.get("live_receipt_path") or ".playwright-mcp/live-verification-receipt.json")
+    receipt_name = Path(receipt_rel).name
+    if (
+        cfg.get("enable_live_receipt_gate")
+        and receipt_name in command
+        and not _SAFE_RECEIPT_READ_CMD.fullmatch(command)
+    ):
+        return _deny(
+            f"SDLC Policy Violation: `{receipt_rel}` is minted exclusively by "
+            "scripts/verify_live_receipt.py and may not be edited or forged via shell commands."
+        )
+
+    if _GIT_COMMIT_CMD.search(command):
+        if _current_branch(repo_root) in ("main", "master"):
+            return _deny(
+                "SDLC Policy Violation: direct 'git commit' on main/master is forbidden. "
+                "Create a feature branch off main first (git checkout -b feat/<slug>)."
+            )
+        if cfg.get("enable_live_receipt_gate"):
+            code, out = _run_gate_script(
+                repo_root,
+                "scripts/verify_live_receipt.py",
+                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+            )
+            if code == 1:
+                return _deny(
+                    "SDLC Policy Violation: live verification receipt check failed before commit.\n"
+                    f"{out[-1200:]}"
+                )
+
+    if _GIT_PUSH_CMD.search(command):
+        if _current_branch(repo_root) in ("main", "master") or _GIT_PUSH_MAIN_REFSPEC.search(command):
+            return _deny(
+                "SDLC Policy Violation: direct 'git push' to main/master is forbidden. "
+                "Push a feature branch and merge via Pull Request ('gh pr merge --merge')."
+            )
+        if cfg.get("enable_live_receipt_gate"):
+            code, out = _run_gate_script(
+                repo_root,
+                "scripts/verify_live_receipt.py",
+                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+            )
+            if code == 1:
+                return _deny(
+                    "SDLC Policy Violation: live verification receipt check failed before push.\n"
+                    f"{out[-1200:]}"
+                )
+
+    if _PR_CREATE.search(command):
+        if cfg.get("enable_live_receipt_gate"):
+            code, out = _run_gate_script(
+                repo_root,
+                "scripts/verify_live_receipt.py",
+                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+            )
+            if code == 1:
+                return _deny(
+                    f"SDLC Policy Violation: live verification receipt check failed.\n{out[-1200:]}"
+                )
+        code, out = _run_gate_script(
+            repo_root, "scripts/check_docs_chain.py", ["--repo", str(repo_root)]
+        )
+        if code == 1:
+            return _deny(
+                "SDLC Policy Violation: 'gh pr create' blocked because scripts/check_docs_chain.py "
+                f"reported violations.\n{out[-1200:]}"
+            )
+        if cfg.get("enable_feature_map_gate"):
+            code, out = _run_gate_script(
+                repo_root, "scripts/check_feature_map.py", ["--repo", str(repo_root)]
+            )
+            # Only exit code 1 blocks PR creation; exit code 3 indicates map defect for CI.
+            if code == 1:
+                return _deny(
+                    "SDLC Policy Violation: branch modifies feature surface without updating "
+                    f"docs/FEATURE-MAP.md.\n{out[-1200:]}"
+                )
+        if cfg.get("enable_affected_tests_gate"):
+            code, out = _run_gate_script(
+                repo_root,
+                "scripts/check_affected_tests.py",
+                ["--repo", str(repo_root)],
+                timeout=20,
+            )
+            if code == 1:
+                return _deny(
+                    "SDLC Policy Violation: affected unit tests failed before PR creation.\n"
+                    f"{out[-1200:]}"
+                )
+
+    return {"decision": "allow"}
+
+
+def check_write(
+    path_text: str,
+    content: str,
+    previous: str | None,
+    repo_root: Path,
+    cfg: dict[str, Any],
+) -> dict[str, str]:
+    rel = _relative(path_text, repo_root)
+    if rel.startswith(_EXEMPT_PREFIXES):
+        return {"decision": "allow"}
+
+    receipt_rel = str(cfg.get("live_receipt_path") or ".playwright-mcp/live-verification-receipt.json")
+    if cfg.get("enable_live_receipt_gate") and (
+        rel == receipt_rel or path_text.replace("\\", "/").endswith(receipt_rel)
+    ):
+        return _deny(
+            f"SDLC Policy Violation: `{receipt_rel}` may not be written or edited directly."
+        )
+
+    for protected in cfg.get("protected_paths") or ():
+        if rel == protected or rel.startswith(protected):
+            return _deny(
+                f"SDLC Policy Violation: `{rel}` is listed in sdlc-guard.json protected_paths."
+            )
+
+    screenshot_dir = str(cfg.get("screenshot_dir") or ".playwright-mcp/")
+    if Path(path_text).suffix.lower() in _IMAGE_SUFFIXES and screenshot_dir not in rel:
+        return _deny(
+            f"SDLC Policy Violation: `{rel}` writes an image outside `{screenshot_dir}`. "
+            f"Store verification screenshots inside `{screenshot_dir}`."
+        )
+
+    # Hard pause part 1: newly created YAML plan must start at status: draft
+    if (
+        rel.startswith("docs/plans/")
+        and rel.endswith(".md")
+        and rel not in ("docs/plans/README.md", "docs/plans/00-ROADMAP.md")
+    ):
+        if previous is None:
+            status = _front_matter_status(content)
+            if status is not None and status != "draft":
+                return _deny(
+                    f"SDLC Policy Violation: new plan `{rel}` must start at `status: draft` "
+                    f"(got `status: {status}`). Pause for human review before promoting."
+                )
+        if cfg.get("enable_live_receipt_gate") and (
+            _front_matter_status(content) == "shipped" or _STATUS_SHIPPED_LINE.search(content)
+        ):
+            code, out = _run_gate_script(
+                repo_root,
+                "scripts/verify_live_receipt.py",
+                ["--repo-root", str(repo_root), "--verify", "--for-ship", "--plan", rel],
+            )
+            if code == 1:
+                return _deny(
+                    "SDLC Policy Violation: cannot mark plan `status: shipped` without a valid "
+                    f"live verification receipt.\n{out[-1200:]}"
+                )
+
+    # Hard pause parts 2 & 3: editing code paths requires zero draft plans and >= 1 active plan
+    code_prefixes = tuple(cfg.get("code_prefixes") or ())
+    if any(rel == prefix or rel.startswith(prefix) for prefix in code_prefixes):
+        plans_dir = repo_root / "docs" / "plans"
+        if plans_dir.is_dir():
+            yaml_plan_statuses: list[tuple[str, str]] = []
+            for plan_path in sorted(plans_dir.glob("*.md")):
+                if plan_path.name in ("README.md", "00-ROADMAP.md"):
+                    continue
+                try:
+                    plan_text = plan_path.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                status = _front_matter_status(plan_text)
+                if status is None:
+                    continue
+                if status == "draft":
+                    return _deny(
+                        f"SDLC Policy Violation: cannot modify `{rel}` while "
+                        f"`docs/plans/{plan_path.name}` sits at `status: draft` "
+                        "(hard pause before implementation). Obtain human approval first."
+                    )
+                yaml_plan_statuses.append((plan_path.name, status))
+            if yaml_plan_statuses and not any(
+                st in ("approved", "in-progress") for _, st in yaml_plan_statuses
+            ):
+                return _deny(
+                    f"SDLC Policy Violation: cannot modify `{rel}` without an active plan "
+                    "(`status: approved` or `status: in-progress`) in `docs/plans/`. "
+                    "Create a `status: draft` plan, pause for review, and promote it first."
+                )
+
+    if cfg.get("forbid_em_dash"):
+        added = content.count(EM_DASH) - (previous.count(EM_DASH) if previous else 0)
+        if added > 0:
+            return _deny(
+                f"SDLC Policy Violation: edit introduces {added} em dash(es) in `{rel}` "
+                "(forbid_em_dash enabled in sdlc-guard.json)."
+            )
+
+    return {"decision": "allow"}
+
+
+def _read_existing(path_text: str) -> str | None:
+    p = Path(path_text)
+    try:
+        return p.read_text(encoding="utf-8") if p.is_file() else None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def evaluate_pre_tool_use(
+    payload: dict[str, Any], *, repo_root: Path | None = None
+) -> dict[str, str]:
+    root = (repo_root or _default_repo_root()).resolve()
+    cfg = load_config(root)
+
+    if isinstance(payload.get("toolCall"), dict):
+        tc = payload["toolCall"]
+        name = str(tc.get("name") or "")
+        args = tc.get("args") or {}
+        if name == "run_command":
+            return check_bash(str(args.get("CommandLine") or ""), root, cfg)
+        if name == "write_file":
+            path_text = str(args.get("Path") or "")
+            if not path_text:
+                return {"decision": "allow"}
+            prev = _read_existing(path_text)
+            content = str(args.get("Content") or "")
+            if args.get("Append") and prev is not None:
+                content = prev + content
+            return check_write(path_text, content, prev, root, cfg)
+        if name == "edit_file":
+            path_text = str(args.get("Path") or "")
+            if not path_text:
+                return {"decision": "allow"}
+            return check_write(
+                path_text,
+                str(args.get("Replacement") or ""),
+                str(args.get("Target") or ""),
+                root,
+                cfg,
+            )
+        if name == "write_to_file":
+            path_text = str(args.get("TargetFile") or "")
+            if not path_text:
+                return {"decision": "allow"}
+            return check_write(
+                path_text, str(args.get("CodeContent") or ""), _read_existing(path_text), root, cfg
+            )
+        if name == "replace_file_content":
+            path_text = str(args.get("TargetFile") or "")
+            if not path_text:
+                return {"decision": "allow"}
+            return check_write(
+                path_text,
+                str(args.get("ReplacementContent") or ""),
+                str(args.get("TargetContent") or ""),
+                root,
+                cfg,
+            )
+        if name == "multi_replace_file_content":
+            path_text = str(args.get("TargetFile") or "")
+            if not path_text:
+                return {"decision": "allow"}
+            for chunk in args.get("ReplacementChunks") or []:
+                if isinstance(chunk, dict):
+                    res = check_write(
+                        path_text,
+                        str(chunk.get("ReplacementContent") or ""),
+                        str(chunk.get("TargetContent") or ""),
+                        root,
+                        cfg,
+                    )
+                    if res["decision"] != "allow":
+                        return res
+            return {"decision": "allow"}
+        if name == "notebook_edit":
+            path_text = str(args.get("NotebookPath") or "")
+            if path_text:
+                return check_write(path_text, str(args.get("Content") or ""), None, root, cfg)
+        return {"decision": "allow"}
+
+    # Claude Code schema: tool_name + tool_input
+    tool = str(payload.get("tool_name") or "")
+    args = payload.get("tool_input") or {}
+    if tool == "Bash":
+        return check_bash(str(args.get("command") or ""), root, cfg)
+    if tool == "Write":
+        path_text = str(args.get("file_path") or "")
+        if not path_text:
+            return {"decision": "allow"}
+        return check_write(
+            path_text, str(args.get("content") or ""), _read_existing(path_text), root, cfg
+        )
+    if tool in ("Edit", "NotebookEdit"):
+        path_text = str(args.get("file_path") or "")
+        if not path_text:
+            return {"decision": "allow"}
+        return check_write(
+            path_text,
+            str(args.get("new_string") or ""),
+            str(args.get("old_string") or ""),
+            root,
+            cfg,
+        )
+    return {"decision": "allow"}
+
+
+def evaluate_stop(payload: dict[str, Any]) -> dict[str, str]:
+    _ = payload
+    return {"decision": "allow"}
+
+
+def evaluate_payload(
+    payload: dict[str, Any], *, repo_root: Path | None = None
+) -> dict[str, str]:
+    if "toolCall" in payload or "tool_name" in payload:
+        return evaluate_pre_tool_use(payload, repo_root=repo_root)
+    if "terminationReason" in payload:
+        return evaluate_stop(payload)
+    return {"decision": "allow"}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Dual-harness PreToolUse SDLC Safety Guard")
+    parser.add_argument("--repo-root", default=None, help="Override repository root (for tests)")
+    args = parser.parse_args(argv)
+    repo_root = Path(args.repo_root).resolve() if args.repo_root else _default_repo_root()
+
+    try:
+        raw = sys.stdin.read()
+        if not raw.strip():
+            return 0
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            return 0
+    except Exception:
+        return 0
+
+    is_jetski = "toolCall" in payload or "terminationReason" in payload
+    try:
+        res = evaluate_payload(payload, repo_root=repo_root)
+    except Exception as exc:
+        if is_jetski:
+            print(json.dumps({"decision": "allow", "reason": f"Hook fallback: {exc}"}))
+        return 0
+
+    if is_jetski:
+        print(json.dumps(res))
+        return 0
+
+    if res.get("decision") == "deny":
+        print(res.get("reason", "Blocked by SDLC policy guard."), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > scripts/check_docs_chain.py
+#!/usr/bin/env python3
+"""Enforce YAML front-matter SDLC artifact chain integrity and citation validity.
+
+Pure Python 3.14 stdlib so CI can run this before package installation.
+Legacy numbered artifacts (`000-*.md` through `999-*.md`) without YAML front
+matter are grandfathered cleanly; all dated `YYYY-MM-DD-*.md` artifacts (and
+any file carrying YAML front matter) are enforced strictly.
+
+Checks:
+1. Shape: `slug`, `kind` (matching directory), valid `status` per kind state
+   machine, `parent` on plans (resolving spec or explicit `none`), and
+   `shipped:` on `shipped` plans.
+2. Slug consistency: intent cannot remain `proposed`/`rejected` once a spec or
+   plan shares its slug; `in-progress`/`shipped` plan cannot point at a `draft`
+   spec; plan `parent` must be a spec artifact carrying the same slug.
+3. Shipped commit reachability: `shipped:` must be a hex commit SHA present in
+   git and reachable from `HEAD` (gracefully degraded on shallow clones).
+4. Repo-wide citations: every `docs/{intent,specs,plans}/<dated>.md` reference
+   in tracked files must exist on disk.
+5. Bidirectional plan checkboxes: `shipped` plans may not have unticked `- [ ]`
+   boxes; non-shipped plans with `- [x]` boxes and zero `- [ ]` boxes fail.
+
+Exit codes: 0 clean, 1 violations found.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import pathlib
+import re
+import subprocess
+import sys
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+
+STATES: dict[str, set[str]] = {
+    "intent": {"proposed", "accepted", "superseded", "rejected"},
+    "spec": {"draft", "approved", "superseded"},
+    "plan": {"draft", "approved", "in-progress", "shipped", "abandoned"},
+    "report": {"final"},
+}
+
+KIND_OF_DIR: dict[str, str] = {
+    "intent": "intent",
+    "specs": "spec",
+    "plans": "plan",
+    "reports": "report",
+}
+
+DECIDED_INTENT = frozenset({"accepted", "superseded"})
+STARTED_PLAN = frozenset({"in-progress", "shipped"})
+
+_LEGACY_NUMBERED = re.compile(r"^[0-9]{3}-.*\.md$")
+_CITATION = re.compile(r"docs/(?:specs|plans|intent)/\d{4}-\d{2}-\d{2}-[0-9A-Za-z._-]*\.md")
+_SHA = re.compile(r"[0-9a-f]{7,40}")
+_OPEN_BOX = re.compile(r"^\s*[-*]\s\[ \]", re.MULTILINE)
+_DONE_BOX = re.compile(r"^\s*[-*]\s\[[xX]\]", re.MULTILINE)
+_SKIP_FILENAMES = frozenset({"README.md", "00-ROADMAP.md"})
+
+
+@dataclasses.dataclass(frozen=True)
+class Artifact:
+    rel: str
+    name: str
+    kind: str
+    slug: str | None
+    status: str | None
+    parent: str | None
+    shipped: str | None
+
+
+def read_front_matter(path: pathlib.Path) -> dict[str, str] | None:
+    """Parse leading flat YAML `---` front matter without external dependencies."""
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    if not text.startswith("---\n"):
+        return None
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        return None
+    fields: dict[str, str] = {}
+    for line in text[4:end].split("\n"):
+        if ":" in line:
+            key, _, value = line.partition(":")
+            fields[key.strip()] = value.split("#")[0].strip()
+    return fields
+
+
+def read_artifacts(docs: pathlib.Path, repo: pathlib.Path, problems: list[str]) -> list[Artifact]:
+    artifacts: list[Artifact] = []
+    for directory, kind in KIND_OF_DIR.items():
+        folder = docs / directory
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.md")):
+            if path.name in _SKIP_FILENAMES:
+                continue
+            rel = path.relative_to(repo).as_posix()
+            fields = read_front_matter(path)
+            if fields is None:
+                if _LEGACY_NUMBERED.match(path.name):
+                    continue
+                problems.append(f"{rel}: no YAML front matter block")
+                artifacts.append(Artifact(rel, path.name, kind, None, None, None, None))
+                continue
+            for required in ("slug", "kind", "status"):
+                if not fields.get(required):
+                    problems.append(f"{rel}: front matter is missing `{required}`")
+            if fields.get("kind") not in (None, "", kind):
+                problems.append(
+                    f"{rel}: kind is `{fields['kind']}` but it sits in docs/{directory}/"
+                )
+            status = fields.get("status")
+            if status and status not in STATES[kind]:
+                allowed = ", ".join(sorted(STATES[kind]))
+                problems.append(f"{rel}: status `{status}` is not one of: {allowed}")
+
+            parent = fields.get("parent")
+            if kind == "plan":
+                if not parent:
+                    problems.append(
+                        f"{rel}: a plan must declare `parent` (a spec path, or `none`)"
+                    )
+                elif parent != "none" and not (repo / parent).exists():
+                    problems.append(f"{rel}: parent `{parent}` does not resolve")
+                if status == "shipped" and not fields.get("shipped"):
+                    problems.append(
+                        f"{rel}: status is shipped but there is no `shipped:` commit SHA"
+                    )
+            artifacts.append(
+                Artifact(
+                    rel=rel,
+                    name=path.name,
+                    kind=kind,
+                    slug=fields.get("slug") or None,
+                    status=status or None,
+                    parent=parent or None,
+                    shipped=fields.get("shipped") or None,
+                )
+            )
+    return artifacts
+
+
+def check_slug_consistency(
+    artifacts: list[Artifact], repo: pathlib.Path, problems: list[str]
+) -> int:
+    by_slug: dict[str, list[Artifact]] = {}
+    for artifact in artifacts:
+        if artifact.slug:
+            by_slug.setdefault(artifact.slug, []).append(artifact)
+    by_rel = {artifact.rel: artifact for artifact in artifacts}
+    checked = 0
+
+    for slug, group in sorted(by_slug.items()):
+        intent = next((a for a in group if a.kind == "intent"), None)
+        specs = [a for a in group if a.kind == "spec"]
+        plans = [a for a in group if a.kind == "plan"]
+        downstream = specs + plans
+
+        if intent is not None and intent.status is not None and downstream:
+            checked += 1
+            if intent.status not in DECIDED_INTENT:
+                names = ", ".join(sorted(d.name for d in downstream))
+                verdict = (
+                    "was rejected, but"
+                    if intent.status == "rejected"
+                    else f"is still `{intent.status}`, but"
+                )
+                problems.append(
+                    f"{intent.rel}: {verdict} {names} already exists for slug `{slug}`"
+                )
+
+        specs_by_rel = {s.rel: s for s in specs}
+        for plan in (p for p in plans if p.status in STARTED_PLAN):
+            spec = specs_by_rel.get(str(plan.parent))
+            if spec is not None and spec.status == "draft":
+                checked += 1
+                problems.append(
+                    f"{plan.rel}: is `{plan.status}` while its spec {spec.name} is still `draft`"
+                )
+
+    for plan in artifacts:
+        if plan.kind != "plan" or plan.parent in (None, "none"):
+            continue
+        target = by_rel.get(str(plan.parent))
+        if target is None:
+            if (repo / str(plan.parent)).exists():
+                checked += 1
+                problems.append(
+                    f"{plan.rel}: parent `{plan.parent}` exists but is not an artifact"
+                )
+            continue
+        checked += 1
+        if target.kind != "spec":
+            problems.append(
+                f"{plan.rel}: parent `{plan.parent}` is a {target.kind}, not a spec"
+            )
+        elif target.slug != plan.slug:
+            problems.append(
+                f"{plan.rel}: parent `{plan.parent}` carries slug `{target.slug}`, "
+                f"not `{plan.slug}`"
+            )
+    return checked
+
+
+def _git(repo: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], capture_output=True, text=True, cwd=repo)
+
+
+def check_shipped_commits(
+    artifacts: list[Artifact], repo: pathlib.Path, problems: list[str]
+) -> int:
+    stamped = [a for a in artifacts if a.kind == "plan" and a.shipped]
+    if not stamped:
+        return 0
+    if _git(repo, "rev-parse", "--git-dir").returncode != 0:
+        print(f"docs-chain: not a git checkout; {len(stamped)} shipped commit(s) unverified")
+        return 0
+    if _git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+        print(f"docs-chain: shallow clone; {len(stamped)} shipped commit(s) unverified")
+        return 0
+    if _git(repo, "rev-parse", "--verify", "HEAD").returncode != 0:
+        print(f"docs-chain: no commits yet; {len(stamped)} shipped commit(s) unverified")
+        return 0
+
+    verdicts: dict[str, str | None] = {}
+    for sha in sorted({str(a.shipped) for a in stamped}):
+        if not _SHA.fullmatch(sha):
+            verdicts[sha] = "is not a commit SHA (branches, tags, or HEAD move)"
+        elif _git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
+            verdicts[sha] = "is not a commit in this repository"
+        elif _git(repo, "merge-base", "--is-ancestor", sha, "HEAD").returncode != 0:
+            verdicts[sha] = "is a commit, but is not reachable from HEAD"
+        else:
+            verdicts[sha] = None
+
+    for plan in stamped:
+        why = verdicts[str(plan.shipped)]
+        if why is not None:
+            problems.append(f"{plan.rel}: shipped `{plan.shipped}` {why}")
+    return len(stamped)
+
+
+def check_citations(repo: pathlib.Path, problems: list[str]) -> int:
+    ls = _git(repo, "ls-files", "-z")
+    if ls.returncode != 0:
+        return 0
+    checked = 0
+    for name in ls.stdout.split("\0"):
+        if not name:
+            continue
+        path = repo / name
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for match in sorted(set(_CITATION.findall(text))):
+            checked += 1
+            if not (repo / match).exists():
+                problems.append(f"{name}: cites `{match}`, which does not exist")
+    return checked
+
+
+def check_plan_checkboxes(
+    artifacts: list[Artifact], repo: pathlib.Path, problems: list[str]
+) -> int:
+    checked = 0
+    for art in artifacts:
+        if art.kind != "plan" or art.status != "shipped":
+            continue
+        checked += 1
+        text = (repo / art.rel).read_text(encoding="utf-8", errors="ignore")
+        open_boxes = _OPEN_BOX.findall(text)
+        if open_boxes:
+            problems.append(
+                f"{art.rel}: shipped with {len(open_boxes)} unticked task box(es). "
+                "Tick completed items or rewrite dropped tasks as `- [x] Task - DROPPED: <reason>`."
+            )
+    return checked
+
+
+def check_finished_plans_are_stamped(
+    artifacts: list[Artifact], repo: pathlib.Path, problems: list[str]
+) -> int:
+    checked = 0
+    for art in artifacts:
+        if art.kind != "plan" or art.status in ("shipped", "abandoned", None):
+            continue
+        text = (repo / art.rel).read_text(encoding="utf-8", errors="ignore")
+        if _DONE_BOX.search(text) and not _OPEN_BOX.search(text):
+            checked += 1
+            problems.append(
+                f"{art.rel}: every task is ticked but status is {art.status!r}. "
+                "Stamp `status: shipped` with `shipped: <sha>` or untick incomplete tasks."
+            )
+    return checked
+
+
+def check_plans_account_for_feature_map(
+    artifacts: list[Artifact], repo: pathlib.Path, problems: list[str]
+) -> int:
+    """When docs/FEATURE-MAP.md exists, shipped plans must explicitly account for it."""
+    feature_map_rel = "docs/FEATURE-MAP.md"
+    if not (repo / feature_map_rel).is_file():
+        return 0
+    checked = 0
+    for art in artifacts:
+        if art.kind != "plan" or art.status != "shipped":
+            continue
+        checked += 1
+        text = (repo / art.rel).read_text(encoding="utf-8", errors="ignore")
+        if feature_map_rel not in text:
+            problems.append(
+                f"{art.rel}: shipped without accounting for `{feature_map_rel}`. "
+                "Add a task line naming it (ticked, or `- [x] Update docs/FEATURE-MAP.md - DROPPED: <reason>`)."
+            )
+    return checked
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify SDLC docs chain integrity.")
+    parser.add_argument("--repo", default=str(REPO), help="Repository root path")
+    args = parser.parse_args(argv)
+
+    repo = pathlib.Path(args.repo).resolve()
+    docs = repo / "docs"
+    problems: list[str] = []
+
+    artifacts = read_artifacts(docs, repo, problems)
+    rules = check_slug_consistency(artifacts, repo, problems)
+    commits = check_shipped_commits(artifacts, repo, problems)
+    citations = check_citations(repo, problems)
+    boxes = check_plan_checkboxes(artifacts, repo, problems)
+    check_finished_plans_are_stamped(artifacts, repo, problems)
+    mapped = check_plans_account_for_feature_map(artifacts, repo, problems)
+
+    if problems:
+        print(f"docs-chain: {len(problems)} problem(s)\n")
+        for problem in problems:
+            print(f"  {problem}")
+        return 1
+
+    print(
+        f"docs-chain: {len(artifacts)} YAML artifacts, {citations} citations, "
+        f"{commits} shipped commits, {boxes} shipped plans, {mapped} feature-map checks, "
+        f"{rules} cross-artifact rules, all consistent"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > scripts/generate_docs_index.py
+#!/usr/bin/env python3
+"""Generate `docs/INDEX.md` from YAML front matter across `docs/{intent,specs,plans,reports}`.
+
+Never hand-edit `docs/INDEX.md`. CI runs `--check` and fails on drift.
+Deliberately omits global aggregate counts inside the generated file so
+parallel branches adding initiatives merge cleanly without line conflicts.
+
+Usage:
+    python3 scripts/generate_docs_index.py          # write docs/INDEX.md
+    python3 scripts/generate_docs_index.py --check  # exit 1 if stale
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import pathlib
+import sys
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+ORDER = {"intent": 0, "spec": 1, "plan": 2, "report": 3}
+_SKIP_FILES = frozenset({"README.md", "00-ROADMAP.md"})
+
+
+def front_matter(path: pathlib.Path) -> dict[str, str]:
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    if not text.startswith("---\n"):
+        return {}
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        return {}
+    out: dict[str, str] = {}
+    for line in text[4:end].split("\n"):
+        if ":" in line:
+            key, _, val = line.partition(":")
+            out[key.strip()] = val.split("#")[0].strip()
+    return out
+
+
+def collect(docs: pathlib.Path) -> dict[str, list[tuple[pathlib.Path, dict[str, str]]]]:
+    by_slug: dict[str, list[tuple[pathlib.Path, dict[str, str]]]] = collections.defaultdict(list)
+    for directory in ("intent", "specs", "plans", "reports"):
+        folder = docs / directory
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.md")):
+            if path.name in _SKIP_FILES:
+                continue
+            fm = front_matter(path)
+            if fm.get("slug"):
+                by_slug[fm["slug"]].append((path, fm))
+    for entries in by_slug.values():
+        entries.sort(key=lambda item: (ORDER.get(item[1].get("kind", ""), 9), item[0].name))
+    return by_slug
+
+
+def render(docs: pathlib.Path) -> str:
+    by_slug = collect(docs)
+    lines = [
+        "# Artifact Index",
+        "",
+        "Generated by `scripts/generate_docs_index.py` from YAML front matter.",
+        "Do not edit by hand; CI runs `--check` and fails on drift.",
+        "",
+        "Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.md`.",
+        "",
+        "---",
+        "",
+    ]
+
+    for slug in sorted(by_slug):
+        entries = by_slug[slug]
+        lines += [
+            f"## {slug}",
+            "",
+            "| Artifact | Kind | Status | Shipped |",
+            "|---|---|---|---|",
+        ]
+        for path, fm in entries:
+            rel = path.relative_to(docs).as_posix()
+            lines.append(
+                f"| [{path.name}]({rel}) | {fm.get('kind', '?')} "
+                f"| {fm.get('status', '?')} | {fm.get('shipped', '-')} |"
+            )
+        kinds = {fm.get("kind") for _, fm in entries}
+        if "plan" in kinds and "spec" not in kinds:
+            lines += ["", "No design spec (`parent: none`)."]
+        lines.append("")
+
+    if not by_slug:
+        lines += ["_No YAML-front-matter initiatives recorded yet._", ""]
+
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Generate or verify docs/INDEX.md.")
+    parser.add_argument("--repo", default=str(REPO), help="Repository root path")
+    parser.add_argument("--check", action="store_true", help="Exit 1 if docs/INDEX.md is stale")
+    args = parser.parse_args(argv)
+
+    repo = pathlib.Path(args.repo).resolve()
+    docs = repo / "docs"
+    index_path = docs / "INDEX.md"
+    rendered = render(docs)
+
+    if args.check:
+        current = index_path.read_text(encoding="utf-8") if index_path.exists() else ""
+        if current != rendered:
+            print(
+                "docs-index: docs/INDEX.md is stale.\n"
+                "Run `python3 scripts/generate_docs_index.py` and commit the updated file."
+            )
+            return 1
+        print("docs-index: up to date")
+        return 0
+
+    docs.mkdir(parents=True, exist_ok=True)
+    index_path.write_text(rendered, encoding="utf-8")
+    by_slug = collect(docs)
+    plans = [e for entries in by_slug.values() for e in entries if e[1].get("kind") == "plan"]
+    shipped = sum(1 for _, fm in plans if fm.get("status") == "shipped")
+    print(
+        f"docs-index: wrote {index_path.relative_to(repo).as_posix()} - "
+        f"{len(by_slug)} initiative(s), {len(plans)} plan(s), {shipped} shipped"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > scripts/check_agents_md.py
+#!/usr/bin/env python3
+"""Verify that claims in root agent directives and README.md still hold.
+
+Checks:
+1. Every repo-rooted path in backticks across root directive files and README.md exists on disk.
+2. Claimed Python versions agree with `pyproject.toml` `requires-python`, and
+   `[tool.ruff] target-version` / `[tool.mypy] python_version` agree with `requires-python`.
+3. Required directive files are tracked in git with exact uppercase spelling
+   (prevents macOS case-insensitivity bugs from breaking Linux CI).
+4. Each primary directive stays below `WORD_CEILING` so deep knowledge lives in
+   skills and post-mortems live in `docs/references/lessons.md`.
+
+Exit codes: 0 clean, 1 claims no longer hold.
+"""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import re
+import subprocess
+import sys
+import tomllib
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+DEFAULT_WORD_CEILING = 2500
+
+PRIMARY_DIRECTIVES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "DSH.md", "CODEX.md")
+
+_PATH = re.compile(
+    r"`([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+/?"
+    r"(?:\.(?:py|ts|tsx|js|json|yaml|yml|md|css|toml|sh|mdc))?)`"
+)
+
+_NOT_A_PATH = re.compile(
+    r"""
+      YYYY-MM-DD          # template date placeholder
+    | \bNNN\b             # template sequence placeholder
+    | ^https?:            # URLs
+    | \*                  # globs
+    | ^\.\.               # relative parent paths
+    | ^@                  # npm scopes / aliases
+    | ^<                  # angle-bracket placeholders
+    | \[                  # bracket placeholders like [feature]
+    | ^feat/              # git branch examples
+    | ^api/               # HTTP endpoint examples
+    | ^origin/            # git remote refs
+    | /\.env$             # gitignored local env files
+    | /my-                # illustrative CLI examples
+    | ^docs/intent/incident- # example incident filenames
+    | ^docs/specs/00X-    # illustrative walkthrough placeholders
+    | ^docs/plans/00X-
+    | ^docs/intent/00X-
+    | ^docs/reviews/00X-
+    | ^docs/intent/000-   # only validated if repo has it; real files resolve
+    """,
+    re.X,
+)
+
+
+def python_floor(spec: str) -> tuple[str, str] | None:
+    """Return the `(major, minor)` lower bound from a PEP 440 `requires-python` specifier."""
+    for clause in spec.split(","):
+        found = re.match(r"\s*(?:>=|~=|==)\s*(\d+)\.(\d+)", clause)
+        if found:
+            return found.group(1), found.group(2)
+    return None
+
+
+def claimed_python_versions(text: str) -> set[str]:
+    return set(re.findall(r"Python\s+(\d+\.\d+)", text))
+
+
+def check_pyproject_pins(repo: pathlib.Path) -> tuple[str | None, list[str]]:
+    toml_path = repo / "pyproject.toml"
+    if not toml_path.is_file():
+        return None, []
+    data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+    spec = data.get("project", {}).get("requires-python", "")
+    if not spec:
+        return None, []
+    floor = python_floor(spec)
+    if floor is None:
+        return None, [f"pyproject.toml: cannot parse lower bound from requires-python {spec!r}"]
+    major, minor = floor
+    version = f"{major}.{minor}"
+    problems: list[str] = []
+    tools = data.get("tool", {})
+
+    ruff_target = tools.get("ruff", {}).get("target-version")
+    if ruff_target is not None and ruff_target != f"py{major}{minor}":
+        problems.append(
+            f"pyproject.toml: requires-python is {version} but "
+            f'[tool.ruff] target-version is "{ruff_target}", expected "py{major}{minor}"'
+        )
+
+    mypy_ver = tools.get("mypy", {}).get("python_version")
+    if mypy_ver is not None and mypy_ver != version:
+        problems.append(
+            f"pyproject.toml: requires-python is {version} but "
+            f'[tool.mypy] python_version is "{mypy_ver}", expected "{version}"'
+        )
+    return version, problems
+
+
+def check_case_tracked_directives(
+    repo: pathlib.Path, required: tuple[str, ...]
+) -> list[str]:
+    ls = subprocess.run(
+        ["git", "ls-files", "-s", "--", *required],
+        capture_output=True,
+        text=True,
+        cwd=repo,
+    )
+    if ls.returncode != 0:
+        return []
+    tracked = set()
+    for row in ls.stdout.splitlines():
+        _, _, path = row.partition("\t")
+        if path:
+            tracked.add(path.strip())
+    if not tracked:
+        # Uncommitted fresh scaffold; verify exact case on filesystem instead.
+        actual = {child.name for child in repo.iterdir()}
+        return [
+            f"{name}: missing with exact case on disk"
+            for name in required
+            if (repo / name).exists() and name not in actual
+        ]
+    problems: list[str] = []
+    for name in required:
+        if (repo / name).exists() and name not in tracked:
+            problems.append(
+                f"{name}: exists on disk but is not tracked in git with exact case "
+                "(case-insensitive filesystems hide broken Linux/CI lookups)"
+            )
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify root directives and README.md claims.")
+    parser.add_argument("--repo", default=str(REPO), help="Repository root path")
+    parser.add_argument(
+        "--word-ceiling",
+        type=int,
+        default=DEFAULT_WORD_CEILING,
+        help="Maximum words allowed per primary directive file",
+    )
+    args = parser.parse_args(argv)
+
+    repo = pathlib.Path(args.repo).resolve()
+    problems: list[str] = []
+    top_level = {child.name for child in repo.iterdir() if child.is_dir()}
+
+    files_to_check = [name for name in (*PRIMARY_DIRECTIVES, "README.md") if (repo / name).is_file()]
+    if not files_to_check:
+        print("check-agents-md: no directive or README.md files found")
+        return 1
+
+    expected_py, pin_problems = check_pyproject_pins(repo)
+    problems.extend(pin_problems)
+
+    checked_paths = 0
+    for name in files_to_check:
+        text = (repo / name).read_text(encoding="utf-8")
+        # 1. Backticked repo-rooted paths resolve
+        for match in sorted(set(_PATH.findall(text))):
+            if _NOT_A_PATH.search(match):
+                continue
+            head = match.split("/", 1)[0]
+            if head not in top_level:
+                continue
+            checked_paths += 1
+            if not (repo / match).exists():
+                problems.append(f"{name}: cites `{match}`, which does not exist")
+
+        # 2. Claimed Python versions agree with pyproject.toml
+        if expected_py:
+            for claimed in sorted(claimed_python_versions(text)):
+                if claimed != expected_py:
+                    problems.append(
+                        f"{name}: claims Python {claimed}, but pyproject.toml requires {expected_py}"
+                    )
+
+        # 3. Word ceiling on primary directives
+        if name in PRIMARY_DIRECTIVES:
+            words = len(text.split())
+            if words > args.word_ceiling:
+                problems.append(
+                    f"{name}: {words} words exceeds ceiling of {args.word_ceiling}. "
+                    "Move deep invariants to skills and post-mortems to docs/references/lessons.md."
+                )
+
+    # 4. Exact case tracking in git
+    problems.extend(check_case_tracked_directives(repo, PRIMARY_DIRECTIVES))
+
+    if problems:
+        print(f"check-agents-md: {len(problems)} problem(s)\n")
+        for problem in problems:
+            print(f"  {problem}")
+        return 1
+
+    py_label = f"Python {expected_py}" if expected_py else "no pyproject.toml"
+    print(
+        f"check-agents-md: {len(files_to_check)} files checked, {checked_paths} paths resolve, "
+        f"{py_label} consistent, exact case verified"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > scripts/check_feature_map.py
+#!/usr/bin/env python3
+"""Config-driven feature surface gate against `docs/FEATURE-MAP.md`.
+
+Reads triggers from `sdlc-surface.json` (pure Python 3.14 stdlib):
+1. `registry_triggers`: any modification fires.
+2. `surface_dir_triggers`: adding or deleting a non-test file fires.
+3. Waiver: a commit trailer `Feature-map: none - <reason>` parsed via Git's
+   native `%(trailers:...)` format passes and records why in git history.
+
+Exit codes:
+  0  clean or waived
+  1  this branch changed feature surface without updating the map (blocks gh pr create)
+  3  the feature map itself is missing, unstamped, or has an invalid commit stamp (CI-only)
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+BASE_CANDIDATES = ("origin/main", "main")
+
+_NOT_SURFACE = re.compile(
+    r"""
+      (^|/)(tests?|__tests__|__pycache__)/
+    | (^|/)test_[^/]+\.py$
+    | \.(test|spec)\.(ts|tsx|js|jsx)$
+    | (^|/)conftest\.py$
+    | (^|/)__init__\.py$
+    """,
+    re.X,
+)
+_WAIVER_VALUE = re.compile(r"^(?:none|n/a)[ \t]*-[ \t]*(\S.*)$", re.IGNORECASE | re.DOTALL)
+_WAIVER_BARE = re.compile(r"^(?:none|n/a)[ \t]*-?[ \t]*$", re.IGNORECASE)
+_STAMP = re.compile(r"Verified against `([0-9a-f]{7,40})` \((\d{4}-\d{2}-\d{2})\)")
+
+
+@dataclasses.dataclass(frozen=True)
+class Trigger:
+    path: str
+    section: str
+    registry: bool
+
+    def matches(self, rel_path: str) -> bool:
+        return rel_path.startswith(self.path) if self.path.endswith("/") else rel_path == self.path
+
+
+def load_surface_config(repo: pathlib.Path) -> tuple[str, list[Trigger]]:
+    cfg_path = repo / "sdlc-surface.json"
+    if not cfg_path.is_file():
+        return "docs/FEATURE-MAP.md", []
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    map_path = str(data.get("map_path") or "docs/FEATURE-MAP.md")
+    triggers: list[Trigger] = []
+    for item in data.get("registry_triggers") or []:
+        triggers.append(Trigger(str(item["path"]), str(item["section"]), True))
+    for item in data.get("surface_dir_triggers") or []:
+        triggers.append(Trigger(str(item["path"]), str(item["section"]), False))
+    return map_path, triggers
+
+
+def git(*args: str, repo: pathlib.Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], capture_output=True, text=True, cwd=repo)
+
+
+def resolve_base(repo: pathlib.Path, explicit: str | None) -> str | None:
+    candidates = (explicit,) if explicit else BASE_CANDIDATES
+    for ref in candidates:
+        if (
+            ref
+            and git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", repo=repo).returncode
+            == 0
+        ):
+            return ref
+    return None
+
+
+def changed_files(repo: pathlib.Path, rev_range: str | None) -> dict[str, str]:
+    out: dict[str, str] = {}
+
+    def record(path: str, status: str) -> None:
+        if out.get(path) in ("A", "D") and status == "M":
+            return
+        out[path] = status
+
+    if rev_range:
+        fields = git("diff", "--name-status", "-z", rev_range, repo=repo).stdout.split("\0")
+        i = 0
+        while i < len(fields):
+            code = fields[i]
+            if not code:
+                i += 1
+                continue
+            if code[0] == "R" and i + 2 < len(fields):
+                record(fields[i + 1], "D")
+                record(fields[i + 2], "A")
+                i += 3
+            elif i + 1 < len(fields):
+                record(fields[i + 1], code[0])
+                i += 2
+            else:
+                break
+
+    entries = git("status", "--porcelain", "-z", repo=repo).stdout.split("\0")
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        if len(entry) < 4:
+            i += 1
+            continue
+        code, path = entry[:2], entry[3:]
+        if code[0] == "R" and i + 1 < len(entries):
+            record(path, "A")
+            record(entries[i + 1], "D")
+            i += 2
+            continue
+        letter = code.strip()[0]
+        record(path, "A" if letter == "?" else letter)
+        i += 1
+    return out
+
+
+def fired(changed: dict[str, str], triggers: list[Trigger]) -> list[tuple[str, Trigger, str]]:
+    hits: list[tuple[str, Trigger, str]] = []
+    for path, status in sorted(changed.items()):
+        if _NOT_SURFACE.search(path):
+            continue
+        for trigger in triggers:
+            if not trigger.matches(path):
+                continue
+            if trigger.registry or status in ("A", "D"):
+                hits.append((path, trigger, status))
+    return hits
+
+
+def waiver(repo: pathlib.Path, rev_range: str | None) -> tuple[str | None, bool]:
+    if not rev_range:
+        return None, False
+    raw = git(
+        "log",
+        "--format=%(trailers:key=Feature-map,valueonly,separator=%x00)%x00",
+        rev_range,
+        repo=repo,
+    ).stdout
+    attempted = False
+    for value in (v.strip() for v in raw.split("\0")):
+        if not value:
+            continue
+        found = _WAIVER_VALUE.match(value)
+        if found:
+            return " ".join(found.group(1).split()), True
+        if _WAIVER_BARE.match(value):
+            attempted = True
+    return None, attempted
+
+
+def exists_case_exactly(repo: pathlib.Path, rel: str) -> bool:
+    path = repo / rel
+    parent = path.parent
+    if not parent.is_dir():
+        return False
+    return path.name in {child.name for child in parent.iterdir()}
+
+
+def check_stamp(repo: pathlib.Path, map_rel: str, problems: list[str]) -> str:
+    path = repo / map_rel
+    if not exists_case_exactly(repo, map_rel):
+        problems.append(f"{map_rel} does not exist (with exact casing).")
+        return ""
+    found = _STAMP.search(path.read_text(encoding="utf-8"))
+    if not found:
+        problems.append(
+            f"{map_rel} has no `Verified against `<sha>` (<date>)` stamp line in its header."
+        )
+        return ""
+    sha, date = found.group(1), found.group(2)
+    if git("rev-parse", "--is-shallow-repository", repo=repo).stdout.strip() == "true":
+        return f"stamped {sha} ({date}), unverified in shallow clone"
+    if git("rev-parse", "--verify", "HEAD", repo=repo).returncode != 0:
+        return f"stamped {sha} ({date}), unverified before initial commit"
+    if git("cat-file", "-e", f"{sha}^{{commit}}", repo=repo).returncode != 0:
+        problems.append(f"{map_rel}: stamped `{sha}`, which is not a commit in this repository")
+        return ""
+    if git("merge-base", "--is-ancestor", sha, "HEAD", repo=repo).returncode != 0:
+        problems.append(f"{map_rel}: stamped `{sha}`, which is not reachable from HEAD")
+        return ""
+    behind = git("rev-list", "--count", f"{sha}..HEAD", repo=repo).stdout.strip() or "0"
+    return f"stamped {sha} ({date}), {behind} commits behind HEAD"
+
+
+def _report(map_rel: str, map_problems: list[str], gate_problems: list[str]) -> int:
+    if gate_problems:
+        print("check-feature-map: branch does not account for its surface changes\n")
+        for problem in gate_problems + map_problems:
+            print(problem)
+        return 1
+    if map_problems:
+        print(f"check-feature-map: {map_rel} itself is not in a usable state\n")
+        for problem in map_problems:
+            print(problem)
+        return 3
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify branch surface changes update FEATURE-MAP.")
+    parser.add_argument("--base", help="Base ref (default: origin/main, main)")
+    parser.add_argument("--range", dest="rev_range", help="Explicit A..B commit range")
+    parser.add_argument("--repo", default=str(REPO), help="Repository root path")
+    args = parser.parse_args(argv)
+
+    repo = pathlib.Path(args.repo).resolve()
+    map_rel, triggers = load_surface_config(repo)
+    map_problems: list[str] = []
+    gate_problems: list[str] = []
+    stamp = check_stamp(repo, map_rel, map_problems)
+
+    rev_range = args.rev_range
+    if rev_range is None:
+        base = resolve_base(repo, args.base)
+        merge_base = git("merge-base", base, "HEAD", repo=repo).stdout.strip() if base else ""
+        head = git("rev-parse", "HEAD", repo=repo).stdout.strip()
+        if merge_base and merge_base != head:
+            rev_range = f"{merge_base}..HEAD"
+
+    changed = changed_files(repo, rev_range)
+    where = rev_range or "the working tree"
+    hits = fired(changed, triggers)
+
+    if not hits:
+        print(
+            f"check-feature-map: {len(changed)} file(s) changed in {where}, "
+            f"none feature surface. {stamp}"
+        )
+        return _report(map_rel, map_problems, gate_problems)
+
+    if map_rel in changed:
+        print(
+            f"check-feature-map: {len(hits)} feature-surface change(s) in {where}, "
+            f"and {map_rel} was updated. {stamp}"
+        )
+        return _report(map_rel, map_problems, gate_problems)
+
+    reason, attempted = waiver(repo, rev_range)
+    if reason:
+        print(f"check-feature-map: {len(hits)} feature-surface change(s), waived: {reason}")
+        return _report(map_rel, map_problems, gate_problems)
+
+    width = max(len(path) for path, _, _ in hits)
+    lines = [f"{len(hits)} file(s) change feature surface, but {map_rel} is untouched.", ""]
+    for path, trigger, status in hits:
+        verb = {"A": "added", "D": "deleted", "M": "changed"}.get(status, status)
+        lines.append(f"  {path:<{width}}  {verb:>7}  ->  map section {trigger.section}")
+    lines += [
+        "",
+        f"Update {map_rel} in this branch or add a commit trailer with a reason:",
+        "    Feature-map: none - <reason why user-facing surface did not change>",
+    ]
+    if attempted:
+        lines.append(
+            "A `Feature-map: none` trailer was found with no reason after the dash; add a reason."
+        )
+    gate_problems.append("\n".join(lines))
+    return _report(map_rel, map_problems, gate_problems)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > scripts/mypy_ratchet.py
+#!/usr/bin/env python3
+"""Monotonic mypy error ratchet: fail on new errors while tolerating a shrinking baseline.
+
+Keys strictly on `file\terror-code` counts (dropping line numbers and message
+text so warm-vs-cold mypy cache phrasing differences never cause false failures).
+
+Usage:
+    uv run mypy . | python3 scripts/mypy_ratchet.py --baseline mypy-baseline.json
+    uv run mypy . | python3 scripts/mypy_ratchet.py --baseline mypy-baseline.json --update
+
+Exit codes: 0 clean, 1 new errors, 2 bad invocation.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import pathlib
+import re
+import sys
+from collections.abc import Iterable
+
+_ERROR = re.compile(
+    r"^(?P<file>[^:]+):(?P<line>\d+):(?:\d+:)? error: (?P<message>.*?)\s+\[(?P<code>[a-z-]+)\]\s*$"
+)
+
+
+def parse(stream: Iterable[str]) -> collections.Counter[str]:
+    found: collections.Counter[str] = collections.Counter()
+    for raw in stream:
+        match = _ERROR.match(raw.rstrip("\n"))
+        if match is None:
+            continue
+        found[f"{match['file']}\t{match['code']}"] += 1
+    return found
+
+
+def load(path: pathlib.Path) -> collections.Counter[str]:
+    if not path.exists():
+        return collections.Counter()
+    return collections.Counter(json.loads(path.read_text(encoding="utf-8")))
+
+
+def save(path: pathlib.Path, counts: collections.Counter[str]) -> None:
+    path.write_text(json.dumps(dict(sorted(counts.items())), indent=2) + "\n", encoding="utf-8")
+
+
+def describe(signature: str) -> str:
+    file_path, code = signature.split("\t", 1)
+    return f"  {file_path}  [{code}]"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Monotonic mypy error ratchet.")
+    parser.add_argument("--baseline", required=True, type=pathlib.Path)
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help="Write the observed errors as the new sorted baseline",
+    )
+    args = parser.parse_args(argv)
+
+    current = parse(sys.stdin)
+    if args.update:
+        save(args.baseline, current)
+        print(f"mypy-ratchet: baseline written to {args.baseline} ({sum(current.values())} errors)")
+        return 0
+
+    baseline = load(args.baseline)
+    new_errors: list[tuple[str, int]] = []
+    for signature, count in sorted(current.items()):
+        allowed = baseline.get(signature, 0)
+        if count > allowed:
+            new_errors.append((signature, count - allowed))
+
+    fixed = sum(
+        max(0, allowed - current.get(signature, 0)) for signature, allowed in baseline.items()
+    )
+
+    if new_errors:
+        introduced = sum(n for _, n in new_errors)
+        print(f"mypy-ratchet: {introduced} new error(s) not in {args.baseline}:\n")
+        for signature, n in new_errors:
+            print(describe(signature) + (f"  (x{n})" if n > 1 else ""))
+        print(
+            "\nFix them, or run with --update and commit the baseline diff if explicitly waived."
+        )
+        return 1
+
+    print(
+        f"mypy-ratchet: no new errors "
+        f"({sum(current.values())} known, {sum(baseline.values())} allowed)"
+    )
+    if fixed:
+        print(
+            f"mypy-ratchet: {fixed} baselined error(s) fixed. Run with --update to tighten baseline."
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > scripts/check_affected_tests.py
+#!/usr/bin/env python3
+"""AST-resolved affected test discovery and execution across Python and TypeScript workspaces.
+
+Parses `git diff -U0` changed line ranges, extracts modified Python AST symbols
+(functions, classes, top-level constants) plus TypeScript reverse-import BFS graphs,
+and runs (or prints via `--dry-run`) only the impacted unit tests.
+
+Pure Python 3.14 stdlib. Exit codes: 0 clean / dry-run / nothing affected, 1 check failed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import collections
+import pathlib
+import re
+import subprocess
+import sys
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+
+_TS_TEST_RE = re.compile(r"\.(test|spec)\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$")
+_TS_CODE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts")
+_TS_RESOLVE_EXTS = ("", ".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.tsx", "/index.js")
+_TS_SPECIFIER_RE = re.compile(
+    r"""(?:from\s+|import\s*\(\s*|import\s+|vi\.(?:mock|doMock)\s*\(\s*)['"]([^'"]+)['"]"""
+)
+_BROAD_PY_FILES = frozenset({"pyproject.toml", "tests/conftest.py", "conftest.py"})
+
+
+def _git(repo: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-c", "core.quotePath=false", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+
+
+def resolve_base_ref(repo: pathlib.Path) -> str:
+    for candidate in ("origin/main", "main", "HEAD~1"):
+        if _git(repo, "rev-parse", "--verify", candidate).returncode == 0:
+            return candidate
+    return "HEAD"
+
+
+def collect_changed_files(base: str, repo: pathlib.Path, working_tree: bool) -> list[str]:
+    files = set(_git(repo, "diff", "--name-only", f"{base}...HEAD").stdout.splitlines())
+    if working_tree:
+        files.update(_git(repo, "diff", "--name-only", "HEAD").stdout.splitlines())
+        files.update(_git(repo, "diff", "--cached", "--name-only").stdout.splitlines())
+        files.update(
+            _git(repo, "ls-files", "--others", "--exclude-standard").stdout.splitlines()
+        )
+    return sorted(f for f in files if f)
+
+
+def _parse_diff_lines(diff_text: str, out: dict[str, set[int]]) -> None:
+    cur_file: str | None = None
+    for line in diff_text.splitlines():
+        if line.startswith("+++ b/"):
+            cur_file = line[6:]
+        elif line.startswith("+++ /dev/null"):
+            cur_file = None
+        elif line.startswith("@@ ") and cur_file:
+            match = re.search(r"\+(\d+)(?:,(\d+))?", line)
+            if match:
+                start = int(match.group(1))
+                count = int(match.group(2)) if match.group(2) is not None else 1
+                if count > 0:
+                    out.setdefault(cur_file, set()).update(range(start, start + count))
+                elif start > 0:
+                    out.setdefault(cur_file, set()).add(start)
+
+
+def collect_changed_lines(
+    base: str, repo: pathlib.Path, working_tree: bool
+) -> dict[str, set[int]]:
+    changed: dict[str, set[int]] = {}
+    _parse_diff_lines(_git(repo, "diff", "-U0", f"{base}...HEAD").stdout, changed)
+    if working_tree:
+        _parse_diff_lines(_git(repo, "diff", "-U0", "HEAD").stdout, changed)
+        _parse_diff_lines(_git(repo, "diff", "-U0", "--cached").stdout, changed)
+        for untracked in _git(
+            repo, "ls-files", "--others", "--exclude-standard"
+        ).stdout.splitlines():
+            full = repo / untracked
+            if full.is_file() and untracked.endswith(".py"):
+                count = len(full.read_text(encoding="utf-8", errors="ignore").splitlines())
+                if count > 0:
+                    changed.setdefault(untracked, set()).update(range(1, count + 1))
+    return changed
+
+
+def extract_python_symbols(path: pathlib.Path, lines: set[int]) -> set[str]:
+    if not path.is_file() or path.suffix != ".py":
+        return set()
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (SyntaxError, OSError):
+        return set()
+    symbols: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            end_lineno = getattr(node, "end_lineno", None) or node.lineno
+            if (
+                any(node.lineno <= ln <= end_lineno for ln in lines)
+                and len(node.name) > 3
+                and not node.name.startswith("__")
+            ):
+                symbols.add(node.name)
+    return symbols
+
+
+def discover_python_tests(
+    repo: pathlib.Path,
+    changed: list[str],
+    changed_lines: dict[str, set[int]],
+    src_dir: str = "src",
+    tests_dir: str = "tests",
+) -> tuple[list[str], list[str], bool]:
+    if any(f in _BROAD_PY_FILES for f in changed):
+        return [], [tests_dir], True
+
+    symbols: set[str] = set()
+    for rel, lines in changed_lines.items():
+        if rel.startswith(f"{src_dir}/") and rel.endswith(".py"):
+            symbols.update(extract_python_symbols(repo / rel, lines))
+
+    matched: set[str] = set()
+    for rel in changed:
+        if (
+            rel.startswith(f"{tests_dir}/")
+            and rel.endswith(".py")
+            and pathlib.Path(rel).name.startswith("test_")
+            and (repo / rel).is_file()
+        ):
+            matched.add(rel)
+
+    tests_root = repo / tests_dir
+    if tests_root.is_dir() and symbols:
+        pattern = re.compile(r"\b(" + "|".join(re.escape(s) for s in sorted(symbols)) + r")\b")
+        for tf in tests_root.rglob("test_*.py"):
+            if pattern.search(tf.read_text(encoding="utf-8", errors="ignore")):
+                matched.add(tf.relative_to(repo).as_posix())
+
+    return sorted(symbols), sorted(matched), False
+
+
+def _resolve_ts_specifier(
+    spec: str, importer: pathlib.Path, ws_dir: pathlib.Path
+) -> str | None:
+    src_dir = ws_dir / "src"
+    if spec.startswith("@/"):
+        raw = src_dir / spec[2:]
+    elif spec.startswith(("./", "../")):
+        raw = importer.parent / spec
+    else:
+        return None
+    for ext in _TS_RESOLVE_EXTS:
+        cand = pathlib.Path(str(raw) + ext).resolve()
+        if cand.is_file() and cand.is_relative_to(src_dir.resolve()):
+            return cand.relative_to(ws_dir.resolve()).as_posix()
+    return None
+
+
+def discover_ts_tests(repo: pathlib.Path, changed: list[str]) -> dict[str, list[str]]:
+    """Find TS workspaces (directories with `package.json` + `src/`) and BFS reverse-imports."""
+    results: dict[str, list[str]] = {}
+    ts_workspaces: list[pathlib.Path] = []
+    if (repo / "package.json").is_file() and (repo / "src").is_dir():
+        ts_workspaces.append(repo)
+    for pkg in sorted(repo.glob("*/package.json")):
+        if (pkg.parent / "src").is_dir():
+            ts_workspaces.append(pkg.parent)
+
+    for ws in ts_workspaces:
+        ws_rel = ws.relative_to(repo).as_posix()
+        prefix = "" if ws_rel == "." else f"{ws_rel}/"
+        ws_changed = [
+            f.removeprefix(prefix)
+            for f in changed
+            if (prefix == "" or f.startswith(prefix))
+            and f.removeprefix(prefix).startswith("src/")
+            and f.endswith(_TS_CODE_EXTS)
+        ]
+        if not ws_changed:
+            continue
+
+        dependents: dict[str, set[str]] = {}
+        for f in (ws / "src").rglob("*"):
+            if not f.is_file() or not f.name.endswith(_TS_CODE_EXTS):
+                continue
+            rel = f.relative_to(ws).as_posix()
+            text = f.read_text(encoding="utf-8", errors="ignore")
+            for m in _TS_SPECIFIER_RE.finditer(text):
+                target = _resolve_ts_specifier(m.group(1), f, ws)
+                if target and target != rel:
+                    dependents.setdefault(target, set()).add(rel)
+
+        matched: set[str] = set()
+        queue: collections.deque[tuple[str, int]] = collections.deque(
+            (src, 0) for src in ws_changed
+        )
+        seen = set(ws_changed)
+        while queue:
+            cur, depth = queue.popleft()
+            if _TS_TEST_RE.search(cur):
+                matched.add(cur)
+                continue
+            if depth >= 3:
+                continue
+            for dep in dependents.get(cur, ()):
+                if dep not in seen:
+                    seen.add(dep)
+                    queue.append((dep, depth + 1))
+
+        if matched:
+            results[ws_rel] = sorted(matched)
+    return results
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Discover and run AST-resolved affected tests.")
+    parser.add_argument("--repo", default=str(REPO), help="Repository root path")
+    parser.add_argument("--base", default=None, help="Base git ref")
+    parser.add_argument("--working-tree", action="store_true", help="Include uncommitted changes")
+    parser.add_argument("--dry-run", action="store_true", help="Print plan without executing")
+    args = parser.parse_args(argv)
+
+    repo = pathlib.Path(args.repo).resolve()
+    base = args.base or resolve_base_ref(repo)
+    changed = collect_changed_files(base, repo, args.working_tree)
+    changed_lines = collect_changed_lines(base, repo, args.working_tree)
+
+    symbols, py_tests, broad_py = discover_python_tests(repo, changed, changed_lines)
+    ts_matches = discover_ts_tests(repo, changed)
+
+    if not py_tests and not ts_matches:
+        print("check-affected-tests: no affected unit tests discovered")
+        return 0
+
+    print(f"check-affected-tests: base={base}, symbols={symbols}")
+    if py_tests:
+        print(f"  python ({'broad' if broad_py else 'targeted'}): {', '.join(py_tests)}")
+    for ws, tests in sorted(ts_matches.items()):
+        print(f"  ts[{ws}]: {', '.join(tests)}")
+
+    if args.dry_run:
+        return 0
+
+    exit_code = 0
+    if py_tests:
+        cmd = ["uv", "run", "pytest", "-q", *py_tests]
+        res = subprocess.run(cmd, cwd=repo)
+        if res.returncode != 0:
+            exit_code = 1
+    for ws, tests in sorted(ts_matches.items()):
+        ws_dir = repo if ws == "." else repo / ws
+        res = subprocess.run(["npx", "vitest", "run", *tests], cwd=ws_dir)
+        if res.returncode != 0:
+            exit_code = 1
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > scripts/check_boundaries.py
+#!/usr/bin/env python3
+"""Config-driven Python AST architectural boundary ratchet (`boundaries.json`).
+
+Prevents upward or cross-layer imports declared forbidden in `boundaries.json`,
+with an optional monotonic `allowlist` (`{"rel/path.py": {"forbidden.prefix": count}}`)
+so legacy debt can shrink and never grow.
+
+Pure Python 3.14 stdlib. Exit codes: 0 clean, 1 boundary violation(s) found.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import collections
+import dataclasses
+import json
+import pathlib
+import sys
+from typing import Any
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+
+
+@dataclasses.dataclass(frozen=True, order=True)
+class Violation:
+    rule: str
+    rel_path: str
+    lineno: int
+    target: str
+    matched_prefix: str
+
+
+def _resolve_relative_import(rel_path: str, module: str | None, level: int) -> str | None:
+    if level == 0:
+        return module
+    parts = list(pathlib.PurePosixPath(rel_path).parts)
+    pkg_parts = parts[:-1]
+    ascend = level - 1
+    if ascend > len(pkg_parts):
+        return module
+    base_parts = pkg_parts[: len(pkg_parts) - ascend]
+    if module:
+        return ".".join([*base_parts, module])
+    return ".".join(base_parts) if base_parts else None
+
+
+def _match_prefix(mod_name: str, prefixes: tuple[str, ...]) -> str | None:
+    for prefix in prefixes:
+        if mod_name == prefix or mod_name.startswith(f"{prefix}."):
+            return prefix
+    return None
+
+
+def scan_rule(repo: pathlib.Path, rule: dict[str, Any]) -> list[Violation]:
+    name = str(rule.get("name") or "unnamed")
+    roots = tuple(str(r) for r in (rule.get("source_roots") or []))
+    forbidden = tuple(str(p) for p in (rule.get("forbidden_prefixes") or []))
+    violations: list[Violation] = []
+    seen: set[str] = set()
+
+    for rel_root in roots:
+        root_path = repo / rel_root
+        if not root_path.exists():
+            continue
+        py_files = [root_path] if root_path.is_file() else sorted(root_path.rglob("*.py"))
+        for py_file in py_files:
+            rel_posix = py_file.relative_to(repo).as_posix()
+            if rel_posix in seen:
+                continue
+            seen.add(rel_posix)
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=rel_posix)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        hit = _match_prefix(alias.name, forbidden)
+                        if hit:
+                            violations.append(
+                                Violation(name, rel_posix, node.lineno, alias.name, hit)
+                            )
+                elif isinstance(node, ast.ImportFrom):
+                    resolved = _resolve_relative_import(rel_posix, node.module, node.level)
+                    if resolved:
+                        hit = _match_prefix(resolved, forbidden)
+                        if hit:
+                            violations.append(
+                                Violation(name, rel_posix, node.lineno, resolved, hit)
+                            )
+                        else:
+                            for alias in node.names:
+                                candidate = f"{resolved}.{alias.name}"
+                                sub_hit = _match_prefix(candidate, forbidden)
+                                if sub_hit:
+                                    violations.append(
+                                        Violation(name, rel_posix, node.lineno, candidate, sub_hit)
+                                    )
+    return sorted(violations)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Check Python AST architectural boundaries.")
+    parser.add_argument("--repo", default=str(REPO), help="Repository root path")
+    parser.add_argument("--config", default="boundaries.json", help="Relative path to config JSON")
+    parser.add_argument("--check", action="store_true", help="Exit 1 on violations (default)")
+    args = parser.parse_args(argv)
+
+    repo = pathlib.Path(args.repo).resolve()
+    cfg_path = repo / args.config
+    if not cfg_path.is_file():
+        print(f"check-boundaries: {args.config} not found (skipping)")
+        return 0
+
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    rules = cfg.get("rules") or []
+    allowlist: dict[str, dict[str, int]] = cfg.get("allowlist") or {}
+
+    all_violations: list[Violation] = []
+    for rule in rules:
+        all_violations.extend(scan_rule(repo, rule))
+
+    counts: dict[tuple[str, str], int] = collections.Counter(
+        (v.rel_path, v.matched_prefix) for v in all_violations
+    )
+    failures: list[Violation] = []
+    for v in all_violations:
+        allowed = int((allowlist.get(v.rel_path) or {}).get(v.matched_prefix, 0))
+        if counts[(v.rel_path, v.matched_prefix)] > allowed:
+            failures.append(v)
+
+    if failures:
+        print(f"check-boundaries: {len(failures)} forbidden import violation(s)\n")
+        for v in failures:
+            print(f"  [{v.rule}] {v.rel_path}:{v.lineno} imports `{v.target}` (forbids `{v.matched_prefix}`)")
+        return 1
+
+    print(
+        f"check-boundaries: {len(rules)} rule(s) verified, "
+        f"{len(all_violations)} allowlisted legacy import(s), 0 new violations"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > scripts/new-intent.sh
 #!/usr/bin/env bash
+# ==============================================================================
+# new-intent.sh - Scaffold a new Stage 1 Intent Markdown Artifact
+# ==============================================================================
+
 set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${ROOT_DIR}"
+
+TITLE="${1:-}"
+
+if [ -z "$TITLE" ]; then
+    echo "Usage: $0 <feature-name-or-title>"
+    echo "Example: $0 \"User Claims Status Self-Service\""
+    exit 1
+fi
+
+# Detect directory target: prefer docs/intent/
+INTENT_DIR="intent"
+TEMPLATE_FILE="templates/intent.template.md"
+
+if [ -d "docs/intent" ]; then
+    INTENT_DIR="docs/intent"
+    TEMPLATE_FILE="docs/templates/intent.template.md"
+fi
+
+# Generate slug & date-prefixed filename (eliminates parallel branch number collisions)
+SLUG=$(echo "$TITLE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | sed -E 's/^-+|-+$//g')
+DATE_TODAY=$(date +"%Y-%m-%d")
+
+TARGET_FILE="${INTENT_DIR}/${DATE_TODAY}-${SLUG}-intent.md"
+
+if [ -f "$TARGET_FILE" ]; then
+    echo "❌ Error: File $TARGET_FILE already exists."
+    exit 1
+fi
+
+# Copy template and populate title, slug, and date
+sed -e "s/\[Short Feature \/ Improvement Title\]/${TITLE}/g" \
+    -e "s/\[feature-slug\]/${SLUG}/g" \
+    -e "s/\[YYYY-MM-DD\]/${DATE_TODAY}/g" \
+    "$TEMPLATE_FILE" > "$TARGET_FILE"
+
+echo "✅ Created new intent artifact: $TARGET_FILE"
+echo "👉 Next Step: Open your AI agent and brainstorm requirements using /grill-me!"
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > scripts/check-artifacts.sh
+#!/usr/bin/env bash
+# ==============================================================================
+# check-artifacts.sh - Verify Artifact Chain Integrity & Traceability
+# ==============================================================================
+
+set -euo pipefail
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
 
 echo "  - Checking directory structure..."
+
 DOCS_PREFIX=""
 if [ -d "docs/intent" ]; then
     DOCS_PREFIX="docs/"
@@ -977,89 +3379,124 @@ for dir in "${REQUIRED_DIRS[@]}"; do
     fi
 done
 
-echo "  - Verifying spec -> intent traceability..."
-for spec in ${DOCS_PREFIX}specs/[0-9][0-9][0-9]-*.md; do
-    if [ -f "$spec" ] && ! grep -q "Linked Intent" "$spec"; then
-        echo "  ⚠️  Warning: Spec $spec is missing a 'Linked Intent' reference."
-    fi
-done
+# Strict YAML front-matter, state-machine, SHA reachability & citation checks
+if [ -f "./scripts/check_docs_chain.py" ]; then
+    echo "  - Running strict YAML docs-chain verification..."
+    python3 ./scripts/check_docs_chain.py
+fi
 
-echo "  - Verifying plan -> spec traceability..."
-for plan in ${DOCS_PREFIX}plans/[0-9][0-9][0-9]-*.md; do
-    if [ -f "$plan" ] && ! grep -q "Linked Spec" "$plan"; then
-        echo "  ⚠️  Warning: Plan $plan is missing a 'Linked Spec' reference."
-    fi
-done
+# Check generated artifact index lockfile when present
+if [ -f "./scripts/generate_docs_index.py" ] && [ -f "${DOCS_PREFIX}INDEX.md" ]; then
+    echo "  - Verifying docs/INDEX.md matches front matter..."
+    python3 ./scripts/generate_docs_index.py --check
+fi
+
+# Check CodeGraph knowledge index status
+if [ -d ".codegraph" ]; then
+    echo "  ✓ CodeGraph knowledge index active (.codegraph/ detected)."
+fi
 
 echo "  ✓ Artifact chain structure verified."
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .github/dependabot.yml
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+SDLC_EMBED_EOF
+
+LIVE_GATE_JSON="false"
+if [ "$WITH_LIVE_GATE" = true ]; then
+    LIVE_GATE_JSON="true"
+fi
+
+cat << EOF > sdlc-guard.json
+{
+  "code_prefixes": ["src/", "scripts/", "README.md", "AGENTS.md"],
+  "protected_paths": [],
+  "screenshot_dir": ".playwright-mcp/",
+  "forbid_em_dash": false,
+  "forbid_coauthored_by": false,
+  "enable_feature_map_gate": true,
+  "enable_affected_tests_gate": false,
+  "enable_live_receipt_gate": $LIVE_GATE_JSON,
+  "live_receipt_path": ".playwright-mcp/live-verification-receipt.json"
+}
 EOF
 
-cat << 'EOF' > scripts/new-intent.sh
+cat << 'SDLC_EMBED_EOF' > sdlc-surface.json
+{
+  "map_path": "docs/FEATURE-MAP.md",
+  "registry_triggers": [
+    {
+      "path": "Makefile",
+      "section": "1. Developer Commands"
+    }
+  ],
+  "surface_dir_triggers": [
+    {
+      "path": "scripts/",
+      "section": "2. Automation & SDLC Gates"
+    }
+  ]
+}
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > boundaries.json
+{
+  "rules": [],
+  "allowlist": []
+}
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > scripts/verify.sh
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
 
-TITLE="${1:-}"
-if [ -z "$TITLE" ]; then
-    echo "Usage: $0 <feature-name-or-title>"
-    exit 1
-fi
-
-INTENT_DIR="docs/intent"
-TEMPLATE_FILE="docs/templates/intent.template.md"
-if [ ! -d "$INTENT_DIR" ]; then
-    INTENT_DIR="intent"
-    TEMPLATE_FILE="templates/intent.template.md"
-fi
-
-SLUG=$(echo "$TITLE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | sed -E 's/^-+|-+$//g')
-EXISTING_COUNT=$(find "$INTENT_DIR" -maxdepth 1 -name "[0-9][0-9][0-9]-*.md" | wc -l | tr -d ' ')
-NEXT_NUM=$(printf "%03d" $((EXISTING_COUNT + 1)))
-TARGET_FILE="${INTENT_DIR}/${NEXT_NUM}-${SLUG}.md"
-
-if [ -f "$TARGET_FILE" ]; then
-    echo "❌ Error: File $TARGET_FILE already exists."
-    exit 1
-fi
-
-DATE_TODAY=$(date +"%Y-%m-%d")
-sed -e "s/\[Short Feature \/ Improvement Title\]/${TITLE}/g" \
-    -e "s/\[YYYY-MM-DD\]/${DATE_TODAY}/g" \
-    "$TEMPLATE_FILE" > "$TARGET_FILE"
-
-echo "✅ Created new intent artifact: $TARGET_FILE"
-echo "👉 Next Step: Open Antigravity and brainstorm requirements using /grill-me!"
-EOF
-
-cat << EOF > scripts/verify.sh
-#!/usr/bin/env bash
-set -euo pipefail
-ROOT_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
-cd "\${ROOT_DIR}"
-
-# Enforce project-local UV cache
-export UV_CACHE_DIR="\${ROOT_DIR}/.uv_cache"
+export UV_CACHE_DIR="${ROOT_DIR}/.uv_cache"
 
 echo "=================================================="
 echo "🚀 [SDLC Verify] Running Local Verification Loop..."
 echo "=================================================="
 
-echo "🔍 (1/4) Checking artifact integrity..."
+echo "🔍 (1/4) Checking artifact integrity, index, directives, boundaries, and feature map..."
 if [ -f "./scripts/check-artifacts.sh" ]; then
     bash ./scripts/check-artifacts.sh
+fi
+if [ -f "./scripts/check_agents_md.py" ]; then
+    python3 ./scripts/check_agents_md.py
+fi
+if [ -f "./scripts/check_boundaries.py" ] && [ -f "./boundaries.json" ]; then
+    python3 ./scripts/check_boundaries.py --check
+fi
+if [ -f "./scripts/check_feature_map.py" ] && [ -f "./sdlc-surface.json" ] && [ -f "./docs/FEATURE-MAP.md" ]; then
+    python3 ./scripts/check_feature_map.py
 fi
 
 echo "🧹 (2/4) Running syntax & lint checks..."
 for script in scripts/*.sh; do
-    if [ -f "\$script" ]; then bash -n "\$script"; fi
+    if [ -f "$script" ]; then bash -n "$script"; fi
+done
+for pyfile in scripts/*.py evals/*.py; do
+    if [ -f "$pyfile" ]; then python3 -m py_compile "$pyfile"; fi
 done
 if command -v node >/dev/null 2>&1; then
-    for jsfile in \$(find public src -name "*.js" 2>/dev/null || true); do
-        if [ -f "\$jsfile" ]; then node -c "\$jsfile"; fi
+    for jsfile in $(find public src -name "*.js" 2>/dev/null || true); do
+        if [ -f "$jsfile" ]; then node -c "$jsfile"; fi
     done
 fi
-echo "  ✓ Scripts and JavaScript syntax valid."
+echo "  ✓ Scripts and source syntax valid."
 
 echo "🧪 (3/4) Executing test suite..."
 if [ -d "tests" ] && command -v python3 >/dev/null 2>&1; then
@@ -1069,10 +3506,10 @@ echo "  ✓ Tests green."
 
 echo "🛡️  (4/4) Scanning for unapproved shortcuts (TODO / FIXME stubs)..."
 if [ -d "src" ]; then
-    TODOS=\$(grep -rnE "(TODO|FIXME):" src/ 2>/dev/null || true)
-    if [ -n "\$TODOS" ]; then
+    TODOS=$(grep -rnE "(TODO|FIXME):" src/ 2>/dev/null || true)
+    if [ -n "$TODOS" ]; then
         echo "  ⚠️  Warning: Active TODOs detected in src/:"
-        echo "\$TODOS"
+        echo "$TODOS"
     else
         echo "  ✓ Zero unapproved TODO stubs in src/."
     fi
@@ -1081,9 +3518,9 @@ fi
 echo "=================================================="
 echo "✅ [SDLC Verify] ALL CHECKS PASSED. Ready for review."
 echo "=================================================="
-EOF
+SDLC_EMBED_EOF
 
-cat << 'EOF' > scripts/install-hooks.sh
+cat << 'SDLC_EMBED_EOF' > scripts/install-hooks.sh
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -1096,27 +3533,39 @@ if [ -d ".git" ]; then
     git config core.hooksPath .githooks
     echo "  ✓ Git hooks activated in .githooks/"
 fi
-EOF
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .githooks/pre-commit
+cat << 'SDLC_EMBED_EOF' > .githooks/pre-commit
 #!/usr/bin/env bash
 set -euo pipefail
 
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
 if [ "$CURRENT_BRANCH" = "main" ] || [ "$CURRENT_BRANCH" = "master" ]; then
-    echo "❌ SDLC VIOLATION: Direct commits to '$CURRENT_BRANCH' are forbidden. Create a feature branch: git checkout -b feat/NNN-feature"
+    echo "❌ SDLC VIOLATION: Direct commits to '$CURRENT_BRANCH' are forbidden. Create a feature branch: git checkout -b feat/<slug>"
     exit 1
 fi
 
 STAGED_SRC=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^src/' || true)
 if [ -n "$STAGED_SRC" ]; then
-    INTENT_COUNT=$(find docs/intent intent -maxdepth 1 -name "[0-9][0-9][0-9]-*.md" 2>/dev/null | wc -l | tr -d ' ')
-    SPEC_COUNT=$(find docs/specs specs -maxdepth 1 -name "[0-9][0-9][0-9]-*.md" 2>/dev/null | wc -l | tr -d ' ')
-    PLAN_COUNT=$(find docs/plans plans -maxdepth 1 -name "[0-9][0-9][0-9]-*.md" 2>/dev/null | wc -l | tr -d ' ')
-    if [ "$INTENT_COUNT" -eq 0 ] || [ "$SPEC_COUNT" -eq 0 ] || [ "$PLAN_COUNT" -eq 0 ]; then
+    count_md() {
+        local total=0
+        for d in "$@"; do
+            if [ -d "$d" ]; then
+                local c
+                c=$(find "$d" -maxdepth 1 \( -name "[0-9][0-9][0-9]-*.md" -o -name "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.md" \) 2>/dev/null | wc -l | tr -d ' ')
+                total=$((total + c))
+            fi
+        done
+        echo "$total"
+    }
+    if [ "$(count_md docs/intent intent)" -eq 0 ] || [ "$(count_md docs/specs specs)" -eq 0 ] || [ "$(count_md docs/plans plans)" -eq 0 ]; then
         echo "❌ SDLC VIOLATION: Source code modified in src/ without complete artifact chain (docs/intent, docs/specs, docs/plans)."
         exit 1
     fi
+fi
+
+if [ -f "./scripts/check_docs_chain.py" ]; then
+    python3 ./scripts/check_docs_chain.py
 fi
 
 if command -v make >/dev/null 2>&1; then
@@ -1124,9 +3573,9 @@ if command -v make >/dev/null 2>&1; then
 else
     bash ./scripts/verify.sh
 fi
-EOF
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .githooks/pre-push
+cat << 'SDLC_EMBED_EOF' > .githooks/pre-push
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -1135,22 +3584,20 @@ if command -v make >/dev/null 2>&1; then
 else
     python3 ./evals/run_evals.py
 fi
-EOF
-
-chmod +x scripts/*.sh .githooks/* 2>/dev/null || true
+SDLC_EMBED_EOF
 
 # ------------------------------------------------------------------------------
-# 5. Continuous AI Evaluation Suite (evals/)
+# 6. Continuous AI Evaluation Suite & Optional Tier 3 Addons
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}🧪 (5/6) Setting up Continuous AI Evaluation suite...${RESET}"
+echo -e "${BLUE}🧪 (6/7) Setting up Continuous AI Evals and optional Tier 3 addons...${RESET}"
 
-cat << 'EOF' > evals/README.md
+cat << 'SDLC_EMBED_EOF' > evals/README.md
 # Continuous AI Evaluation Suite (`evals/`)
 Validates agent prompt alignment, skill compliance, and rules against regression test cases.
 Run with: `make eval` or `python3 evals/run_evals.py`.
-EOF
+SDLC_EMBED_EOF
 
-cat << 'EOF' > evals/eval-config.json
+cat << 'SDLC_EMBED_EOF' > evals/eval-config.json
 {
   "version": "1.0.0",
   "description": "Continuous AI Evals configuration for SDLC skills and directives regression testing",
@@ -1172,17 +3619,42 @@ cat << 'EOF' > evals/eval-config.json
     }
   ]
 }
-EOF
+SDLC_EMBED_EOF
 
-cat << 'EOF' > evals/run_evals.py
+cat << 'SDLC_EMBED_EOF' > evals/run_evals.py
 #!/usr/bin/env python3
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 root_dir = Path(__file__).resolve().parent.parent
 
-def main():
+
+def run_eval_case(eval_case: dict, root: Path) -> tuple[bool, list[str]]:
+    templates_dir = root / "docs" / "templates"
+    if not templates_dir.exists():
+        templates_dir = root / "templates"
+
+    eval_id = str(eval_case.get("id", ""))
+    if "intent" in eval_id:
+        target = templates_dir / "intent.template.md"
+    elif "spec" in eval_id:
+        target = templates_dir / "spec.template.md"
+    elif "plan" in eval_id:
+        target = templates_dir / "plan.template.md"
+    else:
+        target = root / "GEMINI.md"
+
+    if not target.exists():
+        return False, [f"Missing {target.name}"]
+
+    content = target.read_text(encoding="utf-8").lower()
+    missing = [sec for sec in eval_case.get("required_sections", []) if sec.lower() not in content]
+    return len(missing) == 0, [f"Missing section: {s}" for s in missing]
+
+
+def main() -> None:
     config_file = root_dir / "evals" / "eval-config.json"
     if not config_file.exists():
         print("❌ Error: evals/eval-config.json not found.")
@@ -1198,54 +3670,950 @@ def main():
 
     passed = 0
     failed = 0
-    templates_dir = root_dir / "docs" / "templates"
-    if not templates_dir.exists():
-        templates_dir = root_dir / "templates"
-
     for idx, case in enumerate(evals, 1):
         name = case.get("name", case.get("id"))
-        eval_id = case.get("id", "")
-        if "intent" in eval_id:
-            target = templates_dir / "intent.template.md"
-        elif "spec" in eval_id:
-            target = templates_dir / "spec.template.md"
-        elif "plan" in eval_id:
-            target = templates_dir / "plan.template.md"
-        else:
-            target = root_dir / "GEMINI.md"
-
-        if not target.exists():
-            print(f"  [{idx}/{len(evals)}] FAIL: {name} (Missing {target.name})")
-            failed += 1
-            continue
-
-        content = target.read_text(encoding="utf-8").lower()
-        missing = [sec for sec in case.get("required_sections", []) if sec.lower() not in content]
-
-        if not missing:
+        ok, errors = run_eval_case(case, root_dir)
+        if ok:
             print(f"  [{idx}/{len(evals)}] PASS: {name}")
             passed += 1
         else:
-            print(f"  [{idx}/{len(evals)}] FAIL: {name} (Missing sections: {missing})")
+            print(f"  [{idx}/{len(evals)}] FAIL: {name} ({'; '.join(errors)})")
             failed += 1
 
     print("==================================================")
     print(f"📊 Summary: {passed} Passed, {failed} Failed.")
     print("==================================================")
-    sys.exit(0 if failed == 0 else 1)
+    if failed > 0:
+        sys.exit(1)
+
+    manifest_file = root_dir / "evals" / "manifest.json"
+    if manifest_file.is_file() and "--skip-integrity" not in sys.argv:
+        for script_rel in (
+            "scripts/audit_eval_integrity.py",
+            "scripts/validate_eval_graders.py",
+        ):
+            script_path = root_dir / script_rel
+            if script_path.is_file():
+                res = subprocess.run(
+                    [sys.executable, str(script_path), "--repo", str(root_dir)],
+                    cwd=root_dir,
+                    capture_output=True,
+                    text=True,
+                )
+                if res.stdout.strip():
+                    print(res.stdout.strip())
+                if res.returncode != 0:
+                    if res.stderr.strip():
+                        print(res.stderr.strip(), file=sys.stderr)
+                    sys.exit(res.returncode)
+
+    sys.exit(0)
+
 
 if __name__ == "__main__":
     main()
-EOF
+SDLC_EMBED_EOF
 
-chmod +x evals/run_evals.py
+if [ "$WITH_LIVE_GATE" = true ]; then
+    echo -e "${CYAN}  + Installing Tier 3 opt-in cryptographic live verification receipt gate...${RESET}"
+    cat << 'SDLC_EMBED_EOF' > scripts/verify_live_receipt.py
+#!/usr/bin/env python3
+"""Opt-in cryptographic live verification receipt minter and verifier (schema_version: 2).
+
+Reads suite definitions from `live-suites.json` (pure Python 3.14 stdlib):
+- Computes deterministic per-suite `input_sha256` across `dependency_globs` so
+  non-runtime edits (docs, plans, README) never invalidate fresh receipts, while
+  runtime file edits immediately invalidate affected suites.
+- Signs receipts with HMAC-SHA256 + per-mint cryptographic `nonce` using a secret
+  stored outside the tracked tree (`.git/sdlc-live-receipt.key` or `SDLC_LIVE_RECEIPT_KEY`).
+- Rejects `--allow-simulated-fallback` and `LIVE_ALLOW_SIMULATED_FALLBACK=1` with exit 2.
+
+Exit codes:
+  0  verified / minted cleanly (or opt-in config absent)
+  1  verification or suite execution failed
+  2  forbidden simulated-fallback flag/env or CLI misuse
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import fnmatch
+import hashlib
+import hmac
+import json
+import os
+import pathlib
+import secrets
+import subprocess
+import sys
+import time
+from typing import Any
+
+REPO_DEFAULT = pathlib.Path(__file__).resolve().parent.parent
+SCHEMA_VERSION = 2
+SKIP_DIRS = frozenset({".git", ".venv", ".uv_cache", "__pycache__", "node_modules", ".pytest_cache"})
+TRUTHY = frozenset({"1", "true", "yes", "on"})
+
+
+def _reject_simulated_fallback(argv: list[str]) -> bool:
+    if any(arg == "--allow-simulated-fallback" or arg.startswith("--allow-simulated-fallback=") for arg in argv):
+        print(
+            "verify-live-receipt: --allow-simulated-fallback is permanently forbidden (exit 2).",
+            file=sys.stderr,
+        )
+        return True
+    env_val = os.environ.get("LIVE_ALLOW_SIMULATED_FALLBACK", "").strip().lower()
+    if env_val in TRUTHY:
+        print(
+            "verify-live-receipt: LIVE_ALLOW_SIMULATED_FALLBACK is permanently forbidden (exit 2).",
+            file=sys.stderr,
+        )
+        return True
+    return False
+
+
+def _iter_repo_files(repo: pathlib.Path) -> list[str]:
+    files: list[str] = []
+    for root, dirs, names in os.walk(repo):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        root_path = pathlib.Path(root)
+        for name in sorted(names):
+            full = root_path / name
+            if not full.is_file():
+                continue
+            rel = full.relative_to(repo).as_posix()
+            files.append(rel)
+    return files
+
+
+def _matches_glob(rel_path: str, pattern: str) -> bool:
+    if fnmatch.fnmatch(rel_path, pattern):
+        return True
+    # Handle `prefix/**/*.ext` when file sits directly under `prefix/`
+    if "/**/" in pattern:
+        collapsed = pattern.replace("/**/", "/")
+        if fnmatch.fnmatch(rel_path, collapsed):
+            return True
+    return False
+
+
+def compute_suite_input_sha256(repo: pathlib.Path, dependency_globs: list[str]) -> str:
+    matched: list[str] = []
+    for rel in _iter_repo_files(repo):
+        if any(_matches_glob(rel, glob) for glob in dependency_globs):
+            matched.append(rel)
+    hasher = hashlib.sha256()
+    for rel in sorted(set(matched)):
+        data = (repo / rel).read_bytes()
+        file_hash = hashlib.sha256(data).hexdigest()
+        hasher.update(f"{rel}\0{file_hash}\n".encode("utf-8"))
+    return hasher.hexdigest()
+
+
+def _load_or_create_secret(repo: pathlib.Path, secret_rel: str, *, create: bool) -> bytes | None:
+    env_secret = os.environ.get("SDLC_LIVE_RECEIPT_KEY", "").strip()
+    if env_secret:
+        return env_secret.encode("utf-8")
+    secret_path = repo / secret_rel
+    if secret_path.is_file():
+        raw = secret_path.read_text(encoding="utf-8").strip()
+        return raw.encode("utf-8") if raw else None
+    if not create:
+        return None
+    secret_path.parent.mkdir(parents=True, exist_ok=True)
+    generated = secrets.token_hex(32)
+    secret_path.write_text(generated + "\n", encoding="utf-8")
+    try:
+        os.chmod(secret_path, 0o600)
+    except OSError:
+        pass
+    return generated.encode("utf-8")
+
+
+def _canonical_signable_payload(receipt: dict[str, Any]) -> bytes:
+    unsigned = {k: v for k, v in receipt.items() if k != "hmac_sha256"}
+    return json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def sign_receipt(receipt: dict[str, Any], secret: bytes) -> str:
+    return hmac.new(secret, _canonical_signable_payload(receipt), hashlib.sha256).hexdigest()
+
+
+def _changed_files_in_repo(repo: pathlib.Path) -> set[str] | None:
+    def run_git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+
+    if run_git("rev-parse", "--is-inside-work-tree").returncode != 0:
+        return None
+
+    changed: set[str] = set()
+    for base in ("origin/main", "main"):
+        if run_git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode == 0:
+            mb = run_git("merge-base", base, "HEAD").stdout.strip()
+            if mb:
+                diff_out = run_git("diff", "--name-only", f"{mb}..HEAD").stdout
+                changed.update(line.strip() for line in diff_out.splitlines() if line.strip())
+            break
+
+    status_out = run_git("status", "--porcelain").stdout
+    for line in status_out.splitlines():
+        if len(line) >= 4:
+            path = line[3:].strip()
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1].strip()
+            if path:
+                changed.add(path)
+    return changed
+
+
+def _load_config(repo: pathlib.Path, config_rel: str) -> dict[str, Any] | None:
+    cfg_path = repo / config_rel
+    if not cfg_path.is_file():
+        return None
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{config_rel} must contain a JSON object.")
+    return data
+
+
+def mint_receipt(
+    repo: pathlib.Path,
+    cfg: dict[str, Any],
+    *,
+    suite_filter: str | None = None,
+) -> int:
+    suites_cfg = cfg.get("suites") or {}
+    if not isinstance(suites_cfg, dict) or not suites_cfg:
+        print("verify-live-receipt: no suites defined in live-suites.json.", file=sys.stderr)
+        return 1
+
+    target_names = [suite_filter] if suite_filter else sorted(suites_cfg.keys())
+    for name in target_names:
+        if name not in suites_cfg:
+            print(f"verify-live-receipt: unknown suite `{name}`.", file=sys.stderr)
+            return 1
+
+    receipt_rel = str(cfg.get("receipt_path") or ".playwright-mcp/live-verification-receipt.json")
+    secret_rel = str(cfg.get("secret_file") or ".git/sdlc-live-receipt.key")
+    secret = _load_or_create_secret(repo, secret_rel, create=True)
+    assert secret is not None
+
+    receipt_path = repo / receipt_rel
+    existing_suites: dict[str, Any] = {}
+    if suite_filter and receipt_path.is_file():
+        try:
+            old = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if (
+                isinstance(old, dict)
+                and old.get("schema_version") == SCHEMA_VERSION
+                and hmac.compare_digest(str(old.get("hmac_sha256") or ""), sign_receipt(old, secret))
+                and isinstance(old.get("suites"), dict)
+            ):
+                existing_suites = dict(old["suites"])
+        except (OSError, json.JSONDecodeError):
+            existing_suites = {}
+
+    now_iso = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for name in target_names:
+        spec = suites_cfg[name]
+        cmd = spec.get("command")
+        globs = list(spec.get("dependency_globs") or [])
+        if not isinstance(cmd, list) or not cmd:
+            print(f"verify-live-receipt: suite `{name}` has no valid command list.", file=sys.stderr)
+            return 1
+        start = time.monotonic()
+        done = subprocess.run([str(c) for c in cmd], cwd=repo, capture_output=True, text=True)
+        duration_ms = int((time.monotonic() - start) * 1000)
+        if done.returncode != 0:
+            print(
+                f"verify-live-receipt: suite `{name}` FAILED (exit {done.returncode}).\n"
+                f"{(done.stdout + done.stderr)[-1500:]}",
+                file=sys.stderr,
+            )
+            return 1
+        existing_suites[name] = {
+            "status": "passed",
+            "input_sha256": compute_suite_input_sha256(repo, globs),
+            "dependency_globs": globs,
+            "command": [str(c) for c in cmd],
+            "duration_ms": duration_ms,
+            "verified_at": now_iso,
+        }
+
+    receipt: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "minted_at": now_iso,
+        "nonce": secrets.token_hex(16),
+        "suites": existing_suites,
+    }
+    receipt["hmac_sha256"] = sign_receipt(receipt, secret)
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(
+        f"verify-live-receipt: minted {receipt_rel} for suite(s): {', '.join(target_names)} "
+        f"(schema_version={SCHEMA_VERSION})"
+    )
+    return 0
+
+
+def verify_receipt(
+    repo: pathlib.Path,
+    cfg: dict[str, Any],
+    *,
+    for_pr: bool = False,
+    for_ship: bool = False,
+    plan: str | None = None,
+) -> int:
+    _ = plan
+    suites_cfg = cfg.get("suites") or {}
+    if not isinstance(suites_cfg, dict) or not suites_cfg:
+        return 0
+
+    required_suites: list[str] = []
+    if for_pr and not for_ship:
+        changed = _changed_files_in_repo(repo)
+        if changed is None:
+            required_suites = sorted(suites_cfg.keys())
+        else:
+            for name, spec in sorted(suites_cfg.items()):
+                globs = list(spec.get("dependency_globs") or [])
+                if any(
+                    _matches_glob(rel, glob) for rel in changed for glob in globs
+                ):
+                    required_suites.append(name)
+        if not required_suites:
+            print("verify-live-receipt: no live suite dependencies touched in diff; skipped.")
+            return 0
+    else:
+        for name, spec in sorted(suites_cfg.items()):
+            if spec.get("required_for_ship", True):
+                required_suites.append(name)
+
+    if not required_suites:
+        return 0
+
+    receipt_rel = str(cfg.get("receipt_path") or ".playwright-mcp/live-verification-receipt.json")
+    secret_rel = str(cfg.get("secret_file") or ".git/sdlc-live-receipt.key")
+    receipt_path = repo / receipt_rel
+
+    if not receipt_path.is_file():
+        print(
+            f"verify-live-receipt: missing `{receipt_rel}` for required suite(s): "
+            f"{', '.join(required_suites)}. Run `python3 scripts/verify_live_receipt.py --mint`.",
+            file=sys.stderr,
+        )
+        return 1
+
+    secret = _load_or_create_secret(repo, secret_rel, create=False)
+    if secret is None:
+        print(
+            f"verify-live-receipt: missing HMAC signing key `{secret_rel}`; "
+            "re-mint receipt via `python3 scripts/verify_live_receipt.py --mint`.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"verify-live-receipt: invalid JSON in `{receipt_rel}`: {exc}", file=sys.stderr)
+        return 1
+
+    if not isinstance(receipt, dict) or receipt.get("schema_version") != SCHEMA_VERSION:
+        print(
+            f"verify-live-receipt: expected schema_version={SCHEMA_VERSION} in `{receipt_rel}`.",
+            file=sys.stderr,
+        )
+        return 1
+
+    expected_hmac = sign_receipt(receipt, secret)
+    actual_hmac = str(receipt.get("hmac_sha256") or "")
+    if not actual_hmac or not hmac.compare_digest(actual_hmac, expected_hmac):
+        print(
+            f"verify-live-receipt: HMAC signature mismatch in `{receipt_rel}` "
+            "(receipt was forged or edited outside verify_live_receipt.py).",
+            file=sys.stderr,
+        )
+        return 1
+
+    suites_data = receipt.get("suites") or {}
+    errors: list[str] = []
+    for name in required_suites:
+        entry = suites_data.get(name)
+        if not isinstance(entry, dict) or entry.get("status") != "passed":
+            errors.append(f"suite `{name}` has no passing receipt entry")
+            continue
+        globs = list((suites_cfg[name] or {}).get("dependency_globs") or [])
+        current_sha = compute_suite_input_sha256(repo, globs)
+        recorded_sha = str(entry.get("input_sha256") or "")
+        if recorded_sha != current_sha:
+            errors.append(
+                f"suite `{name}` stale: input_sha256 changed "
+                f"({recorded_sha[:12]} != {current_sha[:12]})"
+            )
+
+    if errors:
+        print("verify-live-receipt: verification FAILED:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+
+    print(
+        f"verify-live-receipt: verified {len(required_suites)} suite(s) "
+        f"({', '.join(required_suites)}) via HMAC-SHA256 + input_sha256"
+    )
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if _reject_simulated_fallback(raw_argv):
+        return 2
+
+    parser = argparse.ArgumentParser(
+        description="Mint or verify cryptographic live verification receipts (schema_version: 2)."
+    )
+    parser.add_argument("--repo-root", default=str(REPO_DEFAULT), help="Repository root directory")
+    parser.add_argument("--config", default="live-suites.json", help="Suite config relative path")
+    parser.add_argument("--mint", action="store_true", help="Run suites and mint signed receipt")
+    parser.add_argument("--verify", action="store_true", help="Verify signed receipt freshness")
+    parser.add_argument("--suite", default=None, help="Specific suite name for --mint")
+    parser.add_argument("--for-pr", action="store_true", help="Verify suites touched by branch diff")
+    parser.add_argument("--for-ship", action="store_true", help="Verify all ship-required suites")
+    parser.add_argument("--plan", default=None, help="Plan path being marked shipped (informational)")
+    args = parser.parse_args(raw_argv)
+
+    repo = pathlib.Path(args.repo_root).resolve()
+    cfg = _load_config(repo, args.config)
+    if cfg is None:
+        if args.mint:
+            print(
+                f"verify-live-receipt: `{args.config}` not found in {repo}. "
+                "Copy docs/templates/live-suites.template.json to live-suites.json first.",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"verify-live-receipt: `{args.config}` not configured (opt-in disabled).")
+        return 0
+
+    if args.mint:
+        return mint_receipt(repo, cfg, suite_filter=args.suite)
+    return verify_receipt(repo, cfg, for_pr=args.for_pr, for_ship=args.for_ship, plan=args.plan)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+    cat << 'SDLC_EMBED_EOF' > scripts/audit_live_coverage_template.py
+#!/usr/bin/env python3
+"""Opt-in static live-suite coverage audit template.
+
+Scans backend route decorators (FastAPI/Flask/Express) and optional frontend
+`data-testid` anchors and verifies every declared route/anchor appears in at
+least one live/E2E test file under `--live-tests-dir`.
+
+Pure Python 3.14 stdlib. Exit 0 if 100% covered, 1 if gaps exist.
+"""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import re
+import sys
+
+_PY_ROUTE_RE = re.compile(
+    r"@\w+\.(?:get|post|put|patch|delete|route)\(\s*['\"](/[^'\"]*)['\"]"
+)
+_TS_ROUTE_RE = re.compile(
+    r"\b(?:app|router)\.(?:get|post|put|patch|delete)\(\s*['\"](/[^'\"]*)['\"]"
+)
+_TESTID_RE = re.compile(r"data-testid\s*=\s*['\"]([a-zA-Z0-9_.:-]+)['\"]")
+
+
+def collect_routes(routes_dir: pathlib.Path) -> set[str]:
+    routes: set[str] = set()
+    if not routes_dir.is_dir():
+        return routes
+    for path in sorted(routes_dir.rglob("*")):
+        if not path.is_file() or path.suffix not in {".py", ".ts", ".tsx", ".js", ".jsx"}:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        pattern = _PY_ROUTE_RE if path.suffix == ".py" else _TS_ROUTE_RE
+        routes.update(pattern.findall(text))
+    return routes
+
+
+def collect_testids(ui_dir: pathlib.Path | None) -> set[str]:
+    testids: set[str] = set()
+    if ui_dir is None or not ui_dir.is_dir():
+        return testids
+    for path in sorted(ui_dir.rglob("*")):
+        if not path.is_file() or path.suffix not in {".tsx", ".jsx", ".html", ".vue", ".svelte"}:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        testids.update(_TESTID_RE.findall(text))
+    return testids
+
+
+def read_live_corpus(live_dir: pathlib.Path) -> str:
+    if not live_dir.is_dir():
+        return ""
+    chunks: list[str] = []
+    for path in sorted(live_dir.rglob("*")):
+        if path.is_file() and path.suffix in {".py", ".ts", ".tsx", ".js", ".jsx"}:
+            chunks.append(path.read_text(encoding="utf-8", errors="ignore"))
+    return "\n".join(chunks)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Audit static backend route and UI data-testid coverage against live tests."
+    )
+    parser.add_argument("--routes-dir", required=True, help="Directory with backend route modules")
+    parser.add_argument("--live-tests-dir", required=True, help="Directory with live/E2E test files")
+    parser.add_argument("--ui-dir", default=None, help="Optional UI directory to scan data-testid")
+    args = parser.parse_args(argv)
+
+    routes = collect_routes(pathlib.Path(args.routes_dir))
+    testids = collect_testids(pathlib.Path(args.ui_dir) if args.ui_dir else None)
+    corpus = read_live_corpus(pathlib.Path(args.live_tests_dir))
+
+    missing_routes = sorted(r for r in routes if r not in corpus)
+    missing_testids = sorted(t for t in testids if t not in corpus)
+
+    if missing_routes or missing_testids:
+        print("audit-live-coverage: uncovered surface detected:", file=sys.stderr)
+        for route in missing_routes:
+            print(f"  - route not referenced in live tests: {route}", file=sys.stderr)
+        for tid in missing_testids:
+            print(f"  - data-testid not referenced in live tests: {tid}", file=sys.stderr)
+        return 1
+
+    print(
+        f"audit-live-coverage: {len(routes)} route(s) and {len(testids)} data-testid anchor(s) covered."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+    cat << 'SDLC_EMBED_EOF' > docs/templates/live-suites.template.json
+{
+  "schema_version": 2,
+  "receipt_path": ".playwright-mcp/live-verification-receipt.json",
+  "secret_file": ".git/sdlc-live-receipt.key",
+  "suites": {
+    "live-smoke": {
+      "description": "Replace with your live server / browser / API verification command",
+      "command": ["python3", "-m", "pytest", "tests/integration/", "-q"],
+      "dependency_globs": ["src/**/*.py", "pyproject.toml"],
+      "required_for_ship": true
+    }
+  }
+}
+SDLC_EMBED_EOF
+    cat << 'SDLC_EMBED_EOF' > live-suites.json
+{
+  "schema_version": 2,
+  "receipt_path": ".playwright-mcp/live-verification-receipt.json",
+  "secret_file": ".git/sdlc-live-receipt.key",
+  "suites": {
+    "live-smoke": {
+      "description": "Default live smoke suite (customize with your real API/browser verification command)",
+      "command": ["python3", "scripts/check_docs_chain.py"],
+      "dependency_globs": ["scripts/*.py"],
+      "required_for_ship": true
+    }
+  }
+}
+SDLC_EMBED_EOF
+fi
+
+if [ "$WITH_EVAL_INTEGRITY" = true ]; then
+    echo -e "${CYAN}  + Installing Tier 3 opt-in eval integrity & grader meta-validation gates...${RESET}"
+    cat << 'SDLC_EMBED_EOF' > scripts/audit_eval_integrity.py
+#!/usr/bin/env python3
+"""Opt-in AI eval dataset SHA-256 lock, anti-contamination, and saturation audit.
+
+Driven by `evals/manifest.json` (pure Python 3.14 stdlib):
+1. Dataset SHA-256 lock: verifies every listed eval dataset matches its pinned digest.
+   Use `--update-manifest` to explicitly record intentional dataset updates.
+2. Anti-contamination: scans configured `scan_dirs` for held-out benchmark tokens so
+   held-out test cases never leak into prompts, skills, or source code.
+3. Saturation detection: checks optional `results_file` for sustained ceiling scores.
+
+Exit codes:
+  0  all integrity checks passed (or opt-in manifest absent)
+  1  dataset drift, held-out contamination, or strict saturation detected
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import sys
+from typing import Any
+
+REPO_DEFAULT = pathlib.Path(__file__).resolve().parent.parent
+SKIP_DIRS = frozenset({".git", ".venv", ".uv_cache", "__pycache__", "node_modules", ".pytest_cache"})
+
+
+def sha256_file(path: pathlib.Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _iter_text_files(repo: pathlib.Path, scan_dirs: list[str]) -> list[pathlib.Path]:
+    found: list[pathlib.Path] = []
+    for rel in scan_dirs:
+        target = repo / rel
+        if target.is_file():
+            found.append(target)
+        elif target.is_dir():
+            for root, dirs, names in os.walk(target):
+                dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+                root_path = pathlib.Path(root)
+                for name in sorted(names):
+                    full = root_path / name
+                    if full.is_file():
+                        found.append(full)
+    return found
+
+
+def check_dataset_locks(repo: pathlib.Path, manifest: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    for entry in manifest.get("datasets") or []:
+        rel = str(entry.get("path") or "")
+        expected = str(entry.get("sha256") or "")
+        full = repo / rel
+        if not full.is_file():
+            errors.append(f"dataset missing: `{rel}`")
+            continue
+        actual = sha256_file(full)
+        if actual != expected:
+            errors.append(
+                f"dataset sha256 drift in `{rel}`: expected {expected[:12]}, got {actual[:12]} "
+                "(run `python3 scripts/audit_eval_integrity.py --update-manifest` if intentional)"
+            )
+    return errors
+
+
+def update_manifest_digests(repo: pathlib.Path, manifest_path: pathlib.Path) -> int:
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    updated = 0
+    for entry in manifest.get("datasets") or []:
+        rel = str(entry.get("path") or "")
+        full = repo / rel
+        if not full.is_file():
+            print(f"audit-eval-integrity: cannot hash missing dataset `{rel}`", file=sys.stderr)
+            return 1
+        entry["sha256"] = sha256_file(full)
+        updated += 1
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(f"audit-eval-integrity: updated {updated} dataset SHA-256 digest(s) in {manifest_path.name}")
+    return 0
+
+
+def check_anti_contamination(repo: pathlib.Path, manifest: dict[str, Any]) -> list[str]:
+    cfg = manifest.get("anti_contamination") or {}
+    scan_dirs = [str(d) for d in (cfg.get("scan_dirs") or [])]
+    tokens = [str(t) for t in (cfg.get("forbidden_tokens") or []) if str(t).strip()]
+    if not scan_dirs or not tokens:
+        return []
+
+    errors: list[str] = []
+    for path in _iter_text_files(repo, scan_dirs):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        rel = path.relative_to(repo).as_posix()
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for token in tokens:
+                if token in line:
+                    errors.append(
+                        f"held-out contamination token `{token}` leaked into `{rel}:{lineno}`"
+                    )
+    return errors
+
+
+def check_saturation(
+    repo: pathlib.Path, manifest: dict[str, Any], *, strict: bool
+) -> tuple[list[str], list[str]]:
+    cfg = manifest.get("saturation") or {}
+    results_rel = str(cfg.get("results_file") or "")
+    if not results_rel:
+        return [], []
+    results_path = repo / results_rel
+    if not results_path.is_file():
+        return [], []
+
+    try:
+        data = json.loads(results_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"invalid saturation results file `{results_rel}`: {exc}"], []
+
+    runs = data.get("runs") or []
+    threshold = float(cfg.get("threshold_pass_rate", 1.0))
+    min_runs = int(cfg.get("min_consecutive_runs", 3))
+    fail_on_sat = strict or bool(cfg.get("fail_on_saturated", False))
+
+    if len(runs) < min_runs or min_runs <= 0:
+        return [], []
+
+    recent = runs[-min_runs:]
+    if all(float(r.get("pass_rate", 0.0)) >= threshold for r in recent if isinstance(r, dict)):
+        msg = (
+            f"eval suite saturated: last {min_runs} consecutive run(s) reached "
+            f"pass_rate >= {threshold:.2f} in `{results_rel}`. Expand harder eval cases."
+        )
+        return ([msg], []) if fail_on_sat else ([], [msg])
+    return [], []
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Audit AI eval dataset SHA-256 locks, contamination, and saturation."
+    )
+    parser.add_argument("--repo", default=str(REPO_DEFAULT), help="Repository root directory")
+    parser.add_argument(
+        "--manifest", default="evals/manifest.json", help="Relative path to eval manifest"
+    )
+    parser.add_argument(
+        "--update-manifest",
+        action="store_true",
+        help="Recompute and write dataset SHA-256 digests into manifest",
+    )
+    parser.add_argument(
+        "--strict-saturation",
+        action="store_true",
+        help="Treat detected saturation as exit code 1 even if manifest fail_on_saturated is false",
+    )
+    args = parser.parse_args(argv)
+
+    repo = pathlib.Path(args.repo).resolve()
+    manifest_path = repo / args.manifest
+    if not manifest_path.is_file():
+        print(f"audit-eval-integrity: `{args.manifest}` not present (opt-in disabled).")
+        return 0
+
+    if args.update_manifest:
+        return update_manifest_digests(repo, manifest_path)
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    errors: list[str] = []
+    errors.extend(check_dataset_locks(repo, manifest))
+    errors.extend(check_anti_contamination(repo, manifest))
+    sat_errors, sat_warnings = check_saturation(repo, manifest, strict=args.strict_saturation)
+    errors.extend(sat_errors)
+
+    for warn in sat_warnings:
+        print(f"audit-eval-integrity: WARNING: {warn}")
+
+    if errors:
+        print("audit-eval-integrity: FAILED:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+
+    dataset_count = len(manifest.get("datasets") or [])
+    token_count = len((manifest.get("anti_contamination") or {}).get("forbidden_tokens") or [])
+    print(
+        f"audit-eval-integrity: {dataset_count} dataset SHA-256 lock(s) verified, "
+        f"{token_count} held-out token(s) clean, saturation check passed"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+    cat << 'SDLC_EMBED_EOF' > scripts/validate_eval_graders.py
+#!/usr/bin/env python3
+"""Opt-in AI eval grader meta-validation gate (reference cases + planted-fault mutants).
+
+Loads `run_eval_case(eval_case, root_dir)` from the grader module declared in
+`evals/manifest.json` and verifies:
+1. 100% pass rate on `grader_validation.reference_cases` (no false rejections).
+2. 100% catch rate on `grader_validation.planted_fault_mutants` (every intentionally
+   broken mutant MUST fail the grader; a weakened rubber-stamp grader fails exit 1).
+
+Pure Python 3.14 stdlib. Exit 0 if sound, 1 if reference fails or mutant escapes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import pathlib
+import sys
+from collections.abc import Callable
+from typing import Any
+
+REPO_DEFAULT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def _load_grader_callable(
+    repo: pathlib.Path, module_rel: str
+) -> Callable[[dict[str, Any], pathlib.Path], tuple[bool, list[str]]]:
+    module_path = repo / module_rel
+    if not module_path.is_file():
+        raise FileNotFoundError(f"Grader module not found: {module_path}")
+
+    repo_str = str(repo)
+    inserted = False
+    if repo_str not in sys.path:
+        sys.path.insert(0, repo_str)
+        inserted = True
+    try:
+        spec = importlib.util.spec_from_file_location("_sdlc_eval_grader_under_test", module_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Unable to load Python module spec from {module_path}")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        if inserted and repo_str in sys.path:
+            sys.path.remove(repo_str)
+
+    fn = getattr(mod, "run_eval_case", None)
+    if not callable(fn):
+        raise AttributeError(f"{module_rel} does not expose callable `run_eval_case(case, root)`")
+    return fn
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Meta-validate eval graders using reference cases and planted-fault mutants."
+    )
+    parser.add_argument("--repo", default=str(REPO_DEFAULT), help="Repository root directory")
+    parser.add_argument(
+        "--manifest", default="evals/manifest.json", help="Relative path to eval manifest"
+    )
+    args = parser.parse_args(argv)
+
+    repo = pathlib.Path(args.repo).resolve()
+    manifest_path = repo / args.manifest
+    if not manifest_path.is_file():
+        print(f"validate-eval-graders: `{args.manifest}` not present (opt-in disabled).")
+        return 0
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    gv = manifest.get("grader_validation") or {}
+    module_rel = str(gv.get("module") or "evals/run_evals.py")
+    ref_cases = list(gv.get("reference_cases") or [])
+    mutants = list(gv.get("planted_fault_mutants") or [])
+
+    if not ref_cases and not mutants:
+        print("validate-eval-graders: no reference_cases or planted_fault_mutants configured.")
+        return 0
+
+    try:
+        grader_fn = _load_grader_callable(repo, module_rel)
+    except Exception as exc:
+        print(f"validate-eval-graders: failed to load `{module_rel}`: {exc}", file=sys.stderr)
+        return 1
+
+    errors: list[str] = []
+
+    for case in ref_cases:
+        cid = str(case.get("id") or "unnamed-ref")
+        passed, details = grader_fn(case, repo)
+        if not passed:
+            errors.append(f"reference case `{cid}` failed unexpectedly: {details}")
+
+    for mutant in mutants:
+        mid = str(mutant.get("id") or "unnamed-mutant")
+        # Normalize `case_id` -> `id` if provided so static template graders route properly
+        eval_payload = dict(mutant)
+        if "case_id" in eval_payload:
+            eval_payload["id"] = eval_payload["case_id"]
+        passed, _ = grader_fn(eval_payload, repo)
+        if passed:
+            errors.append(
+                f"planted-fault mutant `{mid}` ESCAPED grader (returned PASS instead of FAIL)"
+            )
+
+    if errors:
+        print("validate-eval-graders: FAILED:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+
+    print(
+        f"validate-eval-graders: {len(ref_cases)}/{len(ref_cases)} reference case(s) passed, "
+        f"{len(mutants)}/{len(mutants)} planted-fault mutant(s) caught (100% catch rate)"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+    cat << 'SDLC_EMBED_EOF' > evals/manifest.json
+{
+  "schema_version": 1,
+  "datasets": [
+    {
+      "path": "evals/eval-config.json",
+      "sha256": "pending-update-manifest",
+      "split": "core",
+      "description": "Continuous SDLC regression eval config"
+    }
+  ],
+  "anti_contamination": {
+    "scan_dirs": [
+      ".gemini/skills",
+      ".gemini/agents"
+    ],
+    "forbidden_tokens": []
+  },
+  "saturation": {
+    "results_file": "evals/last-results.json",
+    "threshold_pass_rate": 1.0,
+    "min_consecutive_runs": 3,
+    "fail_on_saturated": false
+  },
+  "grader_validation": {
+    "module": "evals/run_evals.py",
+    "reference_cases": [
+      {
+        "id": "eval-intent-ref",
+        "required_sections": [
+          "Problem Statement",
+          "Proposed Outcome"
+        ]
+      }
+    ],
+    "planted_fault_mutants": [
+      {
+        "id": "mutant-missing-template-section",
+        "description": "Static template grader must reject nonexistent required section",
+        "case_id": "eval-intent-mutant",
+        "required_sections": [
+          "Nonexistent Required Heading 404"
+        ]
+      }
+    ]
+  }
+}
+SDLC_EMBED_EOF
+    python3 scripts/audit_eval_integrity.py --update-manifest >/dev/null
+fi
+
+chmod +x scripts/*.sh scripts/*.py evals/*.py .githooks/* 2>/dev/null || true
 
 # ------------------------------------------------------------------------------
-# 6. Makefile & CI/CD Workflows
+# 7. Makefile, CI/CD Workflows, .gitignore, Control Bands, Index & Git Init
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}📦 (6/6) Generating root Makefile and GitHub Actions...${RESET}"
+echo -e "${BLUE}📦 (7/7) Generating Makefile, CI workflows, .gitignore, and docs/INDEX.md...${RESET}"
 
-cat << 'EOF' > Makefile
+cat << 'SDLC_EMBED_EOF' > Makefile
 export UV_CACHE_DIR ?= $(CURDIR)/.uv_cache
 
 .PHONY: all help init install-hooks verify test lint eval format new-intent audit check-bands clean
@@ -1256,14 +4624,14 @@ help:
 	@echo "AI-Native SDLC Commands:"
 	@echo "  make init          - Initialize project and install Git enforcement hooks"
 	@echo "  make install-hooks - Configure .githooks as git core.hooksPath"
-	@echo "  make verify        - Run local verification loop (lint + test + harness)"
+	@echo "  make verify        - Run local verification loop (gates + lint + tests)"
 	@echo "  make test          - Run test suite"
-	@echo "  make lint          - Run linters & artifact check"
+	@echo "  make lint          - Run artifact & directive checks"
 	@echo "  make eval          - Run continuous AI regression evaluations"
 	@echo "  make check-bands   - Check statistical control bands and telemetry thresholds"
 	@echo "  make format        - Format codebase"
 	@echo "  make new-intent    - Scaffold new intent (make new-intent TITLE='...')"
-	@echo "  make audit         - Check artifact chain linkages"
+	@echo "  make audit         - Run docs chain, directives, boundaries, and feature-map checks"
 
 init: install-hooks
 	@echo "✅ AI-Native SDLC project initialized."
@@ -1281,6 +4649,7 @@ test:
 
 lint:
 	@bash ./scripts/check-artifacts.sh
+	@python3 ./scripts/check_agents_md.py
 
 eval:
 	@python3 ./evals/run_evals.py
@@ -1297,17 +4666,25 @@ new-intent:
 
 audit:
 	@bash ./scripts/check-artifacts.sh
-EOF
+	@python3 ./scripts/check_agents_md.py
+	@if [ -f ./scripts/check_boundaries.py ] && [ -f ./boundaries.json ]; then python3 ./scripts/check_boundaries.py --check; fi
+	@if [ -f ./scripts/check_feature_map.py ] && [ -f ./sdlc-surface.json ] && [ -f ./docs/FEATURE-MAP.md ]; then python3 ./scripts/check_feature_map.py; fi
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .github/workflows/ai-evals.yml
+cat << 'SDLC_EMBED_EOF' > .github/workflows/ai-evals.yml
 name: Continuous AI Evals
 on:
   pull_request:
-    paths: ['GEMINI.md', 'REVIEW.md', '.gemini/**', 'templates/**', 'evals/**']
+    paths: ['GEMINI.md', 'REVIEW.md', '.gemini/**', 'docs/templates/**', 'evals/**']
   push:
     branches: [main]
   schedule:
     - cron: '0 2 * * *'
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
 jobs:
   evals:
     name: Run AI Instruction Evals
@@ -1315,41 +4692,71 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: '3.11' }
+        with: { python-version: '3.14' }
       - run: python3 evals/run_evals.py
-EOF
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .github/workflows/ai-pr-review.yml
+cat << 'SDLC_EMBED_EOF' > .github/workflows/ai-pr-review.yml
 name: AI PR Review & Policy Check
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
 jobs:
   review:
     name: Verify Review Policies & Harness
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - run: make verify
-      - run: bash scripts/check-artifacts.sh
-EOF
+SDLC_EMBED_EOF
 
-cat << 'EOF' > .github/workflows/artifact-integrity.yml
-name: Artifact Chain Integrity
+cat << 'SDLC_EMBED_EOF' > .github/workflows/artifact-integrity.yml
+name: SDLC Artifact Chain & Quality Gate
 on:
   pull_request:
-    paths: ['intent/**', 'specs/**', 'plans/**']
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
 jobs:
-  check-artifacts:
-    name: Check Artifact Traceability
+  docs:
+    name: Docs & SDLC Gates (zero-dependency)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: bash scripts/check-artifacts.sh
-EOF
+        with:
+          fetch-depth: 0
+      - run: python3 scripts/check_docs_chain.py
+      - run: python3 scripts/generate_docs_index.py --check
+      - run: python3 scripts/check_agents_md.py
+      - run: python3 scripts/check_feature_map.py
+      - run: python3 scripts/check_boundaries.py --check
+      - name: Check Personal Agent Config & Home-Path Leaks
+        run: |
+          set -euo pipefail
+          if git ls-files --error-unmatch .claude/settings.local.json 2>/dev/null; then
+            echo "::error::.claude/settings.local.json is tracked."
+            exit 1
+          fi
+          if git ls-files -z .claude .gemini .agents | xargs -0 grep -lE "/(Users|home)/[a-z]" 2>/dev/null; then
+            echo "::error::A tracked agent config file contains an absolute workstation home path."
+            exit 1
+          fi
+SDLC_EMBED_EOF
 
-if [ ! -f ".gitignore" ]; then
-cat << 'EOF' > .gitignore
+if [ ! -f ".gitignore" ] || [ "$FORCE" = true ]; then
+cat << 'SDLC_EMBED_EOF' > .gitignore
 # Dependencies & Build
 node_modules/
 vendor/
@@ -1362,11 +4769,24 @@ __pycache__/
 .DS_Store
 .env
 .env.local
-EOF
+
+# Personal vs. Shared Claude Code settings
+.claude/*
+!.claude/settings.json
+!.claude/agents/
+!.claude/agents/**
+!.claude/commands/
+!.claude/commands/**
+
+# Verification screenshots, receipts & scratch files
+.playwright-mcp/
+gha-creds-*.json
+mypy-output.txt
+SDLC_EMBED_EOF
 fi
 
 if [ ! -f "bands.yaml" ]; then
-cat << 'EOF' > bands.yaml
+cat << 'SDLC_EMBED_EOF' > bands.yaml
 version: 1.0.0
 description: Statistical control bands and telemetry guardrails
 
@@ -1376,16 +4796,16 @@ metrics:
     target: 0
     upper_threshold_3sigma: 0
     action: block_deployment
-EOF
+SDLC_EMBED_EOF
 fi
 
-cat << 'EOF' > scripts/check-control-bands.py
+cat << 'SDLC_EMBED_EOF' > scripts/check-control-bands.py
 #!/usr/bin/env python3
 import sys
 from pathlib import Path
 
 
-def main():
+def main() -> None:
     root_dir = Path(__file__).resolve().parent.parent
     bands_file = root_dir / "bands.yaml"
     if not bands_file.exists():
@@ -1396,14 +4816,13 @@ def main():
     if "test_failure_count" in content:
         print("  ✓ All metrics within healthy control bands.")
         sys.exit(0)
-    else:
-        print("🚨 Control band anomaly detected.")
-        sys.exit(1)
+    print("🚨 Control band anomaly detected.")
+    sys.exit(1)
 
 
 if __name__ == "__main__":
     main()
-EOF
+SDLC_EMBED_EOF
 chmod +x scripts/check-control-bands.py
 
 if [ ! -f "README.md" ]; then
@@ -1420,7 +4839,7 @@ Stack: **$STACK**
 ## 🚀 Quickstart & Verification Commands
 
 \`\`\`bash
-# Run full verification loop (lint + test + artifact integrity)
+# Run full verification loop (gates + lint + tests)
 make verify
 
 # Run automated tests
@@ -1432,7 +4851,7 @@ make eval
 # Check telemetry control bands
 make check-bands
 
-# Scaffold new feature intent
+# Scaffold new feature intent (YYYY-MM-DD-<slug>-intent.md)
 make new-intent TITLE="My Feature Name"
 \`\`\`
 
@@ -1444,27 +4863,39 @@ make new-intent TITLE="My Feature Name"
 - \`docs/specs/\`: Technical specifications with Gherkin scenarios.
 - \`docs/plans/\`: Micro-stepped TDD execution plans and roadmap (\`docs/plans/00-ROADMAP.md\`).
 - \`docs/reviews/\`: PR Review audit reports.
-- \`bands.yaml\`: Statistical control bands and telemetry thresholds.
-- \`Makefile\`: Single-command verification and development targets.
+- \`docs/FEATURE-MAP.md\`: Living feature surface map enforced by \`scripts/check_feature_map.py\`.
+- \`docs/INDEX.md\`: Generated artifact index (\`scripts/generate_docs_index.py\`).
+- \`docs/references/lessons.md\`: Post-mortems and empirical measurements.
+- \`docs/references/operational-recipes.md\`: Hardening templates (.env parity, test-DB flock, offline CI).
+- \`sdlc-guard.json\`: Dual-harness PreToolUse safety guard configuration (\`scripts/agent_guard.py\`).
 
 ---
 
 ## 🤖 Universal Agent Directives
 
 - **DeepSeek Harness**: Directives in \`DSH.md\`, skills in \`.agents/skills/\`.
-- **Claude Code**: Directives in \`CLAUDE.md\`, commands in \`.claude/commands/\`.
-- **Antigravity**: Directives in \`GEMINI.md\`, skills in \`.gemini/skills/\`.
+- **Claude Code**: Directives in \`CLAUDE.md\`, hooks in \`.claude/settings.json\`, commands in \`.claude/commands/\`.
+- **Antigravity**: Directives in \`GEMINI.md\`, hooks in \`.gemini/hooks.json\`, skills in \`.gemini/skills/\`.
 - **OpenAI Codex**: Directives in \`CODEX.md\` and \`AGENTS.md\`.
 EOF
 fi
 
+# Generate initial docs/INDEX.md
+python3 scripts/generate_docs_index.py >/dev/null
+
 # Optional Git initialization
 if [ "$INIT_GIT" = true ] && [ ! -d ".git" ]; then
     echo -e "${BLUE}🔧 Initializing Git repository...${RESET}"
-    git init -q
-    git add .
+    git init -q -b main 2>/dev/null || git init -q
+    git add -- .
     git commit -q -m "feat: initialize repository with AI-Native SDLC architecture" || true
-    echo -e "${GREEN}  ✓ Git initialized and initial commit created.${RESET}"
+    INIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || true)"
+    if [ -n "$INIT_SHA" ]; then
+        python3 -c "import pathlib, sys; p = pathlib.Path('docs/FEATURE-MAP.md'); p.write_text(p.read_text(encoding='utf-8').replace('\`0000000\`', f'\`{sys.argv[1]}\`'), encoding='utf-8')" "$INIT_SHA"
+        git add -- docs/FEATURE-MAP.md
+        git commit -q -m "chore: stamp docs/FEATURE-MAP.md against initial commit" || true
+    fi
+    echo -e "${GREEN}  ✓ Git initialized and initial commits created.${RESET}"
 fi
 
 echo ""
@@ -1475,8 +4906,9 @@ echo ""
 echo -e "🚀 Next Steps to start building with your AI coding tool:"
 echo -e "  • DeepSeek Harness:   Directives in ${BOLD}DSH.md${RESET}; skills auto-loaded from ${BOLD}.agents/skills/${RESET}"
 echo -e "  • Claude Code:        Run ${CYAN}claude${RESET} and prompt ${CYAN}/grill-me${RESET} or ${CYAN}/verify${RESET}"
-echo -e "  • Google Antigravity: Open Antigravity and prompt: ${CYAN}\"/grill-me let's brainstorm intent/001-*.md\"${RESET}"
+echo -e "  • Google Antigravity: Open Antigravity and prompt: ${CYAN}\"/grill-me\"${RESET}"
 echo -e "  • OpenAI Codex:       Directives loaded from ${BOLD}CODEX.md${RESET} and ${BOLD}AGENTS.md${RESET}"
 echo -e "  • Cursor / Copilot:   Directives loaded from ${BOLD}.cursorrules${RESET} and ${BOLD}.github/copilot-instructions.md${RESET}"
-echo -e "  • Verify harness:     Run ${CYAN}make verify${RESET} to test your setup anytime"
+echo -e "  • Activate Git hooks: Run ${CYAN}make init${RESET}"
+echo -e "  • Verify harness:     Run ${CYAN}make verify && make eval${RESET}"
 echo ""

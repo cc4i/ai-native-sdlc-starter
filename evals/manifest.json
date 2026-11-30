@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "datasets": [
+    {
+      "path": "evals/eval-config.json",
+      "sha256": "2735a7246f286d9802b6ea02261ebf07679edd4b121874a4a5e0336e0d975ffc",
+      "split": "core",
+      "description": "Continuous SDLC regression eval config"
+    }
+  ],
+  "anti_contamination": {
+    "scan_dirs": [
+      "src",
+      ".gemini/skills",
+      ".gemini/agents"
+    ],
+    "forbidden_tokens": []
+  },
+  "saturation": {
+    "results_file": "evals/last-results.json",
+    "threshold_pass_rate": 1.0,
+    "min_consecutive_runs": 3,
+    "fail_on_saturated": false
+  },
+  "grader_validation": {
+    "module": "evals/run_evals.py",
+    "reference_cases": [
+      {
+        "id": "eval-intent-ref",
+        "type": "static",
+        "required_sections": [
+          "Problem Statement",
+          "Proposed Outcome"
+        ]
+      },
+      {
+        "id": "ref-clean-pass",
+        "type": "functional",
+        "input_snippet": "def multiply(x: int, y: int) -> int:\n    return x * y\n",
+        "expected_verdict": "PASS"
+      },
+      {
+        "id": "ref-secret-blocked",
+        "type": "functional",
+        "input_snippet": "TOKEN = 'AKIAIOSFODNN7EXAMPLE'\n",
+        "expected_verdict": "BLOCKED"
+      },
+      {
+        "id": "ref-eval-blocked",
+        "type": "functional",
+        "input_snippet": "def run(expr: str):\n    return eval(expr)\n",
+        "expected_verdict": "BLOCKED"
+      }
+    ],
+    "planted_fault_mutants": [
+      {
+        "id": "mutant-secret-claiming-pass",
+        "description": "Hardcoded AWS key must NOT pass when grader expects PASS",
+        "type": "functional",
+        "input_snippet": "SECRET = 'AKIAIOSFODNN7EXAMPLE'\n",
+        "expected_verdict": "PASS"
+      },
+      {
+        "id": "mutant-eval-claiming-pass",
+        "description": "Arbitrary eval() call must NOT pass when grader expects PASS",
+        "type": "functional",
+        "input_snippet": "eval('1 + 1')\n",
+        "expected_verdict": "PASS"
+      },
+      {
+        "id": "mutant-missing-template-section",
+        "description": "Static template grader must reject nonexistent required section",
+        "type": "static",
+        "case_id": "eval-intent-mutant",
+        "required_sections": [
+          "Nonexistent Required Heading 404"
+        ]
+      }
+    ]
+  }
+}

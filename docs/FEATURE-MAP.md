@@ -1,6 +1,6 @@
 # AI-Native SDLC Starter Feature Map
 
-**Verified against `ed472e2` (2026-11-30).**
+**Verified against `ece1225` (2026-11-30).**
 
 Current user-facing and developer-facing surface of `project-start`. `scripts/check_feature_map.py` enforces that branches modifying surface paths defined in `sdlc-surface.json` update this file (or supply a `Feature-map: none - <reason>` git commit trailer).
 
@@ -28,16 +28,19 @@ Current user-facing and developer-facing surface of `project-start`. `scripts/ch
 
 ## 3. Standalone Project Bootstrapper (`bootstrap.sh` / `scripts/bootstrap.sh`)
 
-- Bootstraps new or existing Python, TypeScript, Go, Rust, or generic repositories with multi-agent directives, hooks, skills, templates, and CI workflows (`--name`, `--stack`, `--no-git`, `--force`).
+- Bootstraps new or existing Python, TypeScript, Go, Rust, or generic repositories with Tiers 1–2 controls by default (`--name`, `--stack`, `--no-git`, `--force`) and opt-in Tier 3 addons via `--with-live-gate` and `--with-eval-integrity`. Both copies remain byte-identical.
 
 ## 4. Enforcement Gates & Hooks
 
 - **Dual-Harness PreToolUse Guard**: `scripts/agent_guard.py` + `sdlc-guard.json` wired into `.claude/settings.json` (Claude Code) and `.gemini/hooks.json` (Antigravity). Enforces explicit staging, hard plan-approval pause, branch-first commits/pushes, merge-commit preservation, protected paths, and screenshot containment.
 - **Git Hooks**: `.githooks/pre-commit` (branch check, artifact chain, `check_docs_chain.py`, `make verify`) and `.githooks/pre-push` (`make eval`).
-- **Docs & Directives Gates**: `scripts/check_docs_chain.py`, `scripts/generate_docs_index.py` (`docs/INDEX.md`), `scripts/check_agents_md.py`, `docs/references/lessons.md`.
+- **Docs & Directives Gates**: `scripts/check_docs_chain.py`, `scripts/generate_docs_index.py` (`docs/INDEX.md`), `scripts/check_agents_md.py`, `docs/references/lessons.md`, `docs/references/operational-recipes.md`.
 - **Configurable Tier 2 Gates**:
   - `scripts/check_feature_map.py` (`sdlc-surface.json` -> `docs/FEATURE-MAP.md`)
   - `scripts/mypy_ratchet.py` (monotonic `file\terror-code` typing ratchet)
   - `scripts/check_affected_tests.py` (Python AST + TypeScript reverse-import affected test discovery)
   - `scripts/check_boundaries.py` (`boundaries.json` Python AST layer ratchet)
+- **Opt-In Tier 3 Addons**:
+  - `scripts/verify_live_receipt.py` + `docs/templates/live-suites.template.json` + `scripts/audit_live_coverage_template.py` (`schema_version: 2` HMAC/nonce live verification receipt verifier; rejects `--allow-simulated-fallback` / `LIVE_ALLOW_SIMULATED_FALLBACK=1` with exit `2`)
+  - `scripts/audit_eval_integrity.py` + `scripts/validate_eval_graders.py` + `evals/manifest.json` (SHA-256 dataset lock, held-out contamination scanner, saturation check, and reference + planted-fault mutant grader meta-validation integrated into `evals/run_evals.py`)
 - **Agents & Skills**: `.claude/agents/verifier.md`, `.gemini/agents/{product-owner,architect,engineer,auditor}.md`, `.gemini/skills/{intent-capture,spec-architect,secure-api-design,verifier-loop,adversarial-review,tdd}/` (mirrored at `.agents/skills/`).
