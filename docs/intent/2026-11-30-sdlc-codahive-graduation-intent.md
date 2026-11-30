@@ -77,7 +77,7 @@ Graduate 14 proven SDLC mechanisms from CodaHive into `project-start` across thr
 - **Fail-Open Hook Safety & Bidirectional Testing**:
   - `PreToolUse` hooks must fail open on malformed payloads or missing optional dependencies while deterministically blocking real violations, backed by bidirectional tests (both block and neighboring allow cases).
 - **Security & Privacy**:
-  - Zero hardcoded user home paths (`/Users/...`, `/home/...`), secrets, or internal corporate URLs (such as `airlock-proxy.uplink.goog`) anywhere in tracked files.
+  - Zero hardcoded user home paths (`/Users/...`, `/home/...`), secrets, or internal corporate proxy URLs anywhere in tracked files.
 - **Out of Scope**:
   - CodaHive house style preferences as hard defaults (em-dash bans, `Co-Authored-By` trailer bans) unless configured as opt-in disabled-by-default rules.
   - CodaHive product/domain code (Digital People, Roundtable, Vanguard, `check_pure_plugin_core.py`, 13 Playwright user journeys, Harbor 42-task dataset).

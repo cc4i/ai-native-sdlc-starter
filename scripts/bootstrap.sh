@@ -4749,8 +4749,8 @@ jobs:
             echo "::error::.claude/settings.local.json is tracked."
             exit 1
           fi
-          if git ls-files -z .claude .gemini .agents | xargs -0 grep -lE "/(Users|home)/[a-z]" 2>/dev/null; then
-            echo "::error::A tracked agent config file contains an absolute workstation home path."
+          if git ls-files -z .claude .gemini .agents docs | xargs -0 grep -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" 2>/dev/null; then
+            echo "::error::A tracked agent config or docs file contains an absolute workstation home path."
             exit 1
           fi
 SDLC_EMBED_EOF
