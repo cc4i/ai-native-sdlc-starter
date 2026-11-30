@@ -50,7 +50,7 @@ shipped: ed472e2
 | `.gemini/skills/tdd/{SKILL.md,mocking.md,tests.md}` | New | Behavioral TDD skill (seams, vertical slices, boundary-only mocking, anti-tautology) |
 | `.agents/skills/tdd/{SKILL.md,mocking.md,tests.md}` | New | Mirror behavioral TDD skill for DeepSeek Harness / Open Agent standard |
 | `.gitignore` | Modify | Add `.claude/*` denylist with explicit team allowlist (`settings.json`, `hooks/`, `skills/`, `agents/`, `commands/`) plus `.playwright-mcp/` and `gha-creds-*.json` |
-| `.github/workflows/artifact-integrity.yml` | Modify | Add zero-dependency `docs` job (`fetch-depth: 0`) running all Tier 1 gates, self-tests, and personal-config / home-path leak check |
+| `.github/workflows/artifact-integrity.yml` | Modify | Add zero-dependency `docs` job (`fetch-depth: 0`) running all Tier 1 gates and personal-config / home-path leak check (tests run in `verify-chain`) |
 | `scripts/verify.sh`, `Makefile` | Modify | Wire `check_docs_chain.py`, `generate_docs_index.py --check`, and `check_agents_md.py` into `make verify` / `make audit` |
 
 ---

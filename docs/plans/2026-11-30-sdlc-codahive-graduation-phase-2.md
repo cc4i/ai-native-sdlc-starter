@@ -41,7 +41,7 @@ shipped: ece1225
 | `tests/unit/test_check_boundaries.py` | New | Bidirectional tests (clean imports pass, forbidden absolute/relative import fails, monotonic allowlist shrinks cleanly) |
 | `docs/plans/README.md` | Modify | Document spec-amendment-on-removal rule, hard pause contract, dropped-task idiom, and feature-map accounting rule |
 | `docs/references/operational-recipes.md` | New | Reusable templates & patterns: bidirectional `.env.example` parity test, concurrent test-DB `flock` lock helper, and offline CI fake-ADC / dummy-key pattern |
-| `.github/dependabot.yml` | New | Automated monthly GitHub Actions & pip/uv dependency updates |
+| `.github/dependabot.yml` | New | Automated monthly GitHub Actions & pip dependency updates |
 | `.github/workflows/artifact-integrity.yml`, `scripts/verify.sh`, `Makefile` | Modify | Add concurrency cancel-in-progress, least-privilege `contents: read`, Dependabot-managed Actions, and Tier 2 gate invocations |
 
 ---
