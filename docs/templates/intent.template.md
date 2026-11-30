@@ -1,3 +1,9 @@
+---
+slug: [feature-slug]
+kind: intent
+status: proposed
+---
+
 # Intent: [Short Feature / Improvement Title]
 
 **Author**: [Name or Agent ID]  

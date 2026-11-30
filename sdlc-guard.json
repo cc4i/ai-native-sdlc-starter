@@ -1,0 +1,16 @@
+{
+  "code_prefixes": [
+    "src/",
+    "scripts/",
+    "README.md",
+    "AGENTS.md"
+  ],
+  "protected_paths": [],
+  "screenshot_dir": ".playwright-mcp/",
+  "forbid_em_dash": false,
+  "forbid_coauthored_by": false,
+  "enable_feature_map_gate": true,
+  "enable_affected_tests_gate": false,
+  "enable_live_receipt_gate": false,
+  "live_receipt_path": ".playwright-mcp/live-verification-receipt.json"
+}

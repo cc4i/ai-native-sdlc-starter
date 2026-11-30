@@ -128,6 +128,32 @@ class TestMultiToolDirectives(unittest.TestCase):
         gitignore = (self.root_dir / ".gitignore").read_text(encoding="utf-8")
         self.assertIn(".uv_cache", gitignore, ".gitignore must ignore .uv_cache")
 
+    def test_tier1_verifier_tdd_skill_lessons_and_claude_settings_exist(self):
+        """Verifies Tier 1 graduated assets: verifier, TDD skill, lessons ledger, and Claude hooks."""
+        self.assertTrue((self.root_dir / ".claude" / "settings.json").is_file())
+        verifier = (self.root_dir / ".claude" / "agents" / "verifier.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("VERDICT:", verifier)
+        self.assertIn("Never edit, write, or commit", verifier)
+
+        auditor = (self.root_dir / ".gemini" / "agents" / "auditor.md").read_text(encoding="utf-8")
+        self.assertIn("beyond green", auditor.lower())
+
+        lessons = (self.root_dir / "docs" / "references" / "lessons.md").read_text(encoding="utf-8")
+        self.assertIn("# Lessons", lessons)
+
+        for skill_root in (".gemini/skills/tdd", ".agents/skills/tdd"):
+            for fname in ("SKILL.md", "mocking.md", "tests.md"):
+                self.assertTrue(
+                    (self.root_dir / skill_root / fname).is_file(),
+                    f"Missing behavioral TDD asset: {skill_root}/{fname}",
+                )
+
+        gitignore = (self.root_dir / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn(".claude/*", gitignore)
+        self.assertIn("!.claude/settings.json", gitignore)
+
 
 if __name__ == "__main__":
     unittest.main()

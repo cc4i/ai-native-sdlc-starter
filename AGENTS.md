@@ -56,7 +56,9 @@ make review-pr
 - **`docs/specs/`**: Formal requirements, Gherkin acceptance criteria (`Given / When / Then`), edge cases, security boundaries (`docs/specs/NNN-title.md`).
 - **`docs/plans/`**: Micro-stepped execution groups, files to change, risk matrix, proof harness (`docs/plans/NNN-title.md`), and master roadmap (`docs/plans/00-ROADMAP.md`).
 - **`docs/reviews/`**: PR Review audit reports and governance sign-offs (`docs/reviews/NNN-title.md`).
-- **`docs/templates/`**: Standard markdown templates for each SDLC stage.
+- **`docs/templates/`**: Standard markdown templates with YAML front matter for each SDLC stage.
+- **`docs/INDEX.md`**: Auto-generated artifact index (`python3 scripts/generate_docs_index.py`); never edit by hand.
+- **`docs/references/lessons.md`**: Versioned post-mortems and empirical measurements (keep root directives concise; put deterministic checks in `scripts/agent_guard.py` and recurring judgment invariants in skills).
 - **`REVIEW.md`**: PR review criteria, severity definitions, and human sign-off rules.
 
 ---

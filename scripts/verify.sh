@@ -24,10 +24,19 @@ if command -v uv >/dev/null 2>&1; then
     USE_UV=true
 fi
 
-# 1. Check Artifact Integrity & Scalability
-echo "🔍 (1/4) Checking artifact integrity and linkages..."
+# 1. Check Artifact Integrity, Index & Directives
+echo "🔍 (1/4) Checking artifact integrity, index, and directives..."
 if [ -f "./scripts/check-artifacts.sh" ]; then
     bash ./scripts/check-artifacts.sh
+fi
+if [ -f "./scripts/check_agents_md.py" ]; then
+    python3 ./scripts/check_agents_md.py
+fi
+if [ -f "./scripts/check_boundaries.py" ] && [ -f "./boundaries.json" ]; then
+    python3 ./scripts/check_boundaries.py --check
+fi
+if [ -f "./scripts/check_feature_map.py" ] && [ -f "./sdlc-surface.json" ] && [ -f "./docs/FEATURE-MAP.md" ]; then
+    python3 ./scripts/check_feature_map.py
 fi
 
 # 2. Syntax / Linting Checks

@@ -1,3 +1,10 @@
+---
+slug: [feature-slug]
+kind: plan
+status: draft
+parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
+---
+
 # Plan: [Implementation Task / Milestone Name]
 
 **Linked Spec**: [`specs/NNN-title.md`](../../specs)  

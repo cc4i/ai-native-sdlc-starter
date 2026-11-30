@@ -6,7 +6,51 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
+  docs:
+    name: Docs & SDLC Gates (zero-dependency)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify YAML Docs Chain & Shipped SHAs
+        run: python3 scripts/check_docs_chain.py
+
+      - name: Verify Generated Artifact Index
+        run: python3 scripts/generate_docs_index.py --check
+
+      - name: Verify Directives & README Claims
+        run: python3 scripts/check_agents_md.py
+
+      - name: Verify Feature Surface Map
+        run: python3 scripts/check_feature_map.py
+
+      - name: Verify Python Architectural Boundaries
+        run: python3 scripts/check_boundaries.py --check
+
+      - name: Check Personal Agent Config & Home-Path Leaks
+        run: |
+          set -euo pipefail
+          if git ls-files --error-unmatch .claude/settings.local.json 2>/dev/null; then
+            echo "::error::.claude/settings.local.json is tracked. Run: git rm --cached .claude/settings.local.json"
+            exit 1
+          fi
+          if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- .claude .gemini .agents docs; then
+            echo "::error::A tracked agent config or docs file contains an absolute workstation home path."
+            exit 1
+          fi
+          echo "Tracked agent config and docs files clean."
+
   verify-chain:
     name: Verify Unbroken Artifact Chain & Quality Gates
     runs-on: ubuntu-latest
@@ -42,22 +86,18 @@ jobs:
           if [ -n "$CHANGED_SRC" ]; then
             echo "🔍 Source code modified in PR:"
             echo "$CHANGED_SRC"
-            echo "Verifying presence of Stage 1 (intent), Stage 2 (spec), and Stage 3 (plan) artifacts..."
-            INTENT_DIRS=()
-            [ -d "docs/intent" ] && INTENT_DIRS+=("docs/intent")
-            [ -d "intent" ] && INTENT_DIRS+=("intent")
-            INTENT_COUNT=$(find "${INTENT_DIRS[@]}" -maxdepth 1 -name "[0-9][0-9][0-9]-*.md" 2>/dev/null | wc -l | tr -d ' ')
-
-            SPEC_DIRS=()
-            [ -d "docs/specs" ] && SPEC_DIRS+=("docs/specs")
-            [ -d "specs" ] && SPEC_DIRS+=("specs")
-            SPEC_COUNT=$(find "${SPEC_DIRS[@]}" -maxdepth 1 -name "[0-9][0-9][0-9]-*.md" 2>/dev/null | wc -l | tr -d ' ')
-
-            PLAN_DIRS=()
-            [ -d "docs/plans" ] && PLAN_DIRS+=("docs/plans")
-            [ -d "plans" ] && PLAN_DIRS+=("plans")
-            PLAN_COUNT=$(find "${PLAN_DIRS[@]}" -maxdepth 1 -name "[0-9][0-9][0-9]-*.md" 2>/dev/null | wc -l | tr -d ' ')
-            if [ "$INTENT_COUNT" -eq 0 ] || [ "$SPEC_COUNT" -eq 0 ] || [ "$PLAN_COUNT" -eq 0 ]; then
+            count_md() {
+              local total=0
+              for d in "$@"; do
+                if [ -d "$d" ]; then
+                  local c
+                  c=$(find "$d" -maxdepth 1 \( -name "[0-9][0-9][0-9]-*.md" -o -name "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.md" \) 2>/dev/null | wc -l | tr -d ' ')
+                  total=$((total + c))
+                fi
+              done
+              echo "$total"
+            }
+            if [ "$(count_md docs/intent intent)" -eq 0 ] || [ "$(count_md docs/specs specs)" -eq 0 ] || [ "$(count_md docs/plans plans)" -eq 0 ]; then
               echo "❌ Error: PR modifies src/ but lacks complete artifact chain in docs/intent/, docs/specs/, or docs/plans/."
               exit 1
             fi

@@ -61,11 +61,14 @@ Human judgment is concentrated at **governance gates** (approving intent, signin
 ## 2. 5-Minute Quickstart
 
 ### Option A: Zero-Clone Bootstrap (Recommended)
-You do **not** even need to clone this repository. Run the self-contained `bootstrap.sh` script to set up any new or existing project folder:
+You do **not** even need to clone this repository. Run the self-contained `bootstrap.sh` script to set up any new or existing project folder (Tiers 1–2 enabled by default; Tier 3 opt-in via `--with-live-gate` and `--with-eval-integrity`):
 
 ```bash
-# 1. Run bootstrap (interactive or with flags)
+# 1. Run bootstrap (Tiers 1-2 default)
 curl -fsSL https://raw.githubusercontent.com/cc4i/ai-native-sdlc-starter/main/bootstrap.sh | bash -s -- /path/to/my-new-project --name="Payment Service" --stack=python
+
+# 1b. Optional: include Tier 3 cryptographic live receipt gate and eval integrity/grader validation
+curl -fsSL https://raw.githubusercontent.com/cc4i/ai-native-sdlc-starter/main/bootstrap.sh | bash -s -- /path/to/my-new-project --name="AI Service" --stack=python --with-live-gate --with-eval-integrity
 
 # 2. Enter your project and verify
 cd /path/to/my-new-project
@@ -489,13 +492,20 @@ Keep `GEMINI.md` under one page so that it acts as high-signal working memory ra
 | [`docs/specs/`](docs/specs) | Stage 2: Design | Gherkin acceptance criteria, API contracts | Functional & Technical Contract |
 | [`docs/plans/`](docs/plans) | Stage 3: Build | Micro-stepped TDD execution groups & roadmaps (with Shipped SHAs) | Implementation Strategy |
 | [`docs/reviews/`](docs/reviews) | Stage 5: Deploy | PR Review audit reports & sign-offs | Governance Records |
-| [`docs/templates/`](docs/templates) | Templates | Standard markdown templates for all lifecycle stages | Artifact Schemas |
+| [`docs/templates/`](docs/templates) | Templates | Standard markdown templates with YAML front matter + `live-suites.template.json` | Artifact Schemas |
+| [`docs/FEATURE-MAP.md`](docs/FEATURE-MAP.md) | Governance | Living feature surface map enforced by `scripts/check_feature_map.py` | Product Surface SSOT |
+| [`docs/INDEX.md`](docs/INDEX.md) | Governance | Generated YAML initiative index (`scripts/generate_docs_index.py`) | Artifact Navigation |
+| [`docs/references/`](docs/references) | Knowledge | `lessons.md` post-mortems and `operational-recipes.md` hardening patterns | Institutional Memory |
+| [`sdlc-guard.json`](sdlc-guard.json) | Enforcement | Config for dual-harness PreToolUse safety guard (`scripts/agent_guard.py`) | Hook Policy Config |
+| [`sdlc-surface.json`](sdlc-surface.json) | Enforcement | Feature-surface trigger config for `scripts/check_feature_map.py` | Surface Trigger Config |
+| [`boundaries.json`](boundaries.json) | Enforcement | Python AST layer boundary rules for `scripts/check_boundaries.py` | Layer Boundary Config |
 | [`src/`](src) | Stage 3: Build | Core application source code & review agent | Production Implementation |
 | [`tests/`](tests) | Stage 4: Test | Automated unit, integration, and contract tests | Behavioral Verification |
-| [`evals/`](evals) | Stage 4: Test | Continuous AI evaluation regression suite | Agent Instruction Testing |
-| [`scripts/`](scripts) | Developer Tooling | `verify.sh`, `new-intent.sh`, `check-artifacts.sh`, `agent_guard.py` | Local Toolchain |
-| [`.gemini/skills/`](.gemini/skills) | Knowledge | Versioned enterprise knowledge & policies | Institutional Memory |
-| [`.gemini/agents/`](.gemini/agents) | Swarm | Subagent definitions (`product-owner`, `architect`, etc.) | Role Specialization |
+| [`evals/`](evals) | Stage 4: Test | Continuous AI evaluation suite + `manifest.json` SHA-256 lock & grader mutants | Agent Instruction Testing |
+| [`scripts/`](scripts) | Developer Tooling | `verify.sh`, `agent_guard.py`, `check_docs_chain.py`, `generate_docs_index.py`, `check_agents_md.py`, `check_feature_map.py`, `mypy_ratchet.py`, `check_affected_tests.py`, `check_boundaries.py`, plus opt-in Tier 3 gates | Local Toolchain |
+| [`.claude/agents/verifier.md`](.claude/agents/verifier.md) | Stage 4: Test | Independent verification subagent paired with `.claude/settings.json` guard | Fresh-Context Verification |
+| [`.gemini/skills/`](.gemini/skills) | Knowledge | Versioned enterprise knowledge & policies (including `tdd/` behavioral rules) | Institutional Memory |
+| [`.gemini/agents/`](.gemini/agents) | Swarm | Subagent definitions (`product-owner`, `architect`, `engineer`, `auditor`) | Role Specialization |
 
 ---
 

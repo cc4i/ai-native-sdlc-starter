@@ -1,0 +1,35 @@
+{
+  "map_path": "docs/FEATURE-MAP.md",
+  "registry_triggers": [
+    {
+      "path": "src/cli.py",
+      "section": "1. CLI Commands & Review Engine"
+    },
+    {
+      "path": "Makefile",
+      "section": "2. Developer Lifecycle Commands"
+    },
+    {
+      "path": "bootstrap.sh",
+      "section": "3. Standalone Project Bootstrapper"
+    },
+    {
+      "path": "sdlc-guard.json",
+      "section": "4. Enforcement Gates & Hooks"
+    }
+  ],
+  "surface_dir_triggers": [
+    {
+      "path": "src/tools/",
+      "section": "1. CLI Commands & Review Engine"
+    },
+    {
+      "path": "src/agent/",
+      "section": "1. CLI Commands & Review Engine"
+    },
+    {
+      "path": "scripts/",
+      "section": "4. Enforcement Gates & Hooks"
+    }
+  ]
+}

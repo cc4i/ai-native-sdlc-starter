@@ -45,6 +45,7 @@ DSH automatically scans `.agents/skills/` (and `.dsh/skills/`) using `dsh-skill-
 - `secure-api-design`: Apply API security and schema validation patterns.
 - `adversarial-review`: Multi-perspective 3-skeptic review on specs, plans, and diffs.
 - `verifier-loop`: Execute `make verify` and enforce zero regressions.
+- `tdd`: Behavioral TDD guidelines (public seams, vertical slices, boundary-only mocking).
 
 Invoke any skill via the native `skill` tool:
 ```json

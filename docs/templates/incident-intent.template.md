@@ -1,3 +1,9 @@
+---
+slug: incident-[inc-slug]
+kind: intent
+status: proposed
+---
+
 # Intent: Incident Anomaly Remediation [INC-NNN]
 
 **Trigger Source**: [Automated Control Band Breach / Metric Alert / Sentry / Datadog / Cron]  

@@ -1,3 +1,9 @@
+---
+slug: [feature-slug]
+kind: spec
+status: draft
+---
+
 # Spec: [Feature / Improvement Name]
 
 **Linked Intent**: [`intent/NNN-title.md`](../../intent)  

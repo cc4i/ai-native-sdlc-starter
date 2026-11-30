@@ -1,3 +1,9 @@
+---
+slug: [feature-slug]
+kind: report
+status: final
+---
+
 # PR Review Audit Report
 
 **Pull Request**: # [PR Number / Branch Name]  
