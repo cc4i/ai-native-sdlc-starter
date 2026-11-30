@@ -1,8 +1,9 @@
 ---
 slug: sdlc-codahive-graduation
 kind: plan
-status: in-progress
+status: shipped
 parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
+shipped: ed472e2
 ---
 
 # Plan (Phase 1): Tier 1 Core SDLC Enforcement Controls
@@ -10,7 +11,7 @@ parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
 **Linked Spec**: [2026-11-30-sdlc-codahive-graduation-design.md](../specs/2026-11-30-sdlc-codahive-graduation-design.md)  
 **Author**: Antigravity Architect  
 **Date**: 2026-11-30  
-**Status**: In Progress  
+**Status**: Shipped (`ed472e2`)  
 
 ---
 
@@ -57,35 +58,35 @@ parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
 ## 3. Micro-Stepped Execution Groups
 
 ### Execution Group 1: Dual-Harness PreToolUse Guard & Hard Pause (TDD)
-- [ ] **Step 1.1 (Red)**: Expand `tests/unit/test_agent_guard.py` with bidirectional tests covering Claude Code + Antigravity schemas, bundled flags (`git commit -va`), unspaced separators (`git add -A&&`), `main` branch commit/push blocks, `gh pr merge --squash`/`--rebase`, hard pause (non-draft new plan, code edit while draft plan exists, code edit with zero active plans), protected paths, screenshot containment, and fail-open malformed payloads. Verify new tests fail.
-- [ ] **Step 1.2 (Green)**: Add `sdlc-guard.json`, upgrade `scripts/agent_guard.py`, create `.claude/settings.json`, and expand `.gemini/hooks.json` matchers. Verify `tests/unit/test_agent_guard.py` passes.
-- [ ] **Step 1.3 (Refactor)**: Keep command regexes anchored at command positions and clean up config loading with stdlib-only fail-open defaults. Run `make verify`.
+- [x] **Step 1.1 (Red)**: Expand `tests/unit/test_agent_guard.py` with bidirectional tests covering Claude Code + Antigravity schemas, bundled flags (`git commit -va`), unspaced separators (`git add -A&&`), `main` branch commit/push blocks, `gh pr merge --squash`/`--rebase`, hard pause (non-draft new plan, code edit while draft plan exists, code edit with zero active plans), protected paths, screenshot containment, and fail-open malformed payloads. Verify new tests fail.
+- [x] **Step 1.2 (Green)**: Add `sdlc-guard.json`, upgrade `scripts/agent_guard.py`, create `.claude/settings.json`, and expand `.gemini/hooks.json` matchers. Verify `tests/unit/test_agent_guard.py` passes.
+- [x] **Step 1.3 (Refactor)**: Keep command regexes anchored at command positions and clean up config loading with stdlib-only fail-open defaults. Run `make verify`.
 
 ### Execution Group 2: YAML Front Matter & State-Machine Docs Chain Gate (TDD)
-- [ ] **Step 2.1 (Red)**: Write `tests/unit/test_check_docs_chain.py` covering YAML shape validation, per-kind state machines, slug consistency (intent left `proposed`, plan outrunning `draft` spec, mismatched parent slug, explicit `parent: none`), real Git `shipped:` SHA reachability + shallow-clone degradation, dead citations, bidirectional plan checkboxes (`- [x] ... - DROPPED:`), and grandfathering of legacy `000`-`012` files. Verify tests fail.
-- [ ] **Step 2.2 (Green)**: Implement `scripts/check_docs_chain.py`, update `docs/templates/*.template.md` with YAML front matter (preserving all existing sections for `evals/`), update `scripts/new-intent.sh` to emit `YYYY-MM-DD-<slug>-intent.md`, and update `scripts/check-artifacts.sh` + `.githooks/pre-commit`.
-- [ ] **Step 2.3 (Verify)**: Run `python3 scripts/check_docs_chain.py`, `make verify`, and `make eval`.
+- [x] **Step 2.1 (Red)**: Write `tests/unit/test_check_docs_chain.py` covering YAML shape validation, per-kind state machines, slug consistency (intent left `proposed`, plan outrunning `draft` spec, mismatched parent slug, explicit `parent: none`), real Git `shipped:` SHA reachability + shallow-clone degradation, dead citations, bidirectional plan checkboxes (`- [x] ... - DROPPED:`), and grandfathering of legacy `000`-`012` files. Verify tests fail.
+- [x] **Step 2.2 (Green)**: Implement `scripts/check_docs_chain.py`, update `docs/templates/*.template.md` with YAML front matter (preserving all existing sections for `evals/`), update `scripts/new-intent.sh` to emit `YYYY-MM-DD-<slug>-intent.md`, and update `scripts/check-artifacts.sh` + `.githooks/pre-commit`.
+- [x] **Step 2.3 (Verify)**: Run `python3 scripts/check_docs_chain.py`, `make verify`, and `make eval`.
 
 ### Execution Group 3: Conflict-Free Artifact Index Generator (TDD)
-- [ ] **Step 3.1 (Red)**: Write `tests/unit/test_generate_docs_index.py` verifying slug grouping, `--check` pass/fail exit codes, and zero aggregate totals lines in rendered markdown. Verify tests fail.
-- [ ] **Step 3.2 (Green)**: Implement `scripts/generate_docs_index.py` and generate initial `docs/INDEX.md`.
-- [ ] **Step 3.3 (Verify)**: Run `python3 scripts/generate_docs_index.py --check` and `make verify`.
+- [x] **Step 3.1 (Red)**: Write `tests/unit/test_generate_docs_index.py` verifying slug grouping, `--check` pass/fail exit codes, and zero aggregate totals lines in rendered markdown. Verify tests fail.
+- [x] **Step 3.2 (Green)**: Implement `scripts/generate_docs_index.py` and generate initial `docs/INDEX.md`.
+- [x] **Step 3.3 (Verify)**: Run `python3 scripts/generate_docs_index.py --check` and `make verify`.
 
 ### Execution Group 4: Self-Verifying Directives & `docs/references/lessons.md` (TDD)
-- [ ] **Step 4.1 (Red)**: Write `tests/unit/test_check_agents_md.py` verifying repo-path resolution across directives + `README.md`, `python_floor()` on complex `requires-python` specifiers, ruff/mypy pin validation, case-exact `git ls-files -s` tracking, and word ceiling enforcement. Verify tests fail.
-- [ ] **Step 4.2 (Green)**: Implement `scripts/check_agents_md.py`, create `docs/references/lessons.md`, and update multi-agent directives (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `DSH.md`, `CODEX.md`) with 3-way knowledge routing.
-- [ ] **Step 4.3 (Verify)**: Run `python3 scripts/check_agents_md.py` and `make verify`.
+- [x] **Step 4.1 (Red)**: Write `tests/unit/test_check_agents_md.py` verifying repo-path resolution across directives + `README.md`, `python_floor()` on complex `requires-python` specifiers, ruff/mypy pin validation, case-exact `git ls-files -s` tracking, and word ceiling enforcement. Verify tests fail.
+- [x] **Step 4.2 (Green)**: Implement `scripts/check_agents_md.py`, create `docs/references/lessons.md`, and update multi-agent directives (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `DSH.md`, `CODEX.md`) with 3-way knowledge routing.
+- [x] **Step 4.3 (Verify)**: Run `python3 scripts/check_agents_md.py` and `make verify`.
 
 ### Execution Group 5: Upgraded Verifier Subagent & Behavioral TDD Skill
-- [ ] **Step 5.1 (Red)**: Add unit test assertions in `tests/unit/test_multi_tool_directives.py` verifying `.claude/agents/verifier.md`, upgraded `.gemini/agents/auditor.md` ("beyond green" checks), `docs/references/lessons.md`, and `.gemini/skills/tdd/` + `.agents/skills/tdd/` (`SKILL.md`, `mocking.md`, `tests.md`). Verify new assertions fail.
-- [ ] **Step 5.2 (Green)**: Author `.claude/agents/verifier.md`, upgrade `.gemini/agents/auditor.md`, and add `tdd/` skill files to `.gemini/skills/tdd/` and `.agents/skills/tdd/`.
-- [ ] **Step 5.3 (Verify)**: Run `make verify` and `make eval`.
+- [x] **Step 5.1 (Red)**: Add unit test assertions in `tests/unit/test_multi_tool_directives.py` verifying `.claude/agents/verifier.md`, upgraded `.gemini/agents/auditor.md` ("beyond green" checks), `docs/references/lessons.md`, and `.gemini/skills/tdd/` + `.agents/skills/tdd/` (`SKILL.md`, `mocking.md`, `tests.md`). Verify new assertions fail.
+- [x] **Step 5.2 (Green)**: Author `.claude/agents/verifier.md`, upgrade `.gemini/agents/auditor.md`, and add `tdd/` skill files to `.gemini/skills/tdd/` and `.agents/skills/tdd/`.
+- [x] **Step 5.3 (Verify)**: Run `make verify` and `make eval`.
 
 ### Execution Group 6: `.gitignore`, CI Hygiene & Phase 1 Verification
-- [ ] **Step 6.1**: Update `.gitignore` with `.claude/*` team allowlist, `.playwright-mcp/`, and `gha-creds-*.json`.
-- [ ] **Step 6.2**: Update `.github/workflows/artifact-integrity.yml` to add a fast zero-dependency `docs` job (`fetch-depth: 0`) running `check_docs_chain.py`, `generate_docs_index.py --check`, `check_agents_md.py`, and personal-config / home-path leak checks, plus wire checks into `scripts/verify.sh` and `Makefile`.
-- [ ] **Step 6.3**: Update `docs/FEATURE-MAP.md` - DEFERRED TO PHASE 2 (Phase 2 creates `docs/FEATURE-MAP.md` and `scripts/check_feature_map.py`; Phase 1 has no feature map file yet).
-- [ ] **Step 6.4**: Run `make verify && make eval`, regenerate `docs/INDEX.md`, verify zero TODO stubs, and stamp Phase 1 `shipped:` once merged.
+- [x] **Step 6.1**: Update `.gitignore` with `.claude/*` team allowlist, `.playwright-mcp/`, and `gha-creds-*.json`.
+- [x] **Step 6.2**: Update `.github/workflows/artifact-integrity.yml` to add a fast zero-dependency `docs` job (`fetch-depth: 0`) running `check_docs_chain.py`, `generate_docs_index.py --check`, `check_agents_md.py`, and personal-config / home-path leak checks, plus wire checks into `scripts/verify.sh` and `Makefile`.
+- [x] **Step 6.3**: Update `docs/FEATURE-MAP.md` - DEFERRED TO PHASE 2 (Phase 2 creates `docs/FEATURE-MAP.md` and `scripts/check_feature_map.py`; Phase 1 has no feature map file yet).
+- [x] **Step 6.4**: Run `make verify && make eval`, regenerate `docs/INDEX.md`, verify zero TODO stubs, and stamp Phase 1 `shipped:` once merged.
 
 ---
 
@@ -102,8 +103,8 @@ parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Command**: `make verify` exits code 0.
-- [ ] **Command**: `make eval` exits code 0.
-- [ ] **Gates**: `python3 scripts/check_docs_chain.py`, `python3 scripts/generate_docs_index.py --check`, and `python3 scripts/check_agents_md.py` all exit code 0.
-- [ ] **Bidirectional Tests**: All new unit tests in `tests/unit/test_agent_guard.py`, `tests/unit/test_check_docs_chain.py`, `tests/unit/test_generate_docs_index.py`, and `tests/unit/test_check_agents_md.py` pass in both block and allow directions.
-- [ ] **Zero Anti-Shortcuts**: No `TODO`, `FIXME`, or stub implementations remain.
+- [x] **Command**: `make verify` exits code 0.
+- [x] **Command**: `make eval` exits code 0.
+- [x] **Gates**: `python3 scripts/check_docs_chain.py`, `python3 scripts/generate_docs_index.py --check`, and `python3 scripts/check_agents_md.py` all exit code 0.
+- [x] **Bidirectional Tests**: All new unit tests in `tests/unit/test_agent_guard.py`, `tests/unit/test_check_docs_chain.py`, `tests/unit/test_generate_docs_index.py`, and `tests/unit/test_check_agents_md.py` pass in both block and allow directions.
+- [x] **Zero Anti-Shortcuts**: No `TODO`, `FIXME`, or stub implementations remain.

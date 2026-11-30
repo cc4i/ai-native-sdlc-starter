@@ -102,6 +102,8 @@ release-remote:
 audit:
 	@bash ./scripts/check-artifacts.sh
 	@python3 ./scripts/check_agents_md.py
+	@if [ -f ./scripts/check_boundaries.py ] && [ -f ./boundaries.json ]; then python3 ./scripts/check_boundaries.py --check; fi
+	@if [ -f ./scripts/check_feature_map.py ] && [ -f ./sdlc-surface.json ] && [ -f ./docs/FEATURE-MAP.md ]; then python3 ./scripts/check_feature_map.py; fi
 
 clean:
 	@echo "🧹 Cleaning temporary files..."

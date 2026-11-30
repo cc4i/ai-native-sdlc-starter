@@ -1,0 +1,43 @@
+# AI-Native SDLC Starter Feature Map
+
+**Verified against `ed472e2` (2026-11-30).**
+
+Current user-facing and developer-facing surface of `project-start`. `scripts/check_feature_map.py` enforces that branches modifying surface paths defined in `sdlc-surface.json` update this file (or supply a `Feature-map: none - <reason>` git commit trailer).
+
+---
+
+## 1. CLI Commands & Review Engine
+
+- `ai-sdlc` (`src/cli.py`):
+  - `review-file <path>`: Run deterministic security + AST review via `ReviewAgent` (`src/agent/review_agent.py`).
+  - `review-pr --base <ref>`: Run diff-aware review (`src/tools/diff_parser.py`, `src/tools/secret_scanner.py`, `src/tools/ast_checker.py`, `src/tools/spec_matcher.py`, optional semantic review via `src/agent/semantic_reviewer.py` / `src/agent/gemini_reviewer.py`, and GitHub publishing via `src/tools/github_publisher.py`).
+- Stage 6 Control Band Detector (`src/tools/band_detector.py`, `bands.yaml`, `scripts/check-control-bands.py`).
+
+## 2. Developer Lifecycle Commands (`Makefile`)
+
+| Command | Action |
+|---|---|
+| `make init` / `make install-hooks` | Initialize SDLC folders and configure `.githooks` |
+| `make verify` | Run `scripts/verify.sh` (docs chain, index, directives, boundaries, lint, tests, anti-shortcut scan) |
+| `make test` / `make lint` / `make format` | Run `pytest`, `ruff`, and SDLC checks |
+| `make eval` | Run continuous AI regression evals (`evals/run_evals.py`) |
+| `make audit` | Run docs-chain, index, directive, feature-map, and boundary gates |
+| `make new-intent TITLE="..."` | Scaffold `docs/intent/YYYY-MM-DD-<slug>-intent.md` with YAML front matter |
+| `make review-pr` | Run autonomous branch PR review |
+| `make release VERSION=vX.Y.Z` | Cut semantic release tag (`scripts/release.sh`) |
+
+## 3. Standalone Project Bootstrapper (`bootstrap.sh` / `scripts/bootstrap.sh`)
+
+- Bootstraps new or existing Python, TypeScript, Go, Rust, or generic repositories with multi-agent directives, hooks, skills, templates, and CI workflows (`--name`, `--stack`, `--no-git`, `--force`).
+
+## 4. Enforcement Gates & Hooks
+
+- **Dual-Harness PreToolUse Guard**: `scripts/agent_guard.py` + `sdlc-guard.json` wired into `.claude/settings.json` (Claude Code) and `.gemini/hooks.json` (Antigravity). Enforces explicit staging, hard plan-approval pause, branch-first commits/pushes, merge-commit preservation, protected paths, and screenshot containment.
+- **Git Hooks**: `.githooks/pre-commit` (branch check, artifact chain, `check_docs_chain.py`, `make verify`) and `.githooks/pre-push` (`make eval`).
+- **Docs & Directives Gates**: `scripts/check_docs_chain.py`, `scripts/generate_docs_index.py` (`docs/INDEX.md`), `scripts/check_agents_md.py`, `docs/references/lessons.md`.
+- **Configurable Tier 2 Gates**:
+  - `scripts/check_feature_map.py` (`sdlc-surface.json` -> `docs/FEATURE-MAP.md`)
+  - `scripts/mypy_ratchet.py` (monotonic `file\terror-code` typing ratchet)
+  - `scripts/check_affected_tests.py` (Python AST + TypeScript reverse-import affected test discovery)
+  - `scripts/check_boundaries.py` (`boundaries.json` Python AST layer ratchet)
+- **Agents & Skills**: `.claude/agents/verifier.md`, `.gemini/agents/{product-owner,architect,engineer,auditor}.md`, `.gemini/skills/{intent-capture,spec-architect,secure-api-design,verifier-loop,adversarial-review,tdd}/` (mirrored at `.agents/skills/`).

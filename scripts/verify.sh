@@ -32,6 +32,12 @@ fi
 if [ -f "./scripts/check_agents_md.py" ]; then
     python3 ./scripts/check_agents_md.py
 fi
+if [ -f "./scripts/check_boundaries.py" ] && [ -f "./boundaries.json" ]; then
+    python3 ./scripts/check_boundaries.py --check
+fi
+if [ -f "./scripts/check_feature_map.py" ] && [ -f "./sdlc-surface.json" ] && [ -f "./docs/FEATURE-MAP.md" ]; then
+    python3 ./scripts/check_feature_map.py
+fi
 
 # 2. Syntax / Linting Checks
 echo "🧹 (2/4) Running code quality and syntax checks..."

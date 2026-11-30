@@ -32,6 +32,12 @@ jobs:
       - name: Verify Directives & README Claims
         run: python3 scripts/check_agents_md.py
 
+      - name: Verify Feature Surface Map
+        run: python3 scripts/check_feature_map.py
+
+      - name: Verify Python Architectural Boundaries
+        run: python3 scripts/check_boundaries.py --check
+
       - name: Check Personal Agent Config & Home-Path Leaks
         run: |
           set -euo pipefail
