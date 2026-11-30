@@ -107,8 +107,11 @@ def _load_or_create_secret(repo: pathlib.Path, secret_rel: str, *, create: bool)
     secret_path.write_text(generated + "\n", encoding="utf-8")
     try:
         os.chmod(secret_path, 0o600)
-    except OSError:
-        pass
+    except OSError as exc:
+        print(
+            f"verify-live-receipt: warning: could not restrict permissions on {secret_path}: {exc}",
+            file=sys.stderr,
+        )
     return generated.encode("utf-8")
 
 

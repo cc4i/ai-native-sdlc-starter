@@ -80,7 +80,7 @@ def load_config(repo_root: Path) -> dict[str, Any]:
             if isinstance(loaded, dict):
                 cfg.update(loaded)
         except (OSError, json.JSONDecodeError):
-            pass
+            return dict(DEFAULT_CONFIG)
     return cfg
 
 

@@ -2,6 +2,7 @@
 Unit tests for Code Review Agent Inspection Tools.
 """
 
+import pathlib
 import unittest
 
 from src.models.review import Severity
@@ -76,6 +77,17 @@ def add(a: int, b: int) -> int:
 """
         findings = self.checker.scan(code, "math_utils.py")
         self.assertEqual(len(findings), 0)
+
+    def test_repo_scripts_have_zero_ast_findings(self):
+        scripts_dir = pathlib.Path(__file__).resolve().parents[2] / "scripts"
+        violations: list[str] = []
+        for path in sorted(scripts_dir.glob("*.py")):
+            findings = self.checker.scan(path.read_text(encoding="utf-8"), f"scripts/{path.name}")
+            for finding in findings:
+                violations.append(
+                    f"{finding.file_path}:{finding.line_number} [{finding.rule_id}] {finding.title}"
+                )
+        self.assertEqual(violations, [], f"AST findings in scripts/: {violations}")
 
 
 class TestSpecComplianceTool(unittest.TestCase):
