@@ -101,6 +101,7 @@ release-remote:
 
 audit:
 	@bash ./scripts/check-artifacts.sh
+	@python3 ./scripts/check_agents_md.py
 
 clean:
 	@echo "🧹 Cleaning temporary files..."

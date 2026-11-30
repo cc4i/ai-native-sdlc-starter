@@ -87,4 +87,6 @@ All project decisions are tracked in version-controlled Markdown artifacts under
 
 - **Do not modify test files during bug fixing** unless the test itself was proven to be incorrectly specified in `spec.md`.
 - **If a task touches generated files** or vendor dependencies, verify against schema definitions rather than manual edits.
+- **Knowledge Routing**: Always-hold rules live in `scripts/agent_guard.py` (wired via `.claude/settings.json`), judgment invariants live in skills, and post-mortems live in `docs/references/lessons.md`.
+- **Verifier Subagent**: Invoke `.claude/agents/verifier.md` in a fresh context before opening a PR.
 - Always run `make verify` before declaring completion.

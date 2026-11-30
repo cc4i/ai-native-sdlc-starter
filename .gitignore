@@ -15,6 +15,7 @@ build/
 *.pyc
 __pycache__/
 .pytest_cache/
+.ruff_cache/
 coverage/
 
 # OS & IDE
@@ -26,3 +27,17 @@ coverage/
 .env
 .env.local
 *.local
+
+# Claude Code team-vs-personal split: track shared hooks, skills, agents, commands, and settings.json;
+# keep personal settings.local.json and local scratch ignored.
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
+!.claude/skills/
+!.claude/agents/
+!.claude/commands/
+
+# Verification screenshots & CI temporary federated credentials
+.playwright-mcp/
+gha-creds-*.json
+mypy-output.txt

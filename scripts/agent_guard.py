@@ -1,77 +1,520 @@
 #!/usr/bin/env python3
-"""
-Autonomous Agent Lifecycle Guard Hook (PreToolUse & Stop).
-Intercepts tool executions and completion attempts to enforce non-negotiable SDLC safety rules.
+"""Dual-harness PreToolUse & Stop SDLC Safety Guard.
+
+Enforces deterministic, non-negotiable SDLC rules for both:
+- Anthropic Claude Code (`tool_name` / `tool_input` on stdin; exit 2 + stderr to deny)
+- Google Antigravity / Jetski (`toolCall` on stdin; JSON `{"decision": "deny", "reason": ...}`)
+
+Fail-open by design: malformed JSON, missing optional scripts, or missing git
+metadata return allow so a parsing bug never deadlocks an agent session.
 """
 
+from __future__ import annotations
+
+import argparse
 import json
 import re
+import subprocess
 import sys
-from typing import Any, Dict
+from pathlib import Path
+from typing import Any
 
-# Regex patterns matching dangerous git commands
-GIT_ADD_ALL = re.compile(r"\bgit\s+add\s+([^|;&\n]*\s+)?(-A|-u|--all|--update|\.)(\s|[;&|]|$)")
-GIT_COMMIT_ALL = re.compile(
-    r"\bgit\s+commit\s+([^|;&\n]*\s+)?(--all|-[a-zA-Z]*a[a-zA-Z]*)(\s|[=;&|]|$)"
+DEFAULT_CONFIG: dict[str, Any] = {
+    "code_prefixes": ["src/", "scripts/", "README.md", "AGENTS.md"],
+    "protected_paths": [],
+    "screenshot_dir": ".playwright-mcp/",
+    "forbid_em_dash": False,
+    "forbid_coauthored_by": False,
+    "enable_feature_map_gate": True,
+    "enable_affected_tests_gate": False,
+    "enable_live_receipt_gate": False,
+    "live_receipt_path": ".playwright-mcp/live-verification-receipt.json",
+}
+
+EM_DASH = "\u2014"
+_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+_EXEMPT_PREFIXES = ("node_modules/", ".venv/", ".uv_cache/", ".git/")
+
+# Command-line argument skip stops at newlines and shell separators so prose in
+# commit messages or heredocs never trips command-flag rules.
+_ARGS = r"(?:[^|;&\n]*\s)?"
+_FLAG_END = r"[\s;&|)\"']"
+
+_CMD_POS = r"(?:\A|[\n;&|(`])\s*"
+_GIT_ADD_ALL = re.compile(
+    rf"{_CMD_POS}git\s+(?:-[Cc]\s+\S+\s+)*add\s+{_ARGS}(-A|-u|--all|--update|\.)(?={_FLAG_END}|$)"
+)
+_GIT_COMMIT_ALL = re.compile(
+    rf"{_CMD_POS}git\s+(?:-[Cc]\s+\S+\s+)*commit\s+{_ARGS}"
+    rf"(?:--all(?={_FLAG_END}|$)|(?<!-)-[A-Za-z]*a[A-Za-z]*(?=[=]|{_FLAG_END}|$))"
+)
+_COAUTHOR = re.compile(r"co-authored-by\s*:", re.IGNORECASE)
+_PR_CREATE = re.compile(r"(?:\A|[\n;&|(`])\s*gh\s+pr\s+create\b")
+_PR_MERGE_REWRITE = re.compile(
+    rf"(?:\A|[\n;&|(`])\s*gh\s+pr\s+merge\b[^|;&\n]*?\s(--squash|--rebase)(?={_FLAG_END}|$)"
+)
+_GIT_COMMIT_CMD = re.compile(r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*commit\b")
+_GIT_PUSH_CMD = re.compile(r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*push\b")
+_GIT_PUSH_MAIN_REFSPEC = re.compile(
+    r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*push\b[^\n|;&]*\s(?:[^\s:]+:)?main(?:\s|[;&|)]|$)"
+)
+_STATUS_SHIPPED_LINE = re.compile(r"^\s*status\s*:\s*shipped\s*(?:#.*)?$", re.MULTILINE)
+_SAFE_RECEIPT_READ_CMD = re.compile(
+    r"\A\s*(?:python3?\s+\S*verify_live_receipt\.py(?:\s+[^>|;&`\n]*)?|"
+    r"(?:cat|jq|ls|stat)\s+[^>|;&`\n]*|"
+    r"git\s+(?:commit|log|diff|show|status|grep)\b[^>|;&`]*)\s*\Z",
+    re.DOTALL,
 )
 
 
-def evaluate_pre_tool_use(payload: Dict[str, Any]) -> Dict[str, Any]:
-    tool_call = payload.get("toolCall", {})
-    name = tool_call.get("name", "")
-    args = tool_call.get("args", {})
+def _default_repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent
 
-    if name == "run_command":
-        cmd = args.get("CommandLine", "").strip()
 
-        # Rule 1: No staging the whole working tree with git add -A / .
-        if GIT_ADD_ALL.search(cmd):
-            return {
-                "decision": "deny",
-                "reason": (
-                    "SDLC Policy Violation: 'git add -A' / '.' / '--all' is forbidden. "
-                    "Stage only the specific files you authored or modified explicitly."
-                ),
-            }
+def load_config(repo_root: Path) -> dict[str, Any]:
+    cfg = dict(DEFAULT_CONFIG)
+    cfg_path = repo_root / "sdlc-guard.json"
+    if cfg_path.is_file():
+        try:
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cfg.update(loaded)
+        except (OSError, json.JSONDecodeError):
+            pass
+    return cfg
 
-        # Rule 2: No committing all unstaged changes with git commit -a / -am
-        if GIT_COMMIT_ALL.search(cmd):
-            return {
-                "decision": "deny",
-                "reason": (
-                    "SDLC Policy Violation: 'git commit -a' / '-am' is forbidden. "
-                    "Inspect staged changes with 'git diff --cached' and stage explicitly."
-                ),
-            }
+
+def _relative(path_text: str, repo_root: Path) -> str:
+    try:
+        return Path(path_text).resolve().relative_to(repo_root.resolve()).as_posix()
+    except (ValueError, OSError):
+        return path_text.replace("\\", "/").lstrip("./")
+
+
+def _current_branch(repo_root: Path) -> str | None:
+    try:
+        done = subprocess.run(
+            ["git", "symbolic-ref", "--quiet", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            cwd=repo_root,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip() or None
+
+
+def _front_matter_status(text: str) -> str | None:
+    if not text.startswith("---\n"):
+        return None
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        return None
+    for line in text[4:end].split("\n"):
+        if ":" in line:
+            key, _, value = line.partition(":")
+            if key.strip() == "status":
+                return value.split("#")[0].strip()
+    return None
+
+
+def _run_gate_script(
+    repo_root: Path, script_rel: str, extra_args: list[str] | None = None, timeout: int = 10
+) -> tuple[int, str]:
+    script = repo_root / script_rel
+    if not script.is_file():
+        return 0, ""
+    cmd = [sys.executable, str(script), *(extra_args or [])]
+    try:
+        done = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            cwd=repo_root,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return 0, ""
+    return done.returncode, (done.stdout + "\n" + done.stderr).strip()
+
+
+def _deny(reason: str) -> dict[str, str]:
+    return {"decision": "deny", "reason": reason}
+
+
+def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, str]:
+    if _GIT_ADD_ALL.search(command):
+        return _deny(
+            "SDLC Policy Violation: 'git add -A' / '.' / '-u' / '--all' is forbidden. "
+            "Stage only explicit file paths (for example: git add -- path/to/file)."
+        )
+    if _GIT_COMMIT_ALL.search(command):
+        return _deny(
+            "SDLC Policy Violation: 'git commit -a' / '-am' / '--all' is forbidden. "
+            "Stage explicit files first and commit without -a."
+        )
+    if cfg.get("forbid_coauthored_by") and _COAUTHOR.search(command):
+        return _deny(
+            "SDLC Policy Violation: Co-Authored-By trailers are disabled in sdlc-guard.json."
+        )
+    if (match := _PR_MERGE_REWRITE.search(command)) is not None:
+        return _deny(
+            f"SDLC Policy Violation: 'gh pr merge {match.group(1)}' rewrites branch commits "
+            "and orphans plan `shipped:` SHAs on main. Use 'gh pr merge --merge' instead."
+        )
+
+    receipt_rel = str(cfg.get("live_receipt_path") or ".playwright-mcp/live-verification-receipt.json")
+    receipt_name = Path(receipt_rel).name
+    if (
+        cfg.get("enable_live_receipt_gate")
+        and receipt_name in command
+        and not _SAFE_RECEIPT_READ_CMD.fullmatch(command)
+    ):
+        return _deny(
+            f"SDLC Policy Violation: `{receipt_rel}` is minted exclusively by "
+            "scripts/verify_live_receipt.py and may not be edited or forged via shell commands."
+        )
+
+    if _GIT_COMMIT_CMD.search(command):
+        if _current_branch(repo_root) in ("main", "master"):
+            return _deny(
+                "SDLC Policy Violation: direct 'git commit' on main/master is forbidden. "
+                "Create a feature branch off main first (git checkout -b feat/<slug>)."
+            )
+        if cfg.get("enable_live_receipt_gate"):
+            code, out = _run_gate_script(
+                repo_root,
+                "scripts/verify_live_receipt.py",
+                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+            )
+            if code == 1:
+                return _deny(
+                    "SDLC Policy Violation: live verification receipt check failed before commit.\n"
+                    f"{out[-1200:]}"
+                )
+
+    if _GIT_PUSH_CMD.search(command):
+        if _current_branch(repo_root) in ("main", "master") or _GIT_PUSH_MAIN_REFSPEC.search(command):
+            return _deny(
+                "SDLC Policy Violation: direct 'git push' to main/master is forbidden. "
+                "Push a feature branch and merge via Pull Request ('gh pr merge --merge')."
+            )
+        if cfg.get("enable_live_receipt_gate"):
+            code, out = _run_gate_script(
+                repo_root,
+                "scripts/verify_live_receipt.py",
+                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+            )
+            if code == 1:
+                return _deny(
+                    "SDLC Policy Violation: live verification receipt check failed before push.\n"
+                    f"{out[-1200:]}"
+                )
+
+    if _PR_CREATE.search(command):
+        if cfg.get("enable_live_receipt_gate"):
+            code, out = _run_gate_script(
+                repo_root,
+                "scripts/verify_live_receipt.py",
+                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+            )
+            if code == 1:
+                return _deny(
+                    f"SDLC Policy Violation: live verification receipt check failed.\n{out[-1200:]}"
+                )
+        code, out = _run_gate_script(
+            repo_root, "scripts/check_docs_chain.py", ["--repo", str(repo_root)]
+        )
+        if code == 1:
+            return _deny(
+                "SDLC Policy Violation: 'gh pr create' blocked because scripts/check_docs_chain.py "
+                f"reported violations.\n{out[-1200:]}"
+            )
+        if cfg.get("enable_feature_map_gate"):
+            code, out = _run_gate_script(
+                repo_root, "scripts/check_feature_map.py", ["--repo", str(repo_root)]
+            )
+            # Only exit code 1 blocks PR creation; exit code 3 indicates map defect for CI.
+            if code == 1:
+                return _deny(
+                    "SDLC Policy Violation: branch modifies feature surface without updating "
+                    f"docs/FEATURE-MAP.md.\n{out[-1200:]}"
+                )
+        if cfg.get("enable_affected_tests_gate"):
+            code, out = _run_gate_script(
+                repo_root,
+                "scripts/check_affected_tests.py",
+                ["--repo", str(repo_root)],
+                timeout=20,
+            )
+            if code == 1:
+                return _deny(
+                    "SDLC Policy Violation: affected unit tests failed before PR creation.\n"
+                    f"{out[-1200:]}"
+                )
 
     return {"decision": "allow"}
 
 
-def evaluate_stop(payload: Dict[str, Any]) -> Dict[str, Any]:
-    # Stop hook allows clean exit by default unless conditions fail
+def check_write(
+    path_text: str,
+    content: str,
+    previous: str | None,
+    repo_root: Path,
+    cfg: dict[str, Any],
+) -> dict[str, str]:
+    rel = _relative(path_text, repo_root)
+    if rel.startswith(_EXEMPT_PREFIXES):
+        return {"decision": "allow"}
+
+    receipt_rel = str(cfg.get("live_receipt_path") or ".playwright-mcp/live-verification-receipt.json")
+    if cfg.get("enable_live_receipt_gate") and (
+        rel == receipt_rel or path_text.replace("\\", "/").endswith(receipt_rel)
+    ):
+        return _deny(
+            f"SDLC Policy Violation: `{receipt_rel}` may not be written or edited directly."
+        )
+
+    for protected in cfg.get("protected_paths") or ():
+        if rel == protected or rel.startswith(protected):
+            return _deny(
+                f"SDLC Policy Violation: `{rel}` is listed in sdlc-guard.json protected_paths."
+            )
+
+    screenshot_dir = str(cfg.get("screenshot_dir") or ".playwright-mcp/")
+    if Path(path_text).suffix.lower() in _IMAGE_SUFFIXES and screenshot_dir not in rel:
+        return _deny(
+            f"SDLC Policy Violation: `{rel}` writes an image outside `{screenshot_dir}`. "
+            f"Store verification screenshots inside `{screenshot_dir}`."
+        )
+
+    # Hard pause part 1: newly created YAML plan must start at status: draft
+    if (
+        rel.startswith("docs/plans/")
+        and rel.endswith(".md")
+        and rel not in ("docs/plans/README.md", "docs/plans/00-ROADMAP.md")
+    ):
+        if previous is None:
+            status = _front_matter_status(content)
+            if status is not None and status != "draft":
+                return _deny(
+                    f"SDLC Policy Violation: new plan `{rel}` must start at `status: draft` "
+                    f"(got `status: {status}`). Pause for human review before promoting."
+                )
+        if cfg.get("enable_live_receipt_gate") and (
+            _front_matter_status(content) == "shipped" or _STATUS_SHIPPED_LINE.search(content)
+        ):
+            code, out = _run_gate_script(
+                repo_root,
+                "scripts/verify_live_receipt.py",
+                ["--repo-root", str(repo_root), "--verify", "--for-ship", "--plan", rel],
+            )
+            if code == 1:
+                return _deny(
+                    "SDLC Policy Violation: cannot mark plan `status: shipped` without a valid "
+                    f"live verification receipt.\n{out[-1200:]}"
+                )
+
+    # Hard pause parts 2 & 3: editing code paths requires zero draft plans and >= 1 active plan
+    code_prefixes = tuple(cfg.get("code_prefixes") or ())
+    if any(rel == prefix or rel.startswith(prefix) for prefix in code_prefixes):
+        plans_dir = repo_root / "docs" / "plans"
+        if plans_dir.is_dir():
+            yaml_plan_statuses: list[tuple[str, str]] = []
+            for plan_path in sorted(plans_dir.glob("*.md")):
+                if plan_path.name in ("README.md", "00-ROADMAP.md"):
+                    continue
+                try:
+                    plan_text = plan_path.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                status = _front_matter_status(plan_text)
+                if status is None:
+                    continue
+                if status == "draft":
+                    return _deny(
+                        f"SDLC Policy Violation: cannot modify `{rel}` while "
+                        f"`docs/plans/{plan_path.name}` sits at `status: draft` "
+                        "(hard pause before implementation). Obtain human approval first."
+                    )
+                yaml_plan_statuses.append((plan_path.name, status))
+            if yaml_plan_statuses and not any(
+                st in ("approved", "in-progress") for _, st in yaml_plan_statuses
+            ):
+                return _deny(
+                    f"SDLC Policy Violation: cannot modify `{rel}` without an active plan "
+                    "(`status: approved` or `status: in-progress`) in `docs/plans/`. "
+                    "Create a `status: draft` plan, pause for review, and promote it first."
+                )
+
+    if cfg.get("forbid_em_dash"):
+        added = content.count(EM_DASH) - (previous.count(EM_DASH) if previous else 0)
+        if added > 0:
+            return _deny(
+                f"SDLC Policy Violation: edit introduces {added} em dash(es) in `{rel}` "
+                "(forbid_em_dash enabled in sdlc-guard.json)."
+            )
+
     return {"decision": "allow"}
 
 
-def main():
+def _read_existing(path_text: str) -> str | None:
+    p = Path(path_text)
+    try:
+        return p.read_text(encoding="utf-8") if p.is_file() else None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def evaluate_pre_tool_use(
+    payload: dict[str, Any], *, repo_root: Path | None = None
+) -> dict[str, str]:
+    root = (repo_root or _default_repo_root()).resolve()
+    cfg = load_config(root)
+
+    if isinstance(payload.get("toolCall"), dict):
+        tc = payload["toolCall"]
+        name = str(tc.get("name") or "")
+        args = tc.get("args") or {}
+        if name == "run_command":
+            return check_bash(str(args.get("CommandLine") or ""), root, cfg)
+        if name == "write_file":
+            path_text = str(args.get("Path") or "")
+            if not path_text:
+                return {"decision": "allow"}
+            prev = _read_existing(path_text)
+            content = str(args.get("Content") or "")
+            if args.get("Append") and prev is not None:
+                content = prev + content
+            return check_write(path_text, content, prev, root, cfg)
+        if name == "edit_file":
+            path_text = str(args.get("Path") or "")
+            if not path_text:
+                return {"decision": "allow"}
+            return check_write(
+                path_text,
+                str(args.get("Replacement") or ""),
+                str(args.get("Target") or ""),
+                root,
+                cfg,
+            )
+        if name == "write_to_file":
+            path_text = str(args.get("TargetFile") or "")
+            if not path_text:
+                return {"decision": "allow"}
+            return check_write(
+                path_text, str(args.get("CodeContent") or ""), _read_existing(path_text), root, cfg
+            )
+        if name == "replace_file_content":
+            path_text = str(args.get("TargetFile") or "")
+            if not path_text:
+                return {"decision": "allow"}
+            return check_write(
+                path_text,
+                str(args.get("ReplacementContent") or ""),
+                str(args.get("TargetContent") or ""),
+                root,
+                cfg,
+            )
+        if name == "multi_replace_file_content":
+            path_text = str(args.get("TargetFile") or "")
+            if not path_text:
+                return {"decision": "allow"}
+            for chunk in args.get("ReplacementChunks") or []:
+                if isinstance(chunk, dict):
+                    res = check_write(
+                        path_text,
+                        str(chunk.get("ReplacementContent") or ""),
+                        str(chunk.get("TargetContent") or ""),
+                        root,
+                        cfg,
+                    )
+                    if res["decision"] != "allow":
+                        return res
+            return {"decision": "allow"}
+        if name == "notebook_edit":
+            path_text = str(args.get("NotebookPath") or "")
+            if path_text:
+                return check_write(path_text, str(args.get("Content") or ""), None, root, cfg)
+        return {"decision": "allow"}
+
+    # Claude Code schema: tool_name + tool_input
+    tool = str(payload.get("tool_name") or "")
+    args = payload.get("tool_input") or {}
+    if tool == "Bash":
+        return check_bash(str(args.get("command") or ""), root, cfg)
+    if tool == "Write":
+        path_text = str(args.get("file_path") or "")
+        if not path_text:
+            return {"decision": "allow"}
+        return check_write(
+            path_text, str(args.get("content") or ""), _read_existing(path_text), root, cfg
+        )
+    if tool in ("Edit", "NotebookEdit"):
+        path_text = str(args.get("file_path") or "")
+        if not path_text:
+            return {"decision": "allow"}
+        return check_write(
+            path_text,
+            str(args.get("new_string") or ""),
+            str(args.get("old_string") or ""),
+            root,
+            cfg,
+        )
+    return {"decision": "allow"}
+
+
+def evaluate_stop(payload: dict[str, Any]) -> dict[str, str]:
+    _ = payload
+    return {"decision": "allow"}
+
+
+def evaluate_payload(
+    payload: dict[str, Any], *, repo_root: Path | None = None
+) -> dict[str, str]:
+    if "toolCall" in payload or "tool_name" in payload:
+        return evaluate_pre_tool_use(payload, repo_root=repo_root)
+    if "terminationReason" in payload:
+        return evaluate_stop(payload)
+    return {"decision": "allow"}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Dual-harness PreToolUse SDLC Safety Guard")
+    parser.add_argument("--repo-root", default=None, help="Override repository root (for tests)")
+    args = parser.parse_args(argv)
+    repo_root = Path(args.repo_root).resolve() if args.repo_root else _default_repo_root()
+
     try:
         raw = sys.stdin.read()
         if not raw.strip():
-            print(json.dumps({"decision": "allow"}))
-            return
-
+            return 0
         payload = json.loads(raw)
-        if "toolCall" in payload:
-            res = evaluate_pre_tool_use(payload)
-        elif "terminationReason" in payload:
-            res = evaluate_stop(payload)
-        else:
-            res = {"decision": "allow"}
+        if not isinstance(payload, dict):
+            return 0
+    except Exception:
+        return 0
 
+    is_jetski = "toolCall" in payload or "terminationReason" in payload
+    try:
+        res = evaluate_payload(payload, repo_root=repo_root)
+    except Exception as exc:
+        if is_jetski:
+            print(json.dumps({"decision": "allow", "reason": f"Hook fallback: {exc}"}))
+        return 0
+
+    if is_jetski:
         print(json.dumps(res))
-    except Exception as e:
-        # Fall open with warning to avoid deadlocking agent loops
-        print(json.dumps({"decision": "allow", "reason": f"Hook error fallback: {e}"}))
+        return 0
+
+    if res.get("decision") == "deny":
+        print(res.get("reason", "Blocked by SDLC policy guard."), file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -76,4 +76,5 @@ All project decisions are tracked in version-controlled Markdown artifacts under
 
 - **Do not modify test files during bug fixing** unless the test itself was proven to be incorrectly specified in `spec.md`.
 - **If a task touches generated files** or vendor dependencies, verify against schema definitions rather than manual edits.
-- **Keep `GEMINI.md` concise**: When a mistake happens twice, add a single bullet point here so future agent sessions don't repeat it.
+- **Keep `GEMINI.md` concise**: Route always-hold deterministic checks to `scripts/agent_guard.py`, recurring engineering invariants to skills under `.gemini/skills/`, and post-mortems to `docs/references/lessons.md`.
+- **YAML Front Matter & Index**: New artifacts use `YYYY-MM-DD-<slug>-<kind>.md` with YAML front matter (`slug`, `kind`, `status`, plus `parent`/`shipped` for plans). Regenerate `docs/INDEX.md` via `python3 scripts/generate_docs_index.py`.
