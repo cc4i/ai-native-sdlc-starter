@@ -164,7 +164,7 @@ And it exits 1 if any primary directive file exceeds the configured `WORD_CEILIN
 ```gherkin
 Given `.gitignore` denies `.claude/*` and re-allows `.claude/settings.json`, `.claude/hooks/`, `.claude/skills/`, `.claude/agents/`, and `.claude/commands/`
 When CI runs the zero-dependency `docs` job in `.github/workflows/artifact-integrity.yml`
-Then CI fails if `.claude/settings.local.json` is tracked or any tracked file under `.claude/`, `.gemini/`, or `.agents/` contains `/Users/<name>` or `/home/<name>`
+Then CI fails if `.claude/settings.local.json` is tracked or any tracked file under `.claude/`, `.gemini/`, `.agents/`, or `docs/` contains `/Users/<name>` or `/home/<name>`
 ```
 
 #### Scenario 4.2: Preserve knowledge routing and behavioral TDD assets
