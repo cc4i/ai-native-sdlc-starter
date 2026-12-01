@@ -1,8 +1,9 @@
 ---
 slug: sdlc-codahive-graduation
 kind: plan
-status: in-progress
+status: shipped
 parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
+shipped: e1ef557
 ---
 
 # Plan (Phase 4): SDLC Chain Anti-Bypass Hardening
@@ -10,7 +11,7 @@ parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
 **Linked Spec**: [2026-11-30-sdlc-codahive-graduation-design.md](../specs/2026-11-30-sdlc-codahive-graduation-design.md)  
 **Author**: Antigravity Architect  
 **Date**: 2026-12-01  
-**Status**: In Progress  
+**Status**: Shipped (`e1ef557`)  
 
 ---
 
@@ -40,16 +41,16 @@ parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
 ## 3. Micro-Stepped Execution Groups
 
 ### Execution Group 1: Hardened `check_docs_chain.py` & `agent_guard.py` (TDD)
-- [ ] **Step 1.1 (Red)**: Add failing tests in `tests/unit/test_check_docs_chain.py` (bounded `legacy_max_number` rejecting `013-bypass.md` / `099-bypass.md`, any plan pointing at a `draft` spec rejected, `--require-plan-for-code --staged` and `--base main` failing when only historical shipped plans exist and passing with an active or branch-shipped plan) and `tests/unit/test_agent_guard.py` (Hard Confirm for Design: new spec must start at `status: draft` with YAML front matter, plan creation and code edits blocked while any spec is `draft` or parent spec is not `approved`, plus zero-YAML-plan cold-start deny on `src/` & `app/`, non-YAML new plan deny, `--no-verify`/`-n` deny + commit-message allow, shell redirect write deny/allow, `git commit` chain check). Verify tests fail.
-- [ ] **Step 1.2 (Green)**: Update `sdlc-guard.json`, `scripts/check_docs_chain.py`, and `scripts/agent_guard.py`. Verify unit tests and `AstSecurityCheckerTool` pass with zero findings.
+- [x] **Step 1.1 (Red)**: Add failing tests in `tests/unit/test_check_docs_chain.py` (bounded `legacy_max_number` rejecting `013-bypass.md` / `099-bypass.md`, any plan pointing at a `draft` spec rejected, `--require-plan-for-code --staged` and `--base main` failing when only historical shipped plans exist and passing with an active or branch-shipped plan) and `tests/unit/test_agent_guard.py` (Hard Confirm for Design: new spec must start at `status: draft` with YAML front matter, plan creation and code edits blocked while any spec is `draft` or parent spec is not `approved`, plus zero-YAML-plan cold-start deny on `src/` & `app/`, non-YAML new plan deny, `--no-verify`/`-n` deny + commit-message allow, shell redirect write deny/allow, `git commit` chain check). Verify tests fail.
+- [x] **Step 1.2 (Green)**: Update `sdlc-guard.json`, `scripts/check_docs_chain.py`, and `scripts/agent_guard.py`. Verify unit tests and `AstSecurityCheckerTool` pass with zero findings.
 
 ### Execution Group 2: Wire `.githooks/pre-commit`, CI, `scripts/verify.sh`, & Clone Docs
-- [ ] **Step 2.1**: Replace stale file-count checks in `.githooks/pre-commit` and `.github/workflows/artifact-integrity.yml` with `scripts/check_docs_chain.py --require-plan-for-code`.
-- [ ] **Step 2.2**: Add local `core.hooksPath` check to `scripts/verify.sh` (non-CI checkouts) and add `make init` to `README.md` Option B and `ONBOARDING.md` Option B.
+- [x] **Step 2.1**: Replace stale file-count checks in `.githooks/pre-commit` and `.github/workflows/artifact-integrity.yml` with `scripts/check_docs_chain.py --require-plan-for-code`.
+- [x] **Step 2.2**: Add local `core.hooksPath` check to `scripts/verify.sh` (non-CI checkouts) and add `make init` to `README.md` Option B and `ONBOARDING.md` Option B.
 
 ### Execution Group 3: Synchronize `bootstrap.sh` & End-to-End Verification (TDD)
-- [ ] **Step 3.1 (Red)**: Extend `tests/integration/test_bootstrap_e2e.py` to assert auto-activated `core.hooksPath == .githooks`, `legacy_max_number == -1`, cold-start `agent_guard.py` denial on `src/app.py` & `app/main.py`, and `.githooks/pre-commit` blocking an unplanned `src/` commit on a feature branch. Verify tests fail.
-- [ ] **Step 3.2 (Green)**: Update `bootstrap.sh`, sync byte-identical `scripts/bootstrap.sh`, update `docs/FEATURE-MAP.md` and `docs/plans/00-ROADMAP.md`, regenerate `docs/INDEX.md`, and run `make verify`, `make eval`, and `python3 -m src.cli review-pr --base origin/main`.
+- [x] **Step 3.1 (Red)**: Extend `tests/integration/test_bootstrap_e2e.py` to assert auto-activated `core.hooksPath == .githooks`, `legacy_max_number == -1`, cold-start `agent_guard.py` denial on `src/app.py` & `app/main.py`, and `.githooks/pre-commit` blocking an unplanned `src/` commit on a feature branch. Verify tests fail.
+- [x] **Step 3.2 (Green)**: Update `bootstrap.sh`, sync byte-identical `scripts/bootstrap.sh`, update `docs/FEATURE-MAP.md` and `docs/plans/00-ROADMAP.md`, regenerate `docs/INDEX.md`, and run `make verify`, `make eval`, and `python3 -m src.cli review-pr --base origin/main`.
 
 ---
 
@@ -65,8 +66,8 @@ parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Command**: `make verify`, `make eval`, and `python3 -m src.cli review-pr --base origin/main` exit code 0.
-- [ ] **Anti-Bypass Proof**: Cold-start 0-plan edits, historical-only PR code diffs, `--no-verify` commits, non-`src/` (`app/`) code edits, and `013+` non-YAML plans are all deterministically blocked by unit and E2E tests.
-- [ ] **Bootstrap Parity**: `diff -q bootstrap.sh scripts/bootstrap.sh` exits 0 and bootstrapped repos auto-activate `.githooks`.
-- [ ] **Feature Map**: `docs/FEATURE-MAP.md` updated to reflect anti-bypass hardening controls.
-- [ ] **Zero Anti-Shortcuts**: Zero `TODO`, `FIXME`, stub implementations, or `AST-004` findings remain.
+- [x] **Command**: `make verify`, `make eval`, and `python3 -m src.cli review-pr --base origin/main` exit code 0.
+- [x] **Anti-Bypass Proof**: Cold-start 0-plan edits, historical-only PR code diffs, `--no-verify` commits, non-`src/` (`app/`) code edits, and `013+` non-YAML plans are all deterministically blocked by unit and E2E tests.
+- [x] **Bootstrap Parity**: `diff -q bootstrap.sh scripts/bootstrap.sh` exits 0 and bootstrapped repos auto-activate `.githooks`.
+- [x] **Feature Map**: `docs/FEATURE-MAP.md` updated to reflect anti-bypass hardening controls.
+- [x] **Zero Anti-Shortcuts**: Zero `TODO`, `FIXME`, stub implementations, or `AST-004` findings remain.
