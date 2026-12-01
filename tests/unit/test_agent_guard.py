@@ -343,6 +343,17 @@ class TestAgentGuard(unittest.TestCase):
         self.assertEqual(res["decision"], "allow")
 
     def test_cold_start_zero_yaml_plans_and_non_yaml_plan_creation_blocked(self):
+        # Even when docs/plans/ directory does not exist yet, editing code_prefixes is denied
+        missing_dir_edit = {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(self.repo / "src" / "early.py"), "Content": "x = 1\n"},
+            }
+        }
+        self.assertEqual(
+            evaluate_pre_tool_use(missing_dir_edit, repo_root=self.repo)["decision"], "deny"
+        )
+
         plans_dir = self.repo / "docs" / "plans"
         plans_dir.mkdir(parents=True)
 
@@ -406,8 +417,9 @@ class TestAgentGuard(unittest.TestCase):
         for cmd in (
             "echo 'x = 1' > src/app.py",
             "cat << 'EOF' > app/main.py\nprint(1)\nEOF",
-            "printf 'x=1' | tee src/app.py",
+            "printf 'x=1' | tee /tmp/out.txt src/app.py",
             "sed -i '' 's/a/b/' src/app.py",
+            "sed -i.bak 's/a/b/' src/app.py",
         ):
             payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
             self.assertEqual(
@@ -499,7 +511,19 @@ class TestAgentGuard(unittest.TestCase):
         }
         self.assertEqual(evaluate_pre_tool_use(src_edit, repo_root=self.repo)["decision"], "deny")
 
-        # 5. Once the human confirms the design (status: approved), creating the draft plan is allowed
+        # 5. Active plan pointing to a superseded or missing parent spec still blocks code edits
+        spec_path.write_text(
+            "---\nslug: auth\nkind: spec\nstatus: superseded\n---\n# Auth\n", encoding="utf-8"
+        )
+        (plans_dir / "2026-12-01-other-phase-1.md").unlink()
+        (plans_dir / "2026-12-01-auth-phase-1.md").write_text(
+            f"---\nslug: auth\nkind: plan\nstatus: in-progress\nparent: {spec_rel}\n---\n- [ ] Step\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(evaluate_pre_tool_use(src_edit, repo_root=self.repo)["decision"], "deny")
+        (plans_dir / "2026-12-01-auth-phase-1.md").unlink()
+
+        # 6. Once the human confirms the design (status: approved), creating the draft plan is allowed
         spec_path.write_text(
             "---\nslug: auth\nkind: spec\nstatus: approved\n---\n# Auth\n", encoding="utf-8"
         )

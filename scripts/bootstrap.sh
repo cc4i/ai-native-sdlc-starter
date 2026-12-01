@@ -1392,8 +1392,8 @@ _SAFE_RECEIPT_READ_CMD = re.compile(
 )
 _SHELL_SPLIT = re.compile(r"(?:\r?\n|&&|\|\||[;|])")
 _REDIRECT_WRITE = re.compile(r"(?<![0-9&<>])>>?\s*(?:['\"]([^'\"]+)['\"]|([^\s;&|)`\"']+))")
-_TEE_WRITE = re.compile(r"\btee\b(?:\s+-[a-zA-Z]+)*\s+(?:['\"]([^'\"]+)['\"]|([^\s;&|)`\"']+))")
-_SED_INPLACE = re.compile(r"\bsed\b[^\n;&|]*\s-i(?:\s|$)")
+_TEE_CMD = re.compile(r"(?:\A|\s)tee(?:\s|$)")
+_SED_INPLACE = re.compile(r"\bsed\b[^\n;&|]*\s-i\S*(?:\s|$)")
 
 
 def _default_repo_root() -> Path:
@@ -1489,9 +1489,13 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
 
     plans_dir = repo_root / "docs" / "plans"
     if not plans_dir.is_dir():
-        return None
+        return (
+            f"SDLC Policy Violation: cannot modify `{rel}` because `docs/plans/` does not exist. "
+            "Create a `status: draft` design/plan, obtain human confirmation, and promote it first."
+        )
 
-    yaml_plan_statuses: list[tuple[str, str]] = []
+    active_valid_plan = False
+    active_parent_error: str | None = None
     for plan_path in sorted(plans_dir.glob("*.md")):
         if plan_path.name in ("README.md", "00-ROADMAP.md"):
             continue
@@ -1499,7 +1503,8 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
             plan_text = plan_path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        status = _front_matter_status(plan_text)
+        fields = _front_matter_fields(plan_text)
+        status = fields.get("status") if fields else None
         if status is None:
             continue
         if status == "draft":
@@ -1508,9 +1513,29 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
                 f"`docs/plans/{plan_path.name}` sits at `status: draft` "
                 "(hard pause before implementation). Obtain human approval first."
             )
-        yaml_plan_statuses.append((plan_path.name, status))
+        if status in ("approved", "in-progress"):
+            parent = (fields or {}).get("parent") or ""
+            if cfg.get("require_design_confirm", True) and parent and parent != "none":
+                parent_path = repo_root / parent
+                if not parent_path.is_file():
+                    active_parent_error = (
+                        f"SDLC Policy Violation: cannot modify `{rel}` because active plan "
+                        f"`docs/plans/{plan_path.name}` references missing parent spec `{parent}`."
+                    )
+                    continue
+                parent_text = parent_path.read_text(encoding="utf-8", errors="ignore")
+                if _front_matter_status(parent_text) != "approved":
+                    active_parent_error = (
+                        f"SDLC Policy Violation: cannot modify `{rel}` because active plan "
+                        f"`docs/plans/{plan_path.name}` references `{parent}` which is not "
+                        "`status: approved` (hard confirm for design)."
+                    )
+                    continue
+            active_valid_plan = True
 
-    if not any(st in ("approved", "in-progress") for _, st in yaml_plan_statuses):
+    if not active_valid_plan:
+        if active_parent_error is not None:
+            return active_parent_error
         return (
             f"SDLC Policy Violation: cannot modify `{rel}` without an active YAML plan "
             "(`status: approved` or `status: in-progress`) in `docs/plans/`. "
@@ -1590,20 +1615,28 @@ def _shell_write_code_targets(
 
     for match in _REDIRECT_WRITE.finditer(command):
         maybe_add(match.group(1) or match.group(2) or "")
-    for match in _TEE_WRITE.finditer(command):
-        maybe_add(match.group(1) or match.group(2) or "")
 
     for segment in _SHELL_SPLIT.split(command):
         seg = segment.strip()
-        if not seg or not _SED_INPLACE.search(seg):
+        if not seg:
             continue
-        try:
-            tokens = shlex.split(seg)
-        except ValueError:
-            tokens = seg.split()
-        for tok in tokens[1:]:
-            if not tok.startswith("-"):
-                maybe_add(tok)
+        if _TEE_CMD.search(seg):
+            try:
+                tokens = shlex.split(seg)
+            except ValueError:
+                tokens = seg.split()
+            if tokens and tokens[0] == "tee":
+                for tok in tokens[1:]:
+                    if not tok.startswith("-"):
+                        maybe_add(tok)
+        if _SED_INPLACE.search(seg):
+            try:
+                tokens = shlex.split(seg)
+            except ValueError:
+                tokens = seg.split()
+            for tok in tokens[1:]:
+                if not tok.startswith("-"):
+                    maybe_add(tok)
 
     return sorted(set(targets))
 
@@ -1859,13 +1892,14 @@ def check_write(
                     f"starting at `status: draft` ({got}). Pause for human review before promoting."
                 )
             parent = (fields or {}).get("parent") or ""
-            if (
-                cfg.get("require_design_confirm", True)
-                and parent
-                and parent != "none"
-                and (repo_root / parent).is_file()
-            ):
-                parent_text = (repo_root / parent).read_text(encoding="utf-8", errors="ignore")
+            if cfg.get("require_design_confirm", True) and parent and parent != "none":
+                parent_path = repo_root / parent
+                if not parent_path.is_file():
+                    return _deny(
+                        f"SDLC Policy Violation: cannot create plan `{rel}` referencing missing "
+                        f"design spec `{parent}`. Create and confirm the design spec first."
+                    )
+                parent_text = parent_path.read_text(encoding="utf-8", errors="ignore")
                 if _front_matter_status(parent_text) != "approved":
                     return _deny(
                         f"SDLC Policy Violation: cannot create plan `{rel}` referencing `{parent}` "

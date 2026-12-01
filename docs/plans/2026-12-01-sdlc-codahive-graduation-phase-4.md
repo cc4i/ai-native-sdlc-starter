@@ -1,9 +1,8 @@
 ---
 slug: sdlc-codahive-graduation
 kind: plan
-status: shipped
+status: in-progress
 parent: docs/specs/2026-11-30-sdlc-codahive-graduation-design.md
-shipped: e1ef557
 ---
 
 # Plan (Phase 4): SDLC Chain Anti-Bypass Hardening
@@ -11,7 +10,7 @@ shipped: e1ef557
 **Linked Spec**: [2026-11-30-sdlc-codahive-graduation-design.md](../specs/2026-11-30-sdlc-codahive-graduation-design.md)  
 **Author**: Antigravity Architect  
 **Date**: 2026-12-01  
-**Status**: Shipped (`e1ef557`)  
+**Status**: In Progress  
 
 ---
 
@@ -51,6 +50,7 @@ shipped: e1ef557
 ### Execution Group 3: Synchronize `bootstrap.sh` & End-to-End Verification (TDD)
 - [x] **Step 3.1 (Red)**: Extend `tests/integration/test_bootstrap_e2e.py` to assert auto-activated `core.hooksPath == .githooks`, `legacy_max_number == -1`, cold-start `agent_guard.py` denial on `src/app.py` & `app/main.py`, and `.githooks/pre-commit` blocking an unplanned `src/` commit on a feature branch. Verify tests fail.
 - [x] **Step 3.2 (Green)**: Update `bootstrap.sh`, sync byte-identical `scripts/bootstrap.sh`, update `docs/FEATURE-MAP.md` and `docs/plans/00-ROADMAP.md`, regenerate `docs/INDEX.md`, and run `make verify`, `make eval`, and `python3 -m src.cli review-pr --base origin/main`.
+- [ ] **Step 3.3 (Hardening)**: Close remaining `agent_guard.py` edge cases (fail closed when `docs/plans/` is absent, validate active plan `parent:` spec is `status: approved` on code edits and non-existent `parent:` on plan creation, and match attached-suffix `sed -i.bak`/`sed -i''` and multi-file `tee`).
 
 ---
 
