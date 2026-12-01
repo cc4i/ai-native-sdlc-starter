@@ -16,4 +16,4 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 | [2026-11-30-sdlc-codahive-graduation-phase-1.md](plans/2026-11-30-sdlc-codahive-graduation-phase-1.md) | plan | shipped | ed472e2 |
 | [2026-11-30-sdlc-codahive-graduation-phase-2.md](plans/2026-11-30-sdlc-codahive-graduation-phase-2.md) | plan | shipped | ece1225 |
 | [2026-11-30-sdlc-codahive-graduation-phase-3.md](plans/2026-11-30-sdlc-codahive-graduation-phase-3.md) | plan | shipped | a8f3d74 |
-| [2026-12-01-sdlc-codahive-graduation-phase-4.md](plans/2026-12-01-sdlc-codahive-graduation-phase-4.md) | plan | in-progress | - |
+| [2026-12-01-sdlc-codahive-graduation-phase-4.md](plans/2026-12-01-sdlc-codahive-graduation-phase-4.md) | plan | shipped | c3b471d |
