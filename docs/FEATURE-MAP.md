@@ -32,9 +32,9 @@ Current user-facing and developer-facing surface of `project-start`. `scripts/ch
 
 ## 4. Enforcement Gates & Hooks
 
-- **Dual-Harness PreToolUse Guard**: `scripts/agent_guard.py` + `sdlc-guard.json` wired into `.claude/settings.json` (Claude Code) and `.gemini/hooks.json` (Antigravity). Enforces explicit staging, hard plan-approval pause, branch-first commits/pushes, merge-commit preservation, protected paths, and screenshot containment.
-- **Git Hooks**: `.githooks/pre-commit` (branch check, artifact chain, `check_docs_chain.py`, `make verify`) and `.githooks/pre-push` (`make eval`).
-- **Docs & Directives Gates**: `scripts/check_docs_chain.py`, `scripts/generate_docs_index.py` (`docs/INDEX.md`), `scripts/check_agents_md.py`, `docs/references/lessons.md`, `docs/references/operational-recipes.md`.
+- **Dual-Harness PreToolUse Guard**: `scripts/agent_guard.py` + `sdlc-guard.json` wired into `.claude/settings.json` (Claude Code) and `.gemini/hooks.json` (Antigravity). Enforces explicit staging, `--no-verify` / `-n` blocking, Hard Confirm for Design (`docs/specs/` `draft -> approved`), Hard Confirm for Plan (`docs/plans/` `draft -> approved/in-progress`, fail-closed on cold start with zero YAML plans, shell-write protection across `code_prefixes`), branch-first commits/pushes, merge-commit preservation, protected paths, and screenshot containment.
+- **Git Hooks**: `.githooks/pre-commit` (branch check, `check_docs_chain.py --require-plan-for-code --staged`, `make verify` with local `core.hooksPath` verification) and `.githooks/pre-push` (`make eval`); auto-activated in `bootstrap.sh`.
+- **Docs & Directives Gates**: `scripts/check_docs_chain.py` (bounded legacy grandfathering via `legacy_max_number`, Hard Confirm for Design, branch-delta `--require-plan-for-code`), `scripts/generate_docs_index.py` (`docs/INDEX.md`), `scripts/check_agents_md.py`, `docs/references/lessons.md`, `docs/references/operational-recipes.md`.
 - **Configurable Tier 2 Gates**:
   - `scripts/check_feature_map.py` (`sdlc-surface.json` -> `docs/FEATURE-MAP.md`)
   - `scripts/mypy_ratchet.py` (monotonic `file\terror-code` typing ratchet)

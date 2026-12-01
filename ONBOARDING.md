@@ -81,8 +81,8 @@ make verify && make eval
 git clone https://github.com/cc4i/ai-native-sdlc-starter.git /path/to/my-new-project
 cd /path/to/my-new-project
 
-# 2. Verify health
-make verify && make eval
+# 2. Activate Git enforcement hooks & verify health
+make init && make verify && make eval
 ```
 
 ---

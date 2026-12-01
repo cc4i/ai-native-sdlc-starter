@@ -3,7 +3,7 @@
 # AI-Native SDLC Pre-Commit Hook (.githooks/pre-commit)
 # ==============================================================================
 # Enforces the unbroken artifact chain:
-# intent.md ➔ spec.md ➔ plan.md ➔ make verify ➔ commit
+# intent.md ➔ design spec.md (hard confirm) ➔ plan.md (hard confirm) ➔ make verify ➔ commit
 # ==============================================================================
 
 set -euo pipefail
@@ -27,52 +27,17 @@ if [ "$CURRENT_BRANCH" = "main" ] || [ "$CURRENT_BRANCH" = "master" ]; then
     exit 1
 fi
 
-# 1. Identify staged source files
-STAGED_SRC=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^src/' || true)
-
-count_artifacts() {
-    local count=0
-    for d in "$@"; do
-        if [ -d "$d" ]; then
-            local found
-            found=$(find "$d" -maxdepth 1 \( -name "[0-9][0-9][0-9]-*.md" -o -name "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.md" \) 2>/dev/null | wc -l | tr -d ' ')
-            count=$((count + found))
-        fi
-    done
-    echo "$count"
-}
-
-# If source code in src/ is being modified:
-if [ -n "$STAGED_SRC" ]; then
-    echo -e "${YELLOW}🔍 Source code changes detected in src/:${RESET}"
-    echo "$STAGED_SRC" | sed 's/^/  - /'
-
-    if [ "$(count_artifacts docs/intent intent)" -eq 0 ]; then
-        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: No Stage 1 (intent) artifacts found in docs/intent/.${RESET}"
-        echo -e "   Remediation: Run ${CYAN}make new-intent TITLE=\"Your Feature\"${RESET} and interview with /grill-me."
-        exit 1
-    fi
-
-    if [ "$(count_artifacts docs/specs specs)" -eq 0 ]; then
-        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: No Stage 2 (spec) artifacts found in docs/specs/.${RESET}"
-        exit 1
-    fi
-
-    if [ "$(count_artifacts docs/plans plans)" -eq 0 ]; then
-        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: No Stage 3 (plan) artifacts found in docs/plans/.${RESET}"
-        exit 1
-    fi
-fi
-
-# 2. Strict YAML docs-chain check
+# 1. Strict YAML docs-chain & staged code traceability check
+#    Requires confirmed designs (zero `status: draft` specs) and an active YAML plan
+#    whenever staged files modify any path in sdlc-guard.json `code_prefixes`.
 if [ -f "./scripts/check_docs_chain.py" ]; then
-    if ! python3 ./scripts/check_docs_chain.py; then
-        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: scripts/check_docs_chain.py failed.${RESET}"
+    if ! python3 ./scripts/check_docs_chain.py --require-plan-for-code --staged; then
+        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: scripts/check_docs_chain.py --require-plan-for-code --staged failed.${RESET}"
         exit 1
     fi
 fi
 
-# 3. Run Single-Command Verification Harness
+# 2. Run Single-Command Verification Harness
 echo -e "${CYAN}🧪 Running local verification loop (make verify)...${RESET}"
 if command -v make >/dev/null 2>&1; then
     if ! make verify; then

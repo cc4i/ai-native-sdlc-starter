@@ -215,5 +215,5 @@ make verify && make eval
 ```bash
 git clone https://github.com/cc4i/ai-native-sdlc-starter.git my-new-project
 cd my-new-project
-make verify && make eval
+make init && make verify && make eval
 ```

@@ -5,8 +5,18 @@ Enforces deterministic, non-negotiable SDLC rules for both:
 - Anthropic Claude Code (`tool_name` / `tool_input` on stdin; exit 2 + stderr to deny)
 - Google Antigravity / Jetski (`toolCall` on stdin; JSON `{"decision": "deny", "reason": ...}`)
 
-Fail-open by design: malformed JSON, missing optional scripts, or missing git
-metadata return allow so a parsing bug never deadlocks an agent session.
+Hard confirmation gates:
+- Design (Stage 2): new specs in `docs/specs/` require YAML front matter starting at
+  `status: draft`. While any spec sits at `status: draft`, plan creation and code edits
+  are denied until human confirmation promotes the spec to `status: approved`.
+- Plan (Stage 3): new plans in `docs/plans/` require YAML front matter starting at
+  `status: draft`. Editing `code_prefixes` (including cold start with zero YAML plans,
+  or via shell redirection/in-place writes) requires zero `draft` plans and at least one
+  active (`approved` or `in-progress`) YAML plan.
+- Git & PR hygiene: blocks `git add -A`/`.`, `git commit -a`/`-am`, `git commit --no-verify`/`-n`,
+  `git push --no-verify`, direct commits/pushes to `main`/`master`, and `gh pr merge --squash`/`--rebase`.
+
+Fail-open on malformed JSON or missing optional scripts so parsing bugs never deadlock sessions.
 """
 
 from __future__ import annotations
@@ -14,13 +24,30 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "code_prefixes": ["src/", "scripts/", "README.md", "AGENTS.md"],
+    "code_prefixes": [
+        "src/",
+        "app/",
+        "backend/",
+        "frontend/",
+        "packages/",
+        "lib/",
+        "cmd/",
+        "pkg/",
+        "services/",
+        "scripts/",
+        "README.md",
+        "AGENTS.md",
+    ],
+    "require_plan_before_code": True,
+    "require_design_confirm": True,
+    "legacy_max_number": 12,
     "protected_paths": [],
     "screenshot_dir": ".playwright-mcp/",
     "forbid_em_dash": False,
@@ -65,6 +92,10 @@ _SAFE_RECEIPT_READ_CMD = re.compile(
     r"git\s+(?:commit|log|diff|show|status|grep)\b[^>|;&`]*)\s*\Z",
     re.DOTALL,
 )
+_SHELL_SPLIT = re.compile(r"(?:\r?\n|&&|\|\||[;|])")
+_REDIRECT_WRITE = re.compile(r"(?<![0-9&<>])>>?\s*(?:['\"]([^'\"]+)['\"]|([^\s;&|)`\"']+))")
+_TEE_WRITE = re.compile(r"\btee\b(?:\s+-[a-zA-Z]+)*\s+(?:['\"]([^'\"]+)['\"]|([^\s;&|)`\"']+))")
+_SED_INPLACE = re.compile(r"\bsed\b[^\n;&|]*\s-i(?:\s|$)")
 
 
 def _default_repo_root() -> Path:
@@ -107,18 +138,176 @@ def _current_branch(repo_root: Path) -> str | None:
     return done.stdout.strip() or None
 
 
-def _front_matter_status(text: str) -> str | None:
+def _front_matter_fields(text: str) -> dict[str, str] | None:
     if not text.startswith("---\n"):
         return None
     end = text.find("\n---\n", 4)
     if end == -1:
         return None
+    fields: dict[str, str] = {}
     for line in text[4:end].split("\n"):
         if ":" in line:
             key, _, value = line.partition(":")
-            if key.strip() == "status":
-                return value.split("#")[0].strip()
+            fields[key.strip()] = value.split("#")[0].strip()
+    return fields
+
+
+def _front_matter_status(text: str) -> str | None:
+    fields = _front_matter_fields(text)
+    if fields is None:
+        return None
+    return fields.get("status") or None
+
+
+def _draft_specs(repo_root: Path) -> list[str]:
+    specs_dir = repo_root / "docs" / "specs"
+    if not specs_dir.is_dir():
+        return []
+    drafts: list[str] = []
+    for spec_path in sorted(specs_dir.glob("*.md")):
+        if spec_path.name == "README.md":
+            continue
+        try:
+            spec_text = spec_path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if _front_matter_status(spec_text) == "draft":
+            drafts.append(spec_path.name)
+    return drafts
+
+
+def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> str | None:
+    if cfg.get("require_design_confirm", True):
+        drafts = _draft_specs(repo_root)
+        if drafts:
+            return (
+                f"SDLC Policy Violation: cannot modify `{rel}` while design spec "
+                f"`docs/specs/{drafts[0]}` sits at `status: draft` "
+                "(hard confirm for design). Obtain explicit human confirmation first."
+            )
+
+    if not cfg.get("require_plan_before_code", True):
+        return None
+
+    plans_dir = repo_root / "docs" / "plans"
+    if not plans_dir.is_dir():
+        return None
+
+    yaml_plan_statuses: list[tuple[str, str]] = []
+    for plan_path in sorted(plans_dir.glob("*.md")):
+        if plan_path.name in ("README.md", "00-ROADMAP.md"):
+            continue
+        try:
+            plan_text = plan_path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        status = _front_matter_status(plan_text)
+        if status is None:
+            continue
+        if status == "draft":
+            return (
+                f"SDLC Policy Violation: cannot modify `{rel}` while "
+                f"`docs/plans/{plan_path.name}` sits at `status: draft` "
+                "(hard pause before implementation). Obtain human approval first."
+            )
+        yaml_plan_statuses.append((plan_path.name, status))
+
+    if not any(st in ("approved", "in-progress") for _, st in yaml_plan_statuses):
+        return (
+            f"SDLC Policy Violation: cannot modify `{rel}` without an active YAML plan "
+            "(`status: approved` or `status: in-progress`) in `docs/plans/`. "
+            "Create a `status: draft` design/plan, pause for confirmation, and promote it first."
+        )
     return None
+
+
+def _git_subcommand_has_flag(
+    command: str,
+    subcommand: str,
+    *,
+    long_flags: tuple[str, ...],
+    short_chars: str = "",
+) -> bool:
+    """Inspect real CLI flags on a git subcommand without tripping on -m commit prose."""
+    value_opts = {"-m", "--message", "-F", "--file", "-C", "-c", "--author", "--date", "-t"}
+    for segment in _SHELL_SPLIT.split(command):
+        seg = segment.strip()
+        if not seg or seg.startswith("#"):
+            continue
+        try:
+            tokens = shlex.split(seg)
+        except ValueError:
+            tokens = seg.split()
+        if not tokens or tokens[0] != "git":
+            continue
+        i = 1
+        while i < len(tokens) and tokens[i].startswith("-"):
+            if tokens[i] in ("-C", "-c") and i + 1 < len(tokens):
+                i += 2
+            else:
+                i += 1
+        if i >= len(tokens) or tokens[i] != subcommand:
+            continue
+        j = i + 1
+        while j < len(tokens):
+            tok = tokens[j]
+            if tok == "--":
+                break
+            if tok in value_opts:
+                j += 2
+                continue
+            if any(tok.startswith(opt + "=") for opt in value_opts if opt.startswith("--")):
+                j += 1
+                continue
+            if tok in long_flags:
+                return True
+            if (
+                short_chars
+                and tok.startswith("-")
+                and not tok.startswith("--")
+                and len(tok) >= 2
+            ):
+                # For bundled short flags like `-nm` or `-an`, stop scanning after `m`/`F`
+                for ch in tok[1:]:
+                    if ch in short_chars:
+                        return True
+                    if ch in ("m", "F", "C", "t"):
+                        break
+            j += 1
+    return False
+
+
+def _shell_write_code_targets(
+    command: str, repo_root: Path, code_prefixes: tuple[str, ...]
+) -> list[str]:
+    targets: list[str] = []
+
+    def maybe_add(raw_target: str) -> None:
+        cleaned = raw_target.strip().strip("'\"")
+        if not cleaned or cleaned.startswith("/dev/"):
+            return
+        rel = _relative(cleaned, repo_root)
+        if any(rel == prefix or rel.startswith(prefix) for prefix in code_prefixes):
+            targets.append(rel)
+
+    for match in _REDIRECT_WRITE.finditer(command):
+        maybe_add(match.group(1) or match.group(2) or "")
+    for match in _TEE_WRITE.finditer(command):
+        maybe_add(match.group(1) or match.group(2) or "")
+
+    for segment in _SHELL_SPLIT.split(command):
+        seg = segment.strip()
+        if not seg or not _SED_INPLACE.search(seg):
+            continue
+        try:
+            tokens = shlex.split(seg)
+        except ValueError:
+            tokens = seg.split()
+        for tok in tokens[1:]:
+            if not tok.startswith("-"):
+                maybe_add(tok)
+
+    return sorted(set(targets))
 
 
 def _run_gate_script(
@@ -156,6 +345,18 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
             "SDLC Policy Violation: 'git commit -a' / '-am' / '--all' is forbidden. "
             "Stage explicit files first and commit without -a."
         )
+    if _git_subcommand_has_flag(
+        command, "commit", long_flags=("--no-verify",), short_chars="n"
+    ):
+        return _deny(
+            "SDLC Policy Violation: 'git commit --no-verify' / '-n' is forbidden. "
+            "Do not bypass pre-commit SDLC and verification hooks."
+        )
+    if _git_subcommand_has_flag(command, "push", long_flags=("--no-verify",)):
+        return _deny(
+            "SDLC Policy Violation: 'git push --no-verify' is forbidden. "
+            "Do not bypass pre-push evaluation hooks."
+        )
     if cfg.get("forbid_coauthored_by") and _COAUTHOR.search(command):
         return _deny(
             "SDLC Policy Violation: Co-Authored-By trailers are disabled in sdlc-guard.json."
@@ -178,11 +379,28 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
             "scripts/verify_live_receipt.py and may not be edited or forged via shell commands."
         )
 
+    # Block shell writes (`>`, `>>`, `tee`, `sed -i`) into code_prefixes without active plan/confirmed design
+    code_prefixes = tuple(str(p) for p in (cfg.get("code_prefixes") or ()))
+    for target_rel in _shell_write_code_targets(command, repo_root, code_prefixes):
+        reason = _code_edit_block_reason(target_rel, repo_root, cfg)
+        if reason is not None:
+            return _deny(reason)
+
     if _GIT_COMMIT_CMD.search(command):
         if _current_branch(repo_root) in ("main", "master"):
             return _deny(
                 "SDLC Policy Violation: direct 'git commit' on main/master is forbidden. "
                 "Create a feature branch off main first (git checkout -b feat/<slug>)."
+            )
+        code, out = _run_gate_script(
+            repo_root,
+            "scripts/check_docs_chain.py",
+            ["--repo", str(repo_root), "--require-plan-for-code", "--staged"],
+        )
+        if code == 1:
+            return _deny(
+                "SDLC Policy Violation: 'git commit' blocked because scripts/check_docs_chain.py "
+                f"reported chain violations.\n{out[-1200:]}"
             )
         if cfg.get("enable_live_receipt_gate"):
             code, out = _run_gate_script(
@@ -201,6 +419,16 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
             return _deny(
                 "SDLC Policy Violation: direct 'git push' to main/master is forbidden. "
                 "Push a feature branch and merge via Pull Request ('gh pr merge --merge')."
+            )
+        code, out = _run_gate_script(
+            repo_root,
+            "scripts/check_docs_chain.py",
+            ["--repo", str(repo_root), "--require-plan-for-code"],
+        )
+        if code == 1:
+            return _deny(
+                "SDLC Policy Violation: 'git push' blocked because scripts/check_docs_chain.py "
+                f"reported chain violations.\n{out[-1200:]}"
             )
         if cfg.get("enable_live_receipt_gate"):
             code, out = _run_gate_script(
@@ -226,7 +454,9 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
                     f"SDLC Policy Violation: live verification receipt check failed.\n{out[-1200:]}"
                 )
         code, out = _run_gate_script(
-            repo_root, "scripts/check_docs_chain.py", ["--repo", str(repo_root)]
+            repo_root,
+            "scripts/check_docs_chain.py",
+            ["--repo", str(repo_root), "--require-plan-for-code"],
         )
         if code == 1:
             return _deny(
@@ -291,19 +521,58 @@ def check_write(
             f"Store verification screenshots inside `{screenshot_dir}`."
         )
 
-    # Hard pause part 1: newly created YAML plan must start at status: draft
+    # Hard Confirm for Design (Stage 2): new design specs must start at YAML status: draft
+    if (
+        cfg.get("require_design_confirm", True)
+        and rel.startswith("docs/specs/")
+        and rel.endswith(".md")
+        and rel != "docs/specs/README.md"
+        and previous is None
+    ):
+        spec_status = _front_matter_status(content)
+        if spec_status != "draft":
+            got = f"status: {spec_status}" if spec_status else "missing YAML front matter"
+            return _deny(
+                f"SDLC Policy Violation: new design spec `{rel}` must start at YAML `status: draft` "
+                f"({got}). Pause for explicit human confirmation on the design before advancing."
+            )
+
+    # Hard pause part 1 + design gate: new YAML plans require confirmed design & start at status: draft
     if (
         rel.startswith("docs/plans/")
         and rel.endswith(".md")
         and rel not in ("docs/plans/README.md", "docs/plans/00-ROADMAP.md")
     ):
         if previous is None:
-            status = _front_matter_status(content)
-            if status is not None and status != "draft":
+            if cfg.get("require_design_confirm", True):
+                draft_specs = _draft_specs(repo_root)
+                if draft_specs:
+                    return _deny(
+                        f"SDLC Policy Violation: cannot create plan `{rel}` while design spec "
+                        f"`docs/specs/{draft_specs[0]}` sits at `status: draft`. "
+                        "Obtain explicit human confirmation on the design first."
+                    )
+            fields = _front_matter_fields(content)
+            status = fields.get("status") if fields else None
+            if status != "draft":
+                got = f"status: {status}" if status else "missing YAML front matter"
                 return _deny(
-                    f"SDLC Policy Violation: new plan `{rel}` must start at `status: draft` "
-                    f"(got `status: {status}`). Pause for human review before promoting."
+                    f"SDLC Policy Violation: new plan `{rel}` must carry YAML front matter "
+                    f"starting at `status: draft` ({got}). Pause for human review before promoting."
                 )
+            parent = (fields or {}).get("parent") or ""
+            if (
+                cfg.get("require_design_confirm", True)
+                and parent
+                and parent != "none"
+                and (repo_root / parent).is_file()
+            ):
+                parent_text = (repo_root / parent).read_text(encoding="utf-8", errors="ignore")
+                if _front_matter_status(parent_text) != "approved":
+                    return _deny(
+                        f"SDLC Policy Violation: cannot create plan `{rel}` referencing `{parent}` "
+                        "before the design spec is `status: approved`."
+                    )
         if cfg.get("enable_live_receipt_gate") and (
             _front_matter_status(content) == "shipped" or _STATUS_SHIPPED_LINE.search(content)
         ):
@@ -318,37 +587,12 @@ def check_write(
                     f"live verification receipt.\n{out[-1200:]}"
                 )
 
-    # Hard pause parts 2 & 3: editing code paths requires zero draft plans and >= 1 active plan
-    code_prefixes = tuple(cfg.get("code_prefixes") or ())
+    # Hard pause parts 2 & 3 (fail-closed on cold start + design confirm): editing code_prefixes
+    code_prefixes = tuple(str(p) for p in (cfg.get("code_prefixes") or ()))
     if any(rel == prefix or rel.startswith(prefix) for prefix in code_prefixes):
-        plans_dir = repo_root / "docs" / "plans"
-        if plans_dir.is_dir():
-            yaml_plan_statuses: list[tuple[str, str]] = []
-            for plan_path in sorted(plans_dir.glob("*.md")):
-                if plan_path.name in ("README.md", "00-ROADMAP.md"):
-                    continue
-                try:
-                    plan_text = plan_path.read_text(encoding="utf-8", errors="ignore")
-                except OSError:
-                    continue
-                status = _front_matter_status(plan_text)
-                if status is None:
-                    continue
-                if status == "draft":
-                    return _deny(
-                        f"SDLC Policy Violation: cannot modify `{rel}` while "
-                        f"`docs/plans/{plan_path.name}` sits at `status: draft` "
-                        "(hard pause before implementation). Obtain human approval first."
-                    )
-                yaml_plan_statuses.append((plan_path.name, status))
-            if yaml_plan_statuses and not any(
-                st in ("approved", "in-progress") for _, st in yaml_plan_statuses
-            ):
-                return _deny(
-                    f"SDLC Policy Violation: cannot modify `{rel}` without an active plan "
-                    "(`status: approved` or `status: in-progress`) in `docs/plans/`. "
-                    "Create a `status: draft` plan, pause for review, and promote it first."
-                )
+        reason = _code_edit_block_reason(rel, repo_root, cfg)
+        if reason is not None:
+            return _deny(reason)
 
     if cfg.get("forbid_em_dash"):
         added = content.count(EM_DASH) - (previous.count(EM_DASH) if previous else 0)

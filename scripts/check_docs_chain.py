@@ -2,23 +2,28 @@
 """Enforce YAML front-matter SDLC artifact chain integrity and citation validity.
 
 Pure Python 3.14 stdlib so CI can run this before package installation.
-Legacy numbered artifacts (`000-*.md` through `999-*.md`) without YAML front
-matter are grandfathered cleanly; all dated `YYYY-MM-DD-*.md` artifacts (and
-any file carrying YAML front matter) are enforced strictly.
+Legacy numbered artifacts (`000-*.md` through `<legacy_max_number>-*.md`, default 12)
+without YAML front matter are grandfathered cleanly; all higher-numbered artifacts,
+dated `YYYY-MM-DD-*.md` artifacts, and files carrying YAML front matter are enforced strictly.
 
 Checks:
 1. Shape: `slug`, `kind` (matching directory), valid `status` per kind state
    machine, `parent` on plans (resolving spec or explicit `none`), and
    `shipped:` on `shipped` plans.
-2. Slug consistency: intent cannot remain `proposed`/`rejected` once a spec or
-   plan shares its slug; `in-progress`/`shipped` plan cannot point at a `draft`
-   spec; plan `parent` must be a spec artifact carrying the same slug.
+2. Slug consistency & Hard Confirm for Design: intent cannot remain
+   `proposed`/`rejected` once a spec or plan shares its slug; no non-abandoned
+   plan may point at a `draft` spec; plan `parent` must be a spec artifact
+   carrying the same slug.
 3. Shipped commit reachability: `shipped:` must be a hex commit SHA present in
    git and reachable from `HEAD` (gracefully degraded on shallow clones).
 4. Repo-wide citations: every `docs/{intent,specs,plans}/<dated>.md` reference
    in tracked files must exist on disk.
 5. Bidirectional plan checkboxes: `shipped` plans may not have unticked `- [ ]`
    boxes; non-shipped plans with `- [x]` boxes and zero `- [ ]` boxes fail.
+6. Branch/staged code traceability (`--require-plan-for-code`): when changed
+   files touch configured `code_prefixes`, requires zero `draft` specs and at
+   least one active (`approved` / `in-progress`) or newly branch-shipped YAML plan
+   (historical shipped plans on `main` never authorize new code changes).
 
 Exit codes: 0 clean, 1 violations found.
 """
@@ -27,12 +32,30 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import json
 import pathlib
 import re
 import subprocess
 import sys
+from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
+BASE_CANDIDATES = ("origin/main", "main")
+DEFAULT_LEGACY_MAX_NUMBER = 12
+DEFAULT_CODE_PREFIXES: tuple[str, ...] = (
+    "src/",
+    "app/",
+    "backend/",
+    "frontend/",
+    "packages/",
+    "lib/",
+    "cmd/",
+    "pkg/",
+    "services/",
+    "scripts/",
+    "README.md",
+    "AGENTS.md",
+)
 
 STATES: dict[str, set[str]] = {
     "intent": {"proposed", "accepted", "superseded", "rejected"},
@@ -49,9 +72,9 @@ KIND_OF_DIR: dict[str, str] = {
 }
 
 DECIDED_INTENT = frozenset({"accepted", "superseded"})
-STARTED_PLAN = frozenset({"in-progress", "shipped"})
+ACTIVE_PLAN = frozenset({"approved", "in-progress"})
 
-_LEGACY_NUMBERED = re.compile(r"^[0-9]{3}-.*\.md$")
+_LEGACY_NUMBERED = re.compile(r"^([0-9]{3})-.*\.md$")
 _CITATION = re.compile(r"docs/(?:specs|plans|intent)/\d{4}-\d{2}-\d{2}-[0-9A-Za-z._-]*\.md")
 _SHA = re.compile(r"[0-9a-f]{7,40}")
 _OPEN_BOX = re.compile(r"^\s*[-*]\s\[ \]", re.MULTILINE)
@@ -70,6 +93,17 @@ class Artifact:
     shipped: str | None
 
 
+def _load_guard_config(repo: pathlib.Path) -> dict[str, Any]:
+    cfg_path = repo / "sdlc-guard.json"
+    if not cfg_path.is_file():
+        return {}
+    try:
+        loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 def read_front_matter(path: pathlib.Path) -> dict[str, str] | None:
     """Parse leading flat YAML `---` front matter without external dependencies."""
     text = path.read_text(encoding="utf-8", errors="ignore")
@@ -86,7 +120,13 @@ def read_front_matter(path: pathlib.Path) -> dict[str, str] | None:
     return fields
 
 
-def read_artifacts(docs: pathlib.Path, repo: pathlib.Path, problems: list[str]) -> list[Artifact]:
+def read_artifacts(
+    docs: pathlib.Path,
+    repo: pathlib.Path,
+    problems: list[str],
+    *,
+    legacy_max_number: int = DEFAULT_LEGACY_MAX_NUMBER,
+) -> list[Artifact]:
     artifacts: list[Artifact] = []
     for directory, kind in KIND_OF_DIR.items():
         folder = docs / directory
@@ -98,7 +138,8 @@ def read_artifacts(docs: pathlib.Path, repo: pathlib.Path, problems: list[str]) 
             rel = path.relative_to(repo).as_posix()
             fields = read_front_matter(path)
             if fields is None:
-                if _LEGACY_NUMBERED.match(path.name):
+                legacy_match = _LEGACY_NUMBERED.match(path.name)
+                if legacy_match and int(legacy_match.group(1)) <= legacy_max_number:
                     continue
                 problems.append(f"{rel}: no YAML front matter block")
                 artifacts.append(Artifact(rel, path.name, kind, None, None, None, None))
@@ -170,13 +211,15 @@ def check_slug_consistency(
                     f"{intent.rel}: {verdict} {names} already exists for slug `{slug}`"
                 )
 
+        # Hard Confirm for Design: no non-abandoned plan may point at a still-draft spec
         specs_by_rel = {s.rel: s for s in specs}
-        for plan in (p for p in plans if p.status in STARTED_PLAN):
+        for plan in (p for p in plans if p.status not in (None, "abandoned")):
             spec = specs_by_rel.get(str(plan.parent))
             if spec is not None and spec.status == "draft":
                 checked += 1
                 problems.append(
-                    f"{plan.rel}: is `{plan.status}` while its spec {spec.name} is still `draft`"
+                    f"{plan.rel}: is `{plan.status}` while its spec {spec.name} is still `draft` "
+                    "(obtain human design confirmation before advancing)"
                 )
 
     for plan in artifacts:
@@ -205,6 +248,100 @@ def check_slug_consistency(
 
 def _git(repo: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], capture_output=True, text=True, cwd=repo)
+
+
+def _resolve_base(repo: pathlib.Path, explicit: str | None) -> str | None:
+    candidates = (explicit,) if explicit else BASE_CANDIDATES
+    for ref in candidates:
+        if ref and _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode == 0:
+            return ref
+    return None
+
+
+def _changed_files(
+    repo: pathlib.Path, *, staged: bool, base: str | None
+) -> tuple[set[str], str | None]:
+    if _git(repo, "rev-parse", "--git-dir").returncode != 0:
+        return set(), None
+    if staged:
+        out = _git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACMR").stdout
+        return {line.strip() for line in out.splitlines() if line.strip()}, None
+
+    resolved_base = _resolve_base(repo, base)
+    merge_base = ""
+    changed: set[str] = set()
+    if resolved_base and _git(repo, "rev-parse", "--verify", "HEAD").returncode == 0:
+        merge_base = _git(repo, "merge-base", resolved_base, "HEAD").stdout.strip()
+        head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        if merge_base and merge_base != head:
+            diff_out = _git(repo, "diff", "--name-only", f"{merge_base}..HEAD").stdout
+            changed.update(line.strip() for line in diff_out.splitlines() if line.strip())
+
+    status_out = _git(repo, "status", "--porcelain").stdout
+    for line in status_out.splitlines():
+        if len(line) >= 4:
+            path = line[3:].strip()
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1].strip()
+            if path:
+                changed.add(path)
+    return changed, (merge_base or None)
+
+
+def check_code_changes_have_plan(
+    artifacts: list[Artifact],
+    repo: pathlib.Path,
+    code_prefixes: tuple[str, ...],
+    *,
+    staged: bool,
+    base: str | None,
+    problems: list[str],
+) -> int:
+    changed, merge_base = _changed_files(repo, staged=staged, base=base)
+    changed_code = sorted(
+        path for path in changed if any(path == p or path.startswith(p) for p in code_prefixes)
+    )
+    if not changed_code:
+        return 0
+
+    draft_specs = [a.rel for a in artifacts if a.kind == "spec" and a.status == "draft"]
+    if draft_specs:
+        problems.append(
+            f"code changes ({', '.join(changed_code[:5])}) are blocked while design spec(s) sit at "
+            f"`status: draft`: {', '.join(draft_specs)}. Confirm design before implementing."
+        )
+        return len(changed_code)
+
+    active_plans = [a for a in artifacts if a.kind == "plan" and a.status in ACTIVE_PLAN]
+    if active_plans:
+        return len(changed_code)
+
+    # Allow a branch PR whose plan was stamped `shipped` ON THIS BRANCH (not inherited from main)
+    if not staged:
+        branch_shipped: list[Artifact] = []
+        for art in artifacts:
+            if art.kind != "plan" or art.status != "shipped" or art.rel not in changed:
+                continue
+            if not art.shipped:
+                continue
+            if merge_base:
+                is_old = _git(repo, "merge-base", "--is-ancestor", art.shipped, merge_base)
+                if is_old.returncode == 0:
+                    continue
+            branch_shipped.append(art)
+        if branch_shipped:
+            return len(changed_code)
+
+    scope_label = "staged diff" if staged else "branch diff"
+    sample = ", ".join(changed_code[:5])
+    if len(changed_code) > 5:
+        sample += f" (+{len(changed_code) - 5} more)"
+    problems.append(
+        f"{scope_label} modifies code ({sample}) without an active (`approved` or `in-progress`) "
+        "or newly branch-shipped YAML plan in `docs/plans/`. Historical `shipped` plans and "
+        "legacy artifacts do not authorize new code changes."
+    )
+    return len(changed_code)
 
 
 def check_shipped_commits(
@@ -320,19 +457,48 @@ def check_plans_account_for_feature_map(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify SDLC docs chain integrity.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
+    parser.add_argument(
+        "--require-plan-for-code",
+        action="store_true",
+        help="Fail when changed code files lack an active or newly branch-shipped YAML plan",
+    )
+    parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="Check staged diff (use with --require-plan-for-code in pre-commit hooks)",
+    )
+    parser.add_argument(
+        "--base",
+        default=None,
+        help="Base git ref for branch diff (default: origin/main, main)",
+    )
     args = parser.parse_args(argv)
 
     repo = pathlib.Path(args.repo).resolve()
     docs = repo / "docs"
+    guard_cfg = _load_guard_config(repo)
+    legacy_max_raw = guard_cfg.get("legacy_max_number", DEFAULT_LEGACY_MAX_NUMBER)
+    legacy_max_number = int(legacy_max_raw) if isinstance(legacy_max_raw, int) else DEFAULT_LEGACY_MAX_NUMBER
+    code_prefixes = tuple(str(p) for p in (guard_cfg.get("code_prefixes") or DEFAULT_CODE_PREFIXES))
     problems: list[str] = []
 
-    artifacts = read_artifacts(docs, repo, problems)
+    artifacts = read_artifacts(docs, repo, problems, legacy_max_number=legacy_max_number)
     rules = check_slug_consistency(artifacts, repo, problems)
     commits = check_shipped_commits(artifacts, repo, problems)
     citations = check_citations(repo, problems)
     boxes = check_plan_checkboxes(artifacts, repo, problems)
     check_finished_plans_are_stamped(artifacts, repo, problems)
     mapped = check_plans_account_for_feature_map(artifacts, repo, problems)
+    code_checked = 0
+    if args.require_plan_for_code:
+        code_checked = check_code_changes_have_plan(
+            artifacts,
+            repo,
+            code_prefixes,
+            staged=args.staged,
+            base=args.base,
+            problems=problems,
+        )
 
     if problems:
         print(f"docs-chain: {len(problems)} problem(s)\n")
@@ -340,10 +506,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {problem}")
         return 1
 
+    extra = f", {code_checked} changed code file(s) traced" if args.require_plan_for_code else ""
     print(
         f"docs-chain: {len(artifacts)} YAML artifacts, {citations} citations, "
         f"{commits} shipped commits, {boxes} shipped plans, {mapped} feature-map checks, "
-        f"{rules} cross-artifact rules, all consistent"
+        f"{rules} cross-artifact rules{extra}, all consistent"
     )
     return 0
 
