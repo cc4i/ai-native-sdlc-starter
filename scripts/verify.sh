@@ -26,6 +26,14 @@ fi
 
 # 1. Check Artifact Integrity, Index & Directives
 echo "🔍 (1/4) Checking artifact integrity, index, and directives..."
+if [ -d ".git" ] && [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
+    HOOKS_PATH=$(git config --get core.hooksPath 2>/dev/null || true)
+    if [ "$HOOKS_PATH" != ".githooks" ]; then
+        echo "  ❌ Git hooks are not active (core.hooksPath='${HOOKS_PATH:-unset}', expected '.githooks')."
+        echo "     Remediation: Run 'make init' or 'bash ./scripts/install-hooks.sh' to activate SDLC hooks."
+        exit 1
+    fi
+fi
 if [ -f "./scripts/check-artifacts.sh" ]; then
     bash ./scripts/check-artifacts.sh
 fi

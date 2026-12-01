@@ -82,24 +82,4 @@ jobs:
       - name: Verify Source Traceability on PR
         if: github.event_name == 'pull_request'
         run: |
-          CHANGED_SRC=$(git diff --name-only origin/${{ github.base_ref }}...HEAD | grep -E '^src/' || true)
-          if [ -n "$CHANGED_SRC" ]; then
-            echo "🔍 Source code modified in PR:"
-            echo "$CHANGED_SRC"
-            count_md() {
-              local total=0
-              for d in "$@"; do
-                if [ -d "$d" ]; then
-                  local c
-                  c=$(find "$d" -maxdepth 1 \( -name "[0-9][0-9][0-9]-*.md" -o -name "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.md" \) 2>/dev/null | wc -l | tr -d ' ')
-                  total=$((total + c))
-                fi
-              done
-              echo "$total"
-            }
-            if [ "$(count_md docs/intent intent)" -eq 0 ] || [ "$(count_md docs/specs specs)" -eq 0 ] || [ "$(count_md docs/plans plans)" -eq 0 ]; then
-              echo "❌ Error: PR modifies src/ but lacks complete artifact chain in docs/intent/, docs/specs/, or docs/plans/."
-              exit 1
-            fi
-            echo "✅ Source code changes are grounded in verified artifacts."
-          fi
+          python3 scripts/check_docs_chain.py --require-plan-for-code --base "origin/${{ github.base_ref }}"

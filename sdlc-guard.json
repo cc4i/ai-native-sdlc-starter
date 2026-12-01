@@ -1,10 +1,21 @@
 {
   "code_prefixes": [
     "src/",
+    "app/",
+    "backend/",
+    "frontend/",
+    "packages/",
+    "lib/",
+    "cmd/",
+    "pkg/",
+    "services/",
     "scripts/",
     "README.md",
     "AGENTS.md"
   ],
+  "require_plan_before_code": true,
+  "require_design_confirm": true,
+  "legacy_max_number": 12,
   "protected_paths": [],
   "screenshot_dir": ".playwright-mcp/",
   "forbid_em_dash": false,

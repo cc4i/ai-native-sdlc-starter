@@ -93,6 +93,33 @@ class TestBootstrapE2E(unittest.TestCase):
 
             guard_cfg = json.loads((target / "sdlc-guard.json").read_text(encoding="utf-8"))
             self.assertFalse(guard_cfg.get("enable_live_receipt_gate"))
+            self.assertEqual(guard_cfg.get("legacy_max_number"), -1)
+            self.assertTrue(guard_cfg.get("require_plan_before_code"))
+            self.assertIn("app/", guard_cfg.get("code_prefixes", []))
+
+            # Git hooks must be auto-activated after bootstrap git init
+            hooks_path = _run(["git", "config", "--get", "core.hooksPath"], target)
+            self.assertEqual(hooks_path.returncode, 0)
+            self.assertEqual(hooks_path.stdout.strip(), ".githooks")
+
+            # Cold-start guard must block unplanned writes to src/ and app/ immediately
+            for rel_code in ("src/app.py", "app/main.py"):
+                guard_payload = json.dumps(
+                    {
+                        "tool_name": "Write",
+                        "tool_input": {"file_path": str(target / rel_code), "content": "x = 1\n"},
+                    }
+                )
+                guard_res = subprocess.run(
+                    ["python3", str(target / "scripts" / "agent_guard.py"), "--repo-root", str(target)],
+                    cwd=target,
+                    input=guard_payload,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(
+                    guard_res.returncode, 2, f"Expected cold-start guard deny for {rel_code}"
+                )
 
             gitignore = (target / ".gitignore").read_text(encoding="utf-8")
             self.assertIn(".claude/*", gitignore)
@@ -104,6 +131,18 @@ class TestBootstrapE2E(unittest.TestCase):
 
             eval_res = _run(["make", "eval"], target)
             self.assertEqual(eval_res.returncode, 0, eval_res.stdout + eval_res.stderr)
+
+            # Active pre-commit hook must block committing unplanned src/ code on a feature branch
+            _run(["git", "checkout", "-b", "feat/unplanned"], target)
+            (target / "src").mkdir(exist_ok=True)
+            (target / "src" / "sneak.py").write_text("x = 1\n", encoding="utf-8")
+            _run(["git", "add", "--", "src/sneak.py"], target)
+            blocked_commit = _run(["git", "commit", "-m", "sneak code without plan"], target)
+            self.assertNotEqual(
+                blocked_commit.returncode,
+                0,
+                "Expected .githooks/pre-commit to block unplanned src/ commit",
+            )
 
     def test_default_typescript_scaffold_passes_verify_and_eval(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

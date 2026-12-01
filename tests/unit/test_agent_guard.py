@@ -342,6 +342,195 @@ class TestAgentGuard(unittest.TestCase):
         res = evaluate_stop(payload)
         self.assertEqual(res["decision"], "allow")
 
+    def test_cold_start_zero_yaml_plans_and_non_yaml_plan_creation_blocked(self):
+        # Even when docs/plans/ directory does not exist yet, editing code_prefixes is denied
+        missing_dir_edit = {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(self.repo / "src" / "early.py"), "Content": "x = 1\n"},
+            }
+        }
+        self.assertEqual(
+            evaluate_pre_tool_use(missing_dir_edit, repo_root=self.repo)["decision"], "deny"
+        )
+
+        plans_dir = self.repo / "docs" / "plans"
+        plans_dir.mkdir(parents=True)
+
+        # Zero YAML plans (fresh bootstrap or clone with sample plans removed) MUST block src/ and app/
+        for target in (self.repo / "src" / "app.py", self.repo / "app" / "main.py"):
+            edit = {
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": str(target), "Content": "x = 1\n"},
+                }
+            }
+            self.assertEqual(
+                evaluate_pre_tool_use(edit, repo_root=self.repo)["decision"],
+                "deny",
+                f"Expected cold-start deny for {target}",
+            )
+
+        # Creating a brand-new plan without YAML front matter MUST be denied
+        no_yaml_plan = {
+            "toolCall": {
+                "name": "write_file",
+                "args": {
+                    "Path": str(plans_dir / "099-bypass.md"),
+                    "Content": "# Plan without YAML\n",
+                },
+            }
+        }
+        self.assertEqual(
+            evaluate_pre_tool_use(no_yaml_plan, repo_root=self.repo)["decision"], "deny"
+        )
+
+    def test_deny_git_no_verify_flags_and_allow_commit_message_mentions(self):
+        for cmd in (
+            "git commit --no-verify -m 'skip hooks'",
+            "git commit -n -m 'skip hooks'",
+            "git commit -nm 'skip hooks'",
+            "git push --no-verify origin feat/test-branch",
+        ):
+            payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
+            self.assertEqual(
+                evaluate_pre_tool_use(payload, repo_root=self.repo)["decision"],
+                "deny",
+                f"Expected deny for: {cmd}",
+            )
+
+        for cmd in (
+            'git commit -m "document why --no-verify and -n are blocked"',
+            "git push -u origin feat/test-branch",
+        ):
+            payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
+            self.assertEqual(
+                evaluate_pre_tool_use(payload, repo_root=self.repo)["decision"],
+                "allow",
+                f"Expected allow for: {cmd}",
+            )
+
+    def test_shell_writes_to_code_prefixes_blocked_without_active_plan_and_allowed_with_one(self):
+        plans_dir = self.repo / "docs" / "plans"
+        plans_dir.mkdir(parents=True)
+
+        for cmd in (
+            "echo 'x = 1' > src/app.py",
+            "cat << 'EOF' > app/main.py\nprint(1)\nEOF",
+            "printf 'x=1' | tee /tmp/out.txt src/app.py",
+            "sed -i '' 's/a/b/' src/app.py",
+            "sed -i.bak 's/a/b/' src/app.py",
+        ):
+            payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
+            self.assertEqual(
+                evaluate_pre_tool_use(payload, repo_root=self.repo)["decision"],
+                "deny",
+                f"Expected shell-write deny without active plan for: {cmd}",
+            )
+
+        # Read-only commands mentioning src/ remain allowed without an active plan
+        for cmd in ("git diff src/app.py", "cat src/app.py", "pytest tests/"):
+            payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
+            self.assertEqual(
+                evaluate_pre_tool_use(payload, repo_root=self.repo)["decision"],
+                "allow",
+                f"Expected read-only allow for: {cmd}",
+            )
+
+        # Once an active in-progress plan exists, shell write is allowed
+        (plans_dir / "2026-12-01-demo-phase-1.md").write_text(
+            "---\nslug: demo\nkind: plan\nstatus: in-progress\nparent: none\n---\n- [ ] Step\n",
+            encoding="utf-8",
+        )
+        ok_write = {
+            "toolCall": {"name": "run_command", "args": {"CommandLine": "echo 'x = 1' > src/app.py"}}
+        }
+        self.assertEqual(evaluate_pre_tool_use(ok_write, repo_root=self.repo)["decision"], "allow")
+
+    def test_hard_confirm_for_design_blocks_plan_and_code_until_spec_approved(self):
+        specs_dir = self.repo / "docs" / "specs"
+        plans_dir = self.repo / "docs" / "plans"
+        specs_dir.mkdir(parents=True)
+        plans_dir.mkdir(parents=True)
+        spec_path = specs_dir / "2026-12-01-auth-design.md"
+        plan_path = plans_dir / "2026-12-01-auth-phase-1.md"
+
+        # 1. Creating a brand-new design spec with status: approved or missing YAML is denied
+        for bad_content in (
+            "---\nslug: auth\nkind: spec\nstatus: approved\n---\n# Auth\n",
+            "# Auth spec without YAML front matter\n",
+        ):
+            bad_spec = {
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": str(spec_path), "Content": bad_content},
+                }
+            }
+            self.assertEqual(
+                evaluate_pre_tool_use(bad_spec, repo_root=self.repo)["decision"], "deny"
+            )
+
+        # 2. Creating a brand-new design spec at status: draft is allowed
+        good_spec = {
+            "toolCall": {
+                "name": "write_file",
+                "args": {
+                    "Path": str(spec_path),
+                    "Content": "---\nslug: auth\nkind: spec\nstatus: draft\n---\n# Auth\n",
+                },
+            }
+        }
+        self.assertEqual(evaluate_pre_tool_use(good_spec, repo_root=self.repo)["decision"], "allow")
+        spec_path.write_text(
+            "---\nslug: auth\nkind: spec\nstatus: draft\n---\n# Auth\n", encoding="utf-8"
+        )
+
+        # 3. While the design spec sits at status: draft, creating ANY plan is denied
+        spec_rel = "docs/specs/" + "2026-12-01-auth-design.md"
+        draft_plan = {
+            "toolCall": {
+                "name": "write_file",
+                "args": {
+                    "Path": str(plan_path),
+                    "Content": f"---\nslug: auth\nkind: plan\nstatus: draft\nparent: {spec_rel}\n---\n",
+                },
+            }
+        }
+        self.assertEqual(evaluate_pre_tool_use(draft_plan, repo_root=self.repo)["decision"], "deny")
+
+        # 4. While a design spec sits at status: draft, editing code is denied even if another plan is in-progress
+        (plans_dir / "2026-12-01-other-phase-1.md").write_text(
+            "---\nslug: other\nkind: plan\nstatus: in-progress\nparent: none\n---\n- [ ] Step\n",
+            encoding="utf-8",
+        )
+        src_edit = {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(self.repo / "src" / "auth.py"), "Content": "x = 1\n"},
+            }
+        }
+        self.assertEqual(evaluate_pre_tool_use(src_edit, repo_root=self.repo)["decision"], "deny")
+
+        # 5. Active plan pointing to a superseded or missing parent spec still blocks code edits
+        spec_path.write_text(
+            "---\nslug: auth\nkind: spec\nstatus: superseded\n---\n# Auth\n", encoding="utf-8"
+        )
+        (plans_dir / "2026-12-01-other-phase-1.md").unlink()
+        (plans_dir / "2026-12-01-auth-phase-1.md").write_text(
+            f"---\nslug: auth\nkind: plan\nstatus: in-progress\nparent: {spec_rel}\n---\n- [ ] Step\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(evaluate_pre_tool_use(src_edit, repo_root=self.repo)["decision"], "deny")
+        (plans_dir / "2026-12-01-auth-phase-1.md").unlink()
+
+        # 6. Once the human confirms the design (status: approved), creating the draft plan is allowed
+        spec_path.write_text(
+            "---\nslug: auth\nkind: spec\nstatus: approved\n---\n# Auth\n", encoding="utf-8"
+        )
+        self.assertEqual(
+            evaluate_pre_tool_use(draft_plan, repo_root=self.repo)["decision"], "allow"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

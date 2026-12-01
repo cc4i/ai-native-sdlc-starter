@@ -61,10 +61,10 @@ And an agent attempts to edit `src/cli.py`
 Then the guard denies the edit instructing the agent to pause for human approval
 ```
 
-#### Scenario 1.2: Close the skip-the-plan loophole when plans exist and none is active
+#### Scenario 1.2: Close the skip-the-plan loophole (including zero-plan cold starts)
 ```gherkin
-Given `docs/plans/` contains one or more YAML-front-matter plans and none has status `approved` or `in-progress`
-When an agent attempts to write or edit a file matching configured `_CODE_PREFIXES` (default `src/`, `scripts/`, `README.md`, `AGENTS.md`)
+Given `docs/plans/` contains zero YAML-front-matter plans (cold start) OR only plans whose status is neither `approved` nor `in-progress`
+When an agent attempts to write or edit a file matching configured `code_prefixes` (`src/`, `app/`, `backend/`, `frontend/`, `packages/`, `lib/`, `cmd/`, `pkg/`, `services/`, `scripts/`, `README.md`, `AGENTS.md`) via file tools or shell redirection, OR creates a new plan lacking YAML front matter
 Then the guard denies the edit and instructs the agent to create a `status: draft` plan and obtain approval
 ```
 
@@ -75,12 +75,12 @@ When an agent edits `src/cli.py`
 Then the guard allows the edit (exit 0 for Claude Code; JSON `{"decision": "allow"}` for Antigravity)
 ```
 
-#### Scenario 1.4: Block unsafe git staging, direct main commits/pushes, and history-rewriting PR merges
+#### Scenario 1.4: Block unsafe git staging, `--no-verify`, direct main commits/pushes, and history-rewriting PR merges
 ```gherkin
 Given an agent issues a shell command via `Bash` or `run_command`
-When the command contains `git add -A`, `git add .`, `git commit -am "x"`, `git commit -va`, `git commit` on `main`, `git push` on `main`, `git push origin feat:main`, or `gh pr merge --squash` / `--rebase`
+When the command contains `git add -A`, `git add .`, `git commit -am "x"`, `git commit -va`, `git commit --no-verify`, `git commit -n`, `git push --no-verify`, `git commit` on `main`, `git push` on `main`, `git push origin feat:main`, or `gh pr merge --squash` / `--rebase`
 Then the guard denies the command with remediation instructions
-And when the command is `git add -- src/cli.py`, `git commit -m "discuss git add -A and gh pr merge --squash"`, or `gh pr merge --merge`
+And when the command is `git add -- src/cli.py`, `git commit -m "discuss git add -A, --no-verify, and gh pr merge --squash"`, or `gh pr merge --merge`
 Then the guard allows the command
 ```
 
@@ -89,6 +89,17 @@ Then the guard allows the command
 Given `scripts/agent_guard.py` receives invalid JSON or runs outside a git worktree
 When evaluated
 Then it returns allow without crashing so parsing bugs never deadlock agent loops
+```
+
+#### Scenario 1.6: Hard confirm for design before creating plans or editing code
+```gherkin
+Given an agent creates a new design spec under `docs/specs/`
+When the file lacks YAML front matter or specifies `status` other than `draft`
+Then `scripts/agent_guard.py` denies creation so every design begins at `status: draft`
+And while any spec in `docs/specs/` sits at `status: draft` (or a plan's `parent:` spec is not `status: approved`)
+When an agent attempts to create a plan in `docs/plans/` or edit any file in `code_prefixes`
+Then `scripts/agent_guard.py` denies the action and instructs the agent to obtain explicit human confirmation on the design first
+And `scripts/check_docs_chain.py` rejects any non-abandoned plan whose parent spec is still `status: draft`
 ```
 
 ---
@@ -107,12 +118,21 @@ Then it exits 0 if every YAML artifact has valid `slug`, `kind`, and `status`, e
 And it exits 1 with exact file-level error messages whenever any of those invariants is violated
 ```
 
-#### Scenario 2.2: Grandfather legacy `000`-`012` artifacts cleanly
+#### Scenario 2.2: Bound legacy `000`-`012` grandfathering cleanly
 ```gherkin
 Given existing legacy artifacts `000-*.md` through `012-*.md` without YAML front matter
 When `python3 scripts/check_docs_chain.py` runs
-Then legacy `NNN-*.md` files without YAML front matter are skipped cleanly (or checked only for non-broken links) without failing the build
-And all new `YYYY-MM-DD-*.md` files without YAML front matter fail with exit 1
+Then only legacy `NNN-*.md` files with `NNN <= legacy_max_number` (default `12` in this repo; `-1` in newly bootstrapped projects) are grandfathered cleanly
+And all `013-*.md` through `999-*.md` files and all `YYYY-MM-DD-*.md` files without YAML front matter fail with exit 1
+```
+
+#### Scenario 2.4: Enforce branch-delta and staged-diff plan traceability (`--require-plan-for-code`)
+```gherkin
+Given a repository containing historical `000`-`012` artifacts and previously `shipped` YAML plans on `main`
+When a branch or staged diff modifies any file matching `code_prefixes` in `sdlc-guard.json` without an active (`approved` or `in-progress`) or newly branch-shipped YAML plan
+Then `python3 scripts/check_docs_chain.py --require-plan-for-code` exits 1 across `.githooks/pre-commit`, `scripts/agent_guard.py`, and CI
+And docs-only diffs (such as stamping a plan `status: shipped`) exit 0 cleanly
+And `bootstrap.sh` activates `git config core.hooksPath .githooks` automatically after initial commits
 ```
 
 #### Scenario 2.3: Verify `shipped:` commit reachability, citations, and bidirectional plan checkboxes

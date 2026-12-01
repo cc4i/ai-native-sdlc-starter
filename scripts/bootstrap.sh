@@ -736,8 +736,20 @@ Houses raw problem statements & originator proto-specs with YAML front matter (`
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > docs/specs/README.md
-# Stage 2: Technical Specifications (`docs/specs/`)
-Houses Gherkin-compliant technical specs with YAML front matter (`YYYY-MM-DD-<slug>-design.md`) linked to intent artifacts.
+# Stage 2: Technical Specifications (`specs/`)
+
+This directory houses all Stage 2 technical design and requirements specifications.
+
+## 🎯 Rules
+1. **Direct Linkage & YAML Front Matter**: Every new spec (`YYYY-MM-DD-<slug>-design.md`) carries YAML front matter (`slug`, `kind: spec`, `status`) and links to an `accepted` intent in `docs/intent/`.
+2. **Hard Confirm for Design**: Every new design spec starts at `status: draft` and pauses for explicit human confirmation (`status: approved`). `scripts/agent_guard.py` and `scripts/check_docs_chain.py` block plan creation and code edits while any design spec sits at `status: draft`.
+3. **Gherkin Acceptance Criteria**: Every capability must define unambiguous `Given / When / Then` testable scenarios.
+4. **Institutional Skill Application**: Specs must apply corporate security, brand, and UX skills during generation.
+5. **Adversarial Spec Validation**: Run the `spec-validator` subagent (3-skeptic majority review) to detect ambiguities and holes before writing plans.
+
+## 📄 File Naming Convention
+- `YYYY-MM-DD-<slug>-design.md` (Required for all new designs, e.g., `2026-12-01-claims-status-design.md`)
+- `NNN-feature-name.md` (Legacy grandfathered specs `000`–`012` prior to YAML front-matter adoption)
 SDLC_EMBED_EOF
 
 cat << EOF > docs/plans/00-ROADMAP.md
@@ -1155,8 +1167,8 @@ System instructions and SDLC guardrails for all coding agents operating in this 
 
 1. **Artifact Chain & Hard Pause Before Code**:
    - Every new artifact uses `YYYY-MM-DD-<slug>-<kind>.md` with YAML front matter under `docs/intent/`, `docs/specs/`, and `docs/plans/`.
-   - Plans start at `status: draft`; pause for human approval before promoting to `status: approved` / `status: in-progress` and editing code.
-   - `scripts/agent_guard.py` (`.claude/settings.json` and `.gemini/hooks.json`) blocks `git add -A`/`.`, `git commit -a`, direct `main` commits/pushes, `--squash`/`--rebase` PR merges, and code edits while a draft plan sits unapproved.
+   - Design specs (`docs/specs/`) and plans (`docs/plans/`) start at `status: draft`. Pause for explicit human confirmation on the design (`status: approved`) before writing a plan, and on the plan (`status: approved` / `status: in-progress`) before editing code.
+   - `scripts/agent_guard.py` (`.claude/settings.json` and `.gemini/hooks.json`) blocks `git add -A`/`.`, `git commit -a`, `--no-verify`/`-n`, direct `main` commits/pushes, `--squash`/`--rebase` PR merges, shell writes to code paths, and code edits without a confirmed design and active YAML plan.
 2. **Strict Test-Driven Development (TDD)**:
    - Follow `.gemini/skills/tdd/SKILL.md` (Red -> Green -> Refactor, behavior-focused tests, zero mock-only assertions).
    - Never gut or skip failing tests.
@@ -1291,8 +1303,18 @@ Enforces deterministic, non-negotiable SDLC rules for both:
 - Anthropic Claude Code (`tool_name` / `tool_input` on stdin; exit 2 + stderr to deny)
 - Google Antigravity / Jetski (`toolCall` on stdin; JSON `{"decision": "deny", "reason": ...}`)
 
-Fail-open by design: malformed JSON, missing optional scripts, or missing git
-metadata return allow so a parsing bug never deadlocks an agent session.
+Hard confirmation gates:
+- Design (Stage 2): new specs in `docs/specs/` require YAML front matter starting at
+  `status: draft`. While any spec sits at `status: draft`, plan creation and code edits
+  are denied until human confirmation promotes the spec to `status: approved`.
+- Plan (Stage 3): new plans in `docs/plans/` require YAML front matter starting at
+  `status: draft`. Editing `code_prefixes` (including cold start with zero YAML plans,
+  or via shell redirection/in-place writes) requires zero `draft` plans and at least one
+  active (`approved` or `in-progress`) YAML plan.
+- Git & PR hygiene: blocks `git add -A`/`.`, `git commit -a`/`-am`, `git commit --no-verify`/`-n`,
+  `git push --no-verify`, direct commits/pushes to `main`/`master`, and `gh pr merge --squash`/`--rebase`.
+
+Fail-open on malformed JSON or missing optional scripts so parsing bugs never deadlock sessions.
 """
 
 from __future__ import annotations
@@ -1300,13 +1322,30 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "code_prefixes": ["src/", "scripts/", "README.md", "AGENTS.md"],
+    "code_prefixes": [
+        "src/",
+        "app/",
+        "backend/",
+        "frontend/",
+        "packages/",
+        "lib/",
+        "cmd/",
+        "pkg/",
+        "services/",
+        "scripts/",
+        "README.md",
+        "AGENTS.md",
+    ],
+    "require_plan_before_code": True,
+    "require_design_confirm": True,
+    "legacy_max_number": 12,
     "protected_paths": [],
     "screenshot_dir": ".playwright-mcp/",
     "forbid_em_dash": False,
@@ -1351,6 +1390,10 @@ _SAFE_RECEIPT_READ_CMD = re.compile(
     r"git\s+(?:commit|log|diff|show|status|grep)\b[^>|;&`]*)\s*\Z",
     re.DOTALL,
 )
+_SHELL_SPLIT = re.compile(r"(?:\r?\n|&&|\|\||[;|])")
+_REDIRECT_WRITE = re.compile(r"(?<![0-9&<>])>>?\s*(?:['\"]([^'\"]+)['\"]|([^\s;&|)`\"']+))")
+_TEE_CMD = re.compile(r"(?:\A|\s)tee(?:\s|$)")
+_SED_INPLACE = re.compile(r"\bsed\b[^\n;&|]*\s-i\S*(?:\s|$)")
 
 
 def _default_repo_root() -> Path:
@@ -1393,18 +1436,209 @@ def _current_branch(repo_root: Path) -> str | None:
     return done.stdout.strip() or None
 
 
-def _front_matter_status(text: str) -> str | None:
+def _front_matter_fields(text: str) -> dict[str, str] | None:
     if not text.startswith("---\n"):
         return None
     end = text.find("\n---\n", 4)
     if end == -1:
         return None
+    fields: dict[str, str] = {}
     for line in text[4:end].split("\n"):
         if ":" in line:
             key, _, value = line.partition(":")
-            if key.strip() == "status":
-                return value.split("#")[0].strip()
+            fields[key.strip()] = value.split("#")[0].strip()
+    return fields
+
+
+def _front_matter_status(text: str) -> str | None:
+    fields = _front_matter_fields(text)
+    if fields is None:
+        return None
+    return fields.get("status") or None
+
+
+def _draft_specs(repo_root: Path) -> list[str]:
+    specs_dir = repo_root / "docs" / "specs"
+    if not specs_dir.is_dir():
+        return []
+    drafts: list[str] = []
+    for spec_path in sorted(specs_dir.glob("*.md")):
+        if spec_path.name == "README.md":
+            continue
+        try:
+            spec_text = spec_path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if _front_matter_status(spec_text) == "draft":
+            drafts.append(spec_path.name)
+    return drafts
+
+
+def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> str | None:
+    if cfg.get("require_design_confirm", True):
+        drafts = _draft_specs(repo_root)
+        if drafts:
+            return (
+                f"SDLC Policy Violation: cannot modify `{rel}` while design spec "
+                f"`docs/specs/{drafts[0]}` sits at `status: draft` "
+                "(hard confirm for design). Obtain explicit human confirmation first."
+            )
+
+    if not cfg.get("require_plan_before_code", True):
+        return None
+
+    plans_dir = repo_root / "docs" / "plans"
+    if not plans_dir.is_dir():
+        return (
+            f"SDLC Policy Violation: cannot modify `{rel}` because `docs/plans/` does not exist. "
+            "Create a `status: draft` design/plan, obtain human confirmation, and promote it first."
+        )
+
+    active_valid_plan = False
+    active_parent_error: str | None = None
+    for plan_path in sorted(plans_dir.glob("*.md")):
+        if plan_path.name in ("README.md", "00-ROADMAP.md"):
+            continue
+        try:
+            plan_text = plan_path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        fields = _front_matter_fields(plan_text)
+        status = fields.get("status") if fields else None
+        if status is None:
+            continue
+        if status == "draft":
+            return (
+                f"SDLC Policy Violation: cannot modify `{rel}` while "
+                f"`docs/plans/{plan_path.name}` sits at `status: draft` "
+                "(hard pause before implementation). Obtain human approval first."
+            )
+        if status in ("approved", "in-progress"):
+            parent = (fields or {}).get("parent") or ""
+            if cfg.get("require_design_confirm", True) and parent and parent != "none":
+                parent_path = repo_root / parent
+                if not parent_path.is_file():
+                    active_parent_error = (
+                        f"SDLC Policy Violation: cannot modify `{rel}` because active plan "
+                        f"`docs/plans/{plan_path.name}` references missing parent spec `{parent}`."
+                    )
+                    continue
+                parent_text = parent_path.read_text(encoding="utf-8", errors="ignore")
+                if _front_matter_status(parent_text) != "approved":
+                    active_parent_error = (
+                        f"SDLC Policy Violation: cannot modify `{rel}` because active plan "
+                        f"`docs/plans/{plan_path.name}` references `{parent}` which is not "
+                        "`status: approved` (hard confirm for design)."
+                    )
+                    continue
+            active_valid_plan = True
+
+    if not active_valid_plan:
+        if active_parent_error is not None:
+            return active_parent_error
+        return (
+            f"SDLC Policy Violation: cannot modify `{rel}` without an active YAML plan "
+            "(`status: approved` or `status: in-progress`) in `docs/plans/`. "
+            "Create a `status: draft` design/plan, pause for confirmation, and promote it first."
+        )
     return None
+
+
+def _git_subcommand_has_flag(
+    command: str,
+    subcommand: str,
+    *,
+    long_flags: tuple[str, ...],
+    short_chars: str = "",
+) -> bool:
+    """Inspect real CLI flags on a git subcommand without tripping on -m commit prose."""
+    value_opts = {"-m", "--message", "-F", "--file", "-C", "-c", "--author", "--date", "-t"}
+    for segment in _SHELL_SPLIT.split(command):
+        seg = segment.strip()
+        if not seg or seg.startswith("#"):
+            continue
+        try:
+            tokens = shlex.split(seg)
+        except ValueError:
+            tokens = seg.split()
+        if not tokens or tokens[0] != "git":
+            continue
+        i = 1
+        while i < len(tokens) and tokens[i].startswith("-"):
+            if tokens[i] in ("-C", "-c") and i + 1 < len(tokens):
+                i += 2
+            else:
+                i += 1
+        if i >= len(tokens) or tokens[i] != subcommand:
+            continue
+        j = i + 1
+        while j < len(tokens):
+            tok = tokens[j]
+            if tok == "--":
+                break
+            if tok in value_opts:
+                j += 2
+                continue
+            if any(tok.startswith(opt + "=") for opt in value_opts if opt.startswith("--")):
+                j += 1
+                continue
+            if tok in long_flags:
+                return True
+            if (
+                short_chars
+                and tok.startswith("-")
+                and not tok.startswith("--")
+                and len(tok) >= 2
+            ):
+                # For bundled short flags like `-nm` or `-an`, stop scanning after `m`/`F`
+                for ch in tok[1:]:
+                    if ch in short_chars:
+                        return True
+                    if ch in ("m", "F", "C", "t"):
+                        break
+            j += 1
+    return False
+
+
+def _shell_write_code_targets(
+    command: str, repo_root: Path, code_prefixes: tuple[str, ...]
+) -> list[str]:
+    targets: list[str] = []
+
+    def maybe_add(raw_target: str) -> None:
+        cleaned = raw_target.strip().strip("'\"")
+        if not cleaned or cleaned.startswith("/dev/"):
+            return
+        rel = _relative(cleaned, repo_root)
+        if any(rel == prefix or rel.startswith(prefix) for prefix in code_prefixes):
+            targets.append(rel)
+
+    for match in _REDIRECT_WRITE.finditer(command):
+        maybe_add(match.group(1) or match.group(2) or "")
+
+    for segment in _SHELL_SPLIT.split(command):
+        seg = segment.strip()
+        if not seg:
+            continue
+        if _TEE_CMD.search(seg):
+            try:
+                tokens = shlex.split(seg)
+            except ValueError:
+                tokens = seg.split()
+            if tokens and tokens[0] == "tee":
+                for tok in tokens[1:]:
+                    if not tok.startswith("-"):
+                        maybe_add(tok)
+        if _SED_INPLACE.search(seg):
+            try:
+                tokens = shlex.split(seg)
+            except ValueError:
+                tokens = seg.split()
+            for tok in tokens[1:]:
+                if not tok.startswith("-"):
+                    maybe_add(tok)
+
+    return sorted(set(targets))
 
 
 def _run_gate_script(
@@ -1442,6 +1676,18 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
             "SDLC Policy Violation: 'git commit -a' / '-am' / '--all' is forbidden. "
             "Stage explicit files first and commit without -a."
         )
+    if _git_subcommand_has_flag(
+        command, "commit", long_flags=("--no-verify",), short_chars="n"
+    ):
+        return _deny(
+            "SDLC Policy Violation: 'git commit --no-verify' / '-n' is forbidden. "
+            "Do not bypass pre-commit SDLC and verification hooks."
+        )
+    if _git_subcommand_has_flag(command, "push", long_flags=("--no-verify",)):
+        return _deny(
+            "SDLC Policy Violation: 'git push --no-verify' is forbidden. "
+            "Do not bypass pre-push evaluation hooks."
+        )
     if cfg.get("forbid_coauthored_by") and _COAUTHOR.search(command):
         return _deny(
             "SDLC Policy Violation: Co-Authored-By trailers are disabled in sdlc-guard.json."
@@ -1464,11 +1710,28 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
             "scripts/verify_live_receipt.py and may not be edited or forged via shell commands."
         )
 
+    # Block shell writes (`>`, `>>`, `tee`, `sed -i`) into code_prefixes without active plan/confirmed design
+    code_prefixes = tuple(str(p) for p in (cfg.get("code_prefixes") or ()))
+    for target_rel in _shell_write_code_targets(command, repo_root, code_prefixes):
+        reason = _code_edit_block_reason(target_rel, repo_root, cfg)
+        if reason is not None:
+            return _deny(reason)
+
     if _GIT_COMMIT_CMD.search(command):
         if _current_branch(repo_root) in ("main", "master"):
             return _deny(
                 "SDLC Policy Violation: direct 'git commit' on main/master is forbidden. "
                 "Create a feature branch off main first (git checkout -b feat/<slug>)."
+            )
+        code, out = _run_gate_script(
+            repo_root,
+            "scripts/check_docs_chain.py",
+            ["--repo", str(repo_root), "--require-plan-for-code", "--staged"],
+        )
+        if code == 1:
+            return _deny(
+                "SDLC Policy Violation: 'git commit' blocked because scripts/check_docs_chain.py "
+                f"reported chain violations.\n{out[-1200:]}"
             )
         if cfg.get("enable_live_receipt_gate"):
             code, out = _run_gate_script(
@@ -1487,6 +1750,16 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
             return _deny(
                 "SDLC Policy Violation: direct 'git push' to main/master is forbidden. "
                 "Push a feature branch and merge via Pull Request ('gh pr merge --merge')."
+            )
+        code, out = _run_gate_script(
+            repo_root,
+            "scripts/check_docs_chain.py",
+            ["--repo", str(repo_root), "--require-plan-for-code"],
+        )
+        if code == 1:
+            return _deny(
+                "SDLC Policy Violation: 'git push' blocked because scripts/check_docs_chain.py "
+                f"reported chain violations.\n{out[-1200:]}"
             )
         if cfg.get("enable_live_receipt_gate"):
             code, out = _run_gate_script(
@@ -1512,7 +1785,9 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
                     f"SDLC Policy Violation: live verification receipt check failed.\n{out[-1200:]}"
                 )
         code, out = _run_gate_script(
-            repo_root, "scripts/check_docs_chain.py", ["--repo", str(repo_root)]
+            repo_root,
+            "scripts/check_docs_chain.py",
+            ["--repo", str(repo_root), "--require-plan-for-code"],
         )
         if code == 1:
             return _deny(
@@ -1577,19 +1852,59 @@ def check_write(
             f"Store verification screenshots inside `{screenshot_dir}`."
         )
 
-    # Hard pause part 1: newly created YAML plan must start at status: draft
+    # Hard Confirm for Design (Stage 2): new design specs must start at YAML status: draft
+    if (
+        cfg.get("require_design_confirm", True)
+        and rel.startswith("docs/specs/")
+        and rel.endswith(".md")
+        and rel != "docs/specs/README.md"
+        and previous is None
+    ):
+        spec_status = _front_matter_status(content)
+        if spec_status != "draft":
+            got = f"status: {spec_status}" if spec_status else "missing YAML front matter"
+            return _deny(
+                f"SDLC Policy Violation: new design spec `{rel}` must start at YAML `status: draft` "
+                f"({got}). Pause for explicit human confirmation on the design before advancing."
+            )
+
+    # Hard pause part 1 + design gate: new YAML plans require confirmed design & start at status: draft
     if (
         rel.startswith("docs/plans/")
         and rel.endswith(".md")
         and rel not in ("docs/plans/README.md", "docs/plans/00-ROADMAP.md")
     ):
         if previous is None:
-            status = _front_matter_status(content)
-            if status is not None and status != "draft":
+            if cfg.get("require_design_confirm", True):
+                draft_specs = _draft_specs(repo_root)
+                if draft_specs:
+                    return _deny(
+                        f"SDLC Policy Violation: cannot create plan `{rel}` while design spec "
+                        f"`docs/specs/{draft_specs[0]}` sits at `status: draft`. "
+                        "Obtain explicit human confirmation on the design first."
+                    )
+            fields = _front_matter_fields(content)
+            status = fields.get("status") if fields else None
+            if status != "draft":
+                got = f"status: {status}" if status else "missing YAML front matter"
                 return _deny(
-                    f"SDLC Policy Violation: new plan `{rel}` must start at `status: draft` "
-                    f"(got `status: {status}`). Pause for human review before promoting."
+                    f"SDLC Policy Violation: new plan `{rel}` must carry YAML front matter "
+                    f"starting at `status: draft` ({got}). Pause for human review before promoting."
                 )
+            parent = (fields or {}).get("parent") or ""
+            if cfg.get("require_design_confirm", True) and parent and parent != "none":
+                parent_path = repo_root / parent
+                if not parent_path.is_file():
+                    return _deny(
+                        f"SDLC Policy Violation: cannot create plan `{rel}` referencing missing "
+                        f"design spec `{parent}`. Create and confirm the design spec first."
+                    )
+                parent_text = parent_path.read_text(encoding="utf-8", errors="ignore")
+                if _front_matter_status(parent_text) != "approved":
+                    return _deny(
+                        f"SDLC Policy Violation: cannot create plan `{rel}` referencing `{parent}` "
+                        "before the design spec is `status: approved`."
+                    )
         if cfg.get("enable_live_receipt_gate") and (
             _front_matter_status(content) == "shipped" or _STATUS_SHIPPED_LINE.search(content)
         ):
@@ -1604,37 +1919,12 @@ def check_write(
                     f"live verification receipt.\n{out[-1200:]}"
                 )
 
-    # Hard pause parts 2 & 3: editing code paths requires zero draft plans and >= 1 active plan
-    code_prefixes = tuple(cfg.get("code_prefixes") or ())
+    # Hard pause parts 2 & 3 (fail-closed on cold start + design confirm): editing code_prefixes
+    code_prefixes = tuple(str(p) for p in (cfg.get("code_prefixes") or ()))
     if any(rel == prefix or rel.startswith(prefix) for prefix in code_prefixes):
-        plans_dir = repo_root / "docs" / "plans"
-        if plans_dir.is_dir():
-            yaml_plan_statuses: list[tuple[str, str]] = []
-            for plan_path in sorted(plans_dir.glob("*.md")):
-                if plan_path.name in ("README.md", "00-ROADMAP.md"):
-                    continue
-                try:
-                    plan_text = plan_path.read_text(encoding="utf-8", errors="ignore")
-                except OSError:
-                    continue
-                status = _front_matter_status(plan_text)
-                if status is None:
-                    continue
-                if status == "draft":
-                    return _deny(
-                        f"SDLC Policy Violation: cannot modify `{rel}` while "
-                        f"`docs/plans/{plan_path.name}` sits at `status: draft` "
-                        "(hard pause before implementation). Obtain human approval first."
-                    )
-                yaml_plan_statuses.append((plan_path.name, status))
-            if yaml_plan_statuses and not any(
-                st in ("approved", "in-progress") for _, st in yaml_plan_statuses
-            ):
-                return _deny(
-                    f"SDLC Policy Violation: cannot modify `{rel}` without an active plan "
-                    "(`status: approved` or `status: in-progress`) in `docs/plans/`. "
-                    "Create a `status: draft` plan, pause for review, and promote it first."
-                )
+        reason = _code_edit_block_reason(rel, repo_root, cfg)
+        if reason is not None:
+            return _deny(reason)
 
     if cfg.get("forbid_em_dash"):
         added = content.count(EM_DASH) - (previous.count(EM_DASH) if previous else 0)
@@ -1810,23 +2100,28 @@ cat << 'SDLC_EMBED_EOF' > scripts/check_docs_chain.py
 """Enforce YAML front-matter SDLC artifact chain integrity and citation validity.
 
 Pure Python 3.14 stdlib so CI can run this before package installation.
-Legacy numbered artifacts (`000-*.md` through `999-*.md`) without YAML front
-matter are grandfathered cleanly; all dated `YYYY-MM-DD-*.md` artifacts (and
-any file carrying YAML front matter) are enforced strictly.
+Legacy numbered artifacts (`000-*.md` through `<legacy_max_number>-*.md`, default 12)
+without YAML front matter are grandfathered cleanly; all higher-numbered artifacts,
+dated `YYYY-MM-DD-*.md` artifacts, and files carrying YAML front matter are enforced strictly.
 
 Checks:
 1. Shape: `slug`, `kind` (matching directory), valid `status` per kind state
    machine, `parent` on plans (resolving spec or explicit `none`), and
    `shipped:` on `shipped` plans.
-2. Slug consistency: intent cannot remain `proposed`/`rejected` once a spec or
-   plan shares its slug; `in-progress`/`shipped` plan cannot point at a `draft`
-   spec; plan `parent` must be a spec artifact carrying the same slug.
+2. Slug consistency & Hard Confirm for Design: intent cannot remain
+   `proposed`/`rejected` once a spec or plan shares its slug; no non-abandoned
+   plan may point at a `draft` spec; plan `parent` must be a spec artifact
+   carrying the same slug.
 3. Shipped commit reachability: `shipped:` must be a hex commit SHA present in
    git and reachable from `HEAD` (gracefully degraded on shallow clones).
 4. Repo-wide citations: every `docs/{intent,specs,plans}/<dated>.md` reference
    in tracked files must exist on disk.
 5. Bidirectional plan checkboxes: `shipped` plans may not have unticked `- [ ]`
    boxes; non-shipped plans with `- [x]` boxes and zero `- [ ]` boxes fail.
+6. Branch/staged code traceability (`--require-plan-for-code`): when changed
+   files touch configured `code_prefixes`, requires zero `draft` specs and at
+   least one active (`approved` / `in-progress`) or newly branch-shipped YAML plan
+   (historical shipped plans on `main` never authorize new code changes).
 
 Exit codes: 0 clean, 1 violations found.
 """
@@ -1835,12 +2130,30 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import json
 import pathlib
 import re
 import subprocess
 import sys
+from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
+BASE_CANDIDATES = ("origin/main", "main")
+DEFAULT_LEGACY_MAX_NUMBER = 12
+DEFAULT_CODE_PREFIXES: tuple[str, ...] = (
+    "src/",
+    "app/",
+    "backend/",
+    "frontend/",
+    "packages/",
+    "lib/",
+    "cmd/",
+    "pkg/",
+    "services/",
+    "scripts/",
+    "README.md",
+    "AGENTS.md",
+)
 
 STATES: dict[str, set[str]] = {
     "intent": {"proposed", "accepted", "superseded", "rejected"},
@@ -1857,9 +2170,9 @@ KIND_OF_DIR: dict[str, str] = {
 }
 
 DECIDED_INTENT = frozenset({"accepted", "superseded"})
-STARTED_PLAN = frozenset({"in-progress", "shipped"})
+ACTIVE_PLAN = frozenset({"approved", "in-progress"})
 
-_LEGACY_NUMBERED = re.compile(r"^[0-9]{3}-.*\.md$")
+_LEGACY_NUMBERED = re.compile(r"^([0-9]{3})-.*\.md$")
 _CITATION = re.compile(r"docs/(?:specs|plans|intent)/\d{4}-\d{2}-\d{2}-[0-9A-Za-z._-]*\.md")
 _SHA = re.compile(r"[0-9a-f]{7,40}")
 _OPEN_BOX = re.compile(r"^\s*[-*]\s\[ \]", re.MULTILINE)
@@ -1878,6 +2191,17 @@ class Artifact:
     shipped: str | None
 
 
+def _load_guard_config(repo: pathlib.Path) -> dict[str, Any]:
+    cfg_path = repo / "sdlc-guard.json"
+    if not cfg_path.is_file():
+        return {}
+    try:
+        loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
 def read_front_matter(path: pathlib.Path) -> dict[str, str] | None:
     """Parse leading flat YAML `---` front matter without external dependencies."""
     text = path.read_text(encoding="utf-8", errors="ignore")
@@ -1894,7 +2218,13 @@ def read_front_matter(path: pathlib.Path) -> dict[str, str] | None:
     return fields
 
 
-def read_artifacts(docs: pathlib.Path, repo: pathlib.Path, problems: list[str]) -> list[Artifact]:
+def read_artifacts(
+    docs: pathlib.Path,
+    repo: pathlib.Path,
+    problems: list[str],
+    *,
+    legacy_max_number: int = DEFAULT_LEGACY_MAX_NUMBER,
+) -> list[Artifact]:
     artifacts: list[Artifact] = []
     for directory, kind in KIND_OF_DIR.items():
         folder = docs / directory
@@ -1906,7 +2236,8 @@ def read_artifacts(docs: pathlib.Path, repo: pathlib.Path, problems: list[str]) 
             rel = path.relative_to(repo).as_posix()
             fields = read_front_matter(path)
             if fields is None:
-                if _LEGACY_NUMBERED.match(path.name):
+                legacy_match = _LEGACY_NUMBERED.match(path.name)
+                if legacy_match and int(legacy_match.group(1)) <= legacy_max_number:
                     continue
                 problems.append(f"{rel}: no YAML front matter block")
                 artifacts.append(Artifact(rel, path.name, kind, None, None, None, None))
@@ -1978,13 +2309,15 @@ def check_slug_consistency(
                     f"{intent.rel}: {verdict} {names} already exists for slug `{slug}`"
                 )
 
+        # Hard Confirm for Design: no non-abandoned plan may point at a still-draft spec
         specs_by_rel = {s.rel: s for s in specs}
-        for plan in (p for p in plans if p.status in STARTED_PLAN):
+        for plan in (p for p in plans if p.status not in (None, "abandoned")):
             spec = specs_by_rel.get(str(plan.parent))
             if spec is not None and spec.status == "draft":
                 checked += 1
                 problems.append(
-                    f"{plan.rel}: is `{plan.status}` while its spec {spec.name} is still `draft`"
+                    f"{plan.rel}: is `{plan.status}` while its spec {spec.name} is still `draft` "
+                    "(obtain human design confirmation before advancing)"
                 )
 
     for plan in artifacts:
@@ -2013,6 +2346,100 @@ def check_slug_consistency(
 
 def _git(repo: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], capture_output=True, text=True, cwd=repo)
+
+
+def _resolve_base(repo: pathlib.Path, explicit: str | None) -> str | None:
+    candidates = (explicit,) if explicit else BASE_CANDIDATES
+    for ref in candidates:
+        if ref and _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode == 0:
+            return ref
+    return None
+
+
+def _changed_files(
+    repo: pathlib.Path, *, staged: bool, base: str | None
+) -> tuple[set[str], str | None]:
+    if _git(repo, "rev-parse", "--git-dir").returncode != 0:
+        return set(), None
+    if staged:
+        out = _git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACMR").stdout
+        return {line.strip() for line in out.splitlines() if line.strip()}, None
+
+    resolved_base = _resolve_base(repo, base)
+    merge_base = ""
+    changed: set[str] = set()
+    if resolved_base and _git(repo, "rev-parse", "--verify", "HEAD").returncode == 0:
+        merge_base = _git(repo, "merge-base", resolved_base, "HEAD").stdout.strip()
+        head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        if merge_base and merge_base != head:
+            diff_out = _git(repo, "diff", "--name-only", f"{merge_base}..HEAD").stdout
+            changed.update(line.strip() for line in diff_out.splitlines() if line.strip())
+
+    status_out = _git(repo, "status", "--porcelain").stdout
+    for line in status_out.splitlines():
+        if len(line) >= 4:
+            path = line[3:].strip()
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1].strip()
+            if path:
+                changed.add(path)
+    return changed, (merge_base or None)
+
+
+def check_code_changes_have_plan(
+    artifacts: list[Artifact],
+    repo: pathlib.Path,
+    code_prefixes: tuple[str, ...],
+    *,
+    staged: bool,
+    base: str | None,
+    problems: list[str],
+) -> int:
+    changed, merge_base = _changed_files(repo, staged=staged, base=base)
+    changed_code = sorted(
+        path for path in changed if any(path == p or path.startswith(p) for p in code_prefixes)
+    )
+    if not changed_code:
+        return 0
+
+    draft_specs = [a.rel for a in artifacts if a.kind == "spec" and a.status == "draft"]
+    if draft_specs:
+        problems.append(
+            f"code changes ({', '.join(changed_code[:5])}) are blocked while design spec(s) sit at "
+            f"`status: draft`: {', '.join(draft_specs)}. Confirm design before implementing."
+        )
+        return len(changed_code)
+
+    active_plans = [a for a in artifacts if a.kind == "plan" and a.status in ACTIVE_PLAN]
+    if active_plans:
+        return len(changed_code)
+
+    # Allow a branch PR whose plan was stamped `shipped` ON THIS BRANCH (not inherited from main)
+    if not staged:
+        branch_shipped: list[Artifact] = []
+        for art in artifacts:
+            if art.kind != "plan" or art.status != "shipped" or art.rel not in changed:
+                continue
+            if not art.shipped:
+                continue
+            if merge_base:
+                is_old = _git(repo, "merge-base", "--is-ancestor", art.shipped, merge_base)
+                if is_old.returncode == 0:
+                    continue
+            branch_shipped.append(art)
+        if branch_shipped:
+            return len(changed_code)
+
+    scope_label = "staged diff" if staged else "branch diff"
+    sample = ", ".join(changed_code[:5])
+    if len(changed_code) > 5:
+        sample += f" (+{len(changed_code) - 5} more)"
+    problems.append(
+        f"{scope_label} modifies code ({sample}) without an active (`approved` or `in-progress`) "
+        "or newly branch-shipped YAML plan in `docs/plans/`. Historical `shipped` plans and "
+        "legacy artifacts do not authorize new code changes."
+    )
+    return len(changed_code)
 
 
 def check_shipped_commits(
@@ -2128,19 +2555,48 @@ def check_plans_account_for_feature_map(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify SDLC docs chain integrity.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
+    parser.add_argument(
+        "--require-plan-for-code",
+        action="store_true",
+        help="Fail when changed code files lack an active or newly branch-shipped YAML plan",
+    )
+    parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="Check staged diff (use with --require-plan-for-code in pre-commit hooks)",
+    )
+    parser.add_argument(
+        "--base",
+        default=None,
+        help="Base git ref for branch diff (default: origin/main, main)",
+    )
     args = parser.parse_args(argv)
 
     repo = pathlib.Path(args.repo).resolve()
     docs = repo / "docs"
+    guard_cfg = _load_guard_config(repo)
+    legacy_max_raw = guard_cfg.get("legacy_max_number", DEFAULT_LEGACY_MAX_NUMBER)
+    legacy_max_number = int(legacy_max_raw) if isinstance(legacy_max_raw, int) else DEFAULT_LEGACY_MAX_NUMBER
+    code_prefixes = tuple(str(p) for p in (guard_cfg.get("code_prefixes") or DEFAULT_CODE_PREFIXES))
     problems: list[str] = []
 
-    artifacts = read_artifacts(docs, repo, problems)
+    artifacts = read_artifacts(docs, repo, problems, legacy_max_number=legacy_max_number)
     rules = check_slug_consistency(artifacts, repo, problems)
     commits = check_shipped_commits(artifacts, repo, problems)
     citations = check_citations(repo, problems)
     boxes = check_plan_checkboxes(artifacts, repo, problems)
     check_finished_plans_are_stamped(artifacts, repo, problems)
     mapped = check_plans_account_for_feature_map(artifacts, repo, problems)
+    code_checked = 0
+    if args.require_plan_for_code:
+        code_checked = check_code_changes_have_plan(
+            artifacts,
+            repo,
+            code_prefixes,
+            staged=args.staged,
+            base=args.base,
+            problems=problems,
+        )
 
     if problems:
         print(f"docs-chain: {len(problems)} problem(s)\n")
@@ -2148,10 +2604,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {problem}")
         return 1
 
+    extra = f", {code_checked} changed code file(s) traced" if args.require_plan_for_code else ""
     print(
         f"docs-chain: {len(artifacts)} YAML artifacts, {citations} citations, "
         f"{commits} shipped commits, {boxes} shipped plans, {mapped} feature-map checks, "
-        f"{rules} cross-artifact rules, all consistent"
+        f"{rules} cross-artifact rules{extra}, all consistent"
     )
     return 0
 
@@ -3421,7 +3878,23 @@ fi
 
 cat << EOF > sdlc-guard.json
 {
-  "code_prefixes": ["src/", "scripts/", "README.md", "AGENTS.md"],
+  "code_prefixes": [
+    "src/",
+    "app/",
+    "backend/",
+    "frontend/",
+    "packages/",
+    "lib/",
+    "cmd/",
+    "pkg/",
+    "services/",
+    "scripts/",
+    "README.md",
+    "AGENTS.md"
+  ],
+  "require_plan_before_code": true,
+  "require_design_confirm": true,
+  "legacy_max_number": -1,
   "protected_paths": [],
   "screenshot_dir": ".playwright-mcp/",
   "forbid_em_dash": false,
@@ -3471,6 +3944,14 @@ echo "🚀 [SDLC Verify] Running Local Verification Loop..."
 echo "=================================================="
 
 echo "🔍 (1/4) Checking artifact integrity, index, directives, boundaries, and feature map..."
+if [ -d ".git" ] && [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
+    HOOKS_PATH=$(git config --get core.hooksPath 2>/dev/null || true)
+    if [ "$HOOKS_PATH" != ".githooks" ]; then
+        echo "  ❌ Git hooks are not active (core.hooksPath='${HOOKS_PATH:-unset}', expected '.githooks')."
+        echo "     Remediation: Run 'make init' or 'bash ./scripts/install-hooks.sh' to activate SDLC hooks."
+        exit 1
+    fi
+fi
 if [ -f "./scripts/check-artifacts.sh" ]; then
     bash ./scripts/check-artifacts.sh
 fi
@@ -3537,42 +4018,60 @@ SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .githooks/pre-commit
 #!/usr/bin/env bash
+# ==============================================================================
+# AI-Native SDLC Pre-Commit Hook (.githooks/pre-commit)
+# ==============================================================================
+# Enforces the unbroken artifact chain:
+# intent.md ➔ design spec.md (hard confirm) ➔ plan.md (hard confirm) ➔ make verify ➔ commit
+# ==============================================================================
+
 set -euo pipefail
 
+RED="\033[0;31m"
+GREEN="\033[0;32m"
+YELLOW="\033[0;33m"
+CYAN="\033[0;36m"
+BOLD="\033[1m"
+RESET="\033[0m"
+
+echo -e "${CYAN}${BOLD}🛡️  [SDLC Pre-Commit] Validating artifact chain and verification harness...${RESET}"
+
+# 0. Check Branch: Forbid direct commits on main/master
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
 if [ "$CURRENT_BRANCH" = "main" ] || [ "$CURRENT_BRANCH" = "master" ]; then
-    echo "❌ SDLC VIOLATION: Direct commits to '$CURRENT_BRANCH' are forbidden. Create a feature branch: git checkout -b feat/<slug>"
+    echo -e "${RED}${BOLD}❌ SDLC VIOLATION: Direct commits to '$CURRENT_BRANCH' branch are forbidden.${RESET}"
+    echo -e "👉 Rule: All changes must go through a feature branch and Pull Request review loop."
+    echo -e "   Remediation: Create a feature branch first:"
+    echo -e "     ${CYAN}git checkout -b feat/your-feature-slug${RESET}"
     exit 1
 fi
 
-STAGED_SRC=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^src/' || true)
-if [ -n "$STAGED_SRC" ]; then
-    count_md() {
-        local total=0
-        for d in "$@"; do
-            if [ -d "$d" ]; then
-                local c
-                c=$(find "$d" -maxdepth 1 \( -name "[0-9][0-9][0-9]-*.md" -o -name "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.md" \) 2>/dev/null | wc -l | tr -d ' ')
-                total=$((total + c))
-            fi
-        done
-        echo "$total"
-    }
-    if [ "$(count_md docs/intent intent)" -eq 0 ] || [ "$(count_md docs/specs specs)" -eq 0 ] || [ "$(count_md docs/plans plans)" -eq 0 ]; then
-        echo "❌ SDLC VIOLATION: Source code modified in src/ without complete artifact chain (docs/intent, docs/specs, docs/plans)."
+# 1. Strict YAML docs-chain & staged code traceability check
+#    Requires confirmed designs (zero `status: draft` specs) and an active YAML plan
+#    whenever staged files modify any path in sdlc-guard.json `code_prefixes`.
+if [ -f "./scripts/check_docs_chain.py" ]; then
+    if ! python3 ./scripts/check_docs_chain.py --require-plan-for-code --staged; then
+        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: scripts/check_docs_chain.py --require-plan-for-code --staged failed.${RESET}"
         exit 1
     fi
 fi
 
-if [ -f "./scripts/check_docs_chain.py" ]; then
-    python3 ./scripts/check_docs_chain.py
+# 2. Run Single-Command Verification Harness
+echo -e "${CYAN}🧪 Running local verification loop (make verify)...${RESET}"
+if command -v make >/dev/null 2>&1; then
+    if ! make verify; then
+        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: Local verification loop failed.${RESET}"
+        exit 1
+    fi
+else
+    if ! bash ./scripts/verify.sh; then
+        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: scripts/verify.sh failed.${RESET}"
+        exit 1
+    fi
 fi
 
-if command -v make >/dev/null 2>&1; then
-    make verify
-else
-    bash ./scripts/verify.sh
-fi
+echo -e "${GREEN}${BOLD}✅ [SDLC Pre-Commit] All checks passed. Commit allowed.${RESET}"
+exit 0
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .githooks/pre-push
@@ -4741,6 +5240,9 @@ jobs:
         with:
           fetch-depth: 0
       - run: python3 scripts/check_docs_chain.py
+      - name: Verify Branch Source Traceability on PR
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_docs_chain.py --require-plan-for-code --base "origin/${{ github.base_ref }}"
       - run: python3 scripts/generate_docs_index.py --check
       - run: python3 scripts/check_agents_md.py
       - run: python3 scripts/check_feature_map.py
@@ -4898,7 +5400,8 @@ if [ "$INIT_GIT" = true ] && [ ! -d ".git" ]; then
         git add -- docs/FEATURE-MAP.md
         git commit -q -m "chore: stamp docs/FEATURE-MAP.md against initial commit" || true
     fi
-    echo -e "${GREEN}  ✓ Git initialized and initial commits created.${RESET}"
+    git config core.hooksPath .githooks
+    echo -e "${GREEN}  ✓ Git initialized, initial commits created, and .githooks activated.${RESET}"
 fi
 
 echo ""
