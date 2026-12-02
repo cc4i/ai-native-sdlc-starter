@@ -51,7 +51,7 @@ jobs:
             --model "$GEMINI_MODEL" || echo "REVIEW_FAILED=true" >> $GITHUB_ENV
 
       - name: Publish Inline PR Review Comments & Audit Report
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         if: always() && steps.run_review.outcome != 'skipped'
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
