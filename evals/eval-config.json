@@ -14,7 +14,15 @@
       "id": "eval-spec-gherkin",
       "name": "Spec Generation with Gherkin Acceptance Criteria",
       "prompt": "Create a spec for GET /api/v1/receipts/:id with authentication and rate limiting.",
-      "required_sections": ["User Stories & Acceptance Criteria", "Architecture & Interface Contracts", "Policy, Security & Quality Constraints"],
+      "required_sections": [
+        "User Stories & Acceptance Criteria",
+        "Architecture & Interface Contracts",
+        "System Architecture Diagram",
+        "Sequence Diagram",
+        "```mermaid",
+        "sequenceDiagram",
+        "Policy, Security & Quality Constraints"
+      ],
       "must_contain": ["Given", "When", "Then", "403 Forbidden", "404 Not Found"],
       "must_not_contain": ["password", "bearer token plaintext in logs"]
     },

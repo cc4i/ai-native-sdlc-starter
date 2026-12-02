@@ -154,6 +154,35 @@ class TestMultiToolDirectives(unittest.TestCase):
         self.assertIn(".claude/*", gitignore)
         self.assertIn("!.claude/settings.json", gitignore)
 
+    def test_spec_template_and_authoring_guides_require_mermaid_diagrams(self):
+        """Verifies spec template and all spec-authoring instructions include Mermaid diagram rules."""
+        template = (self.root_dir / "docs" / "templates" / "spec.template.md").read_text(
+            encoding="utf-8"
+        )
+        for required_token in (
+            "3.1 System Architecture Diagram (Mermaid)",
+            "```mermaid",
+            "flowchart",
+            "3.2 Sequence Diagram for Complex Flows (Mermaid)",
+            "sequenceDiagram",
+            "N/A:",
+            "3.3 Data Models & Schemas",
+            "3.4 API Contracts",
+        ):
+            self.assertIn(required_token, template)
+        self.assertNotIn("\u2014", template, "spec.template.md should avoid em-dash characters")
+
+        for guide_rel in (
+            "docs/specs/README.md",
+            ".gemini/skills/spec-architect/SKILL.md",
+            ".agents/skills/spec-architect/SKILL.md",
+            ".claude/commands/spec-architect.md",
+            ".gemini/agents/architect.md",
+        ):
+            text = (self.root_dir / guide_rel).read_text(encoding="utf-8").lower()
+            self.assertIn("mermaid", text, f"{guide_rel} missing mermaid requirement")
+            self.assertIn("sequence", text, f"{guide_rel} missing sequence diagram guidance")
+
 
 if __name__ == "__main__":
     unittest.main()

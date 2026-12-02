@@ -17,3 +17,11 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 | [2026-11-30-sdlc-codahive-graduation-phase-2.md](plans/2026-11-30-sdlc-codahive-graduation-phase-2.md) | plan | shipped | ece1225 |
 | [2026-11-30-sdlc-codahive-graduation-phase-3.md](plans/2026-11-30-sdlc-codahive-graduation-phase-3.md) | plan | shipped | a8f3d74 |
 | [2026-12-01-sdlc-codahive-graduation-phase-4.md](plans/2026-12-01-sdlc-codahive-graduation-phase-4.md) | plan | shipped | c3b471d |
+
+## spec-template-mermaid-diagrams
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-02-spec-template-mermaid-diagrams-intent.md](intent/2026-12-02-spec-template-mermaid-diagrams-intent.md) | intent | accepted | - |
+| [2026-12-02-spec-template-mermaid-diagrams-design.md](specs/2026-12-02-spec-template-mermaid-diagrams-design.md) | spec | approved | - |
+| [2026-12-02-spec-template-mermaid-diagrams-plan.md](plans/2026-12-02-spec-template-mermaid-diagrams-plan.md) | plan | in-progress | - |
