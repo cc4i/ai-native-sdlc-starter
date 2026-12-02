@@ -7,6 +7,13 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 
 ---
 
+## egm-sdlc-integration
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-02-egm-sdlc-integration-intent.md](intent/2026-12-02-egm-sdlc-integration-intent.md) | intent | accepted | - |
+| [2026-12-02-egm-sdlc-integration-design.md](specs/2026-12-02-egm-sdlc-integration-design.md) | spec | draft | - |
+
 ## sdlc-codahive-graduation
 
 | Artifact | Kind | Status | Shipped |
