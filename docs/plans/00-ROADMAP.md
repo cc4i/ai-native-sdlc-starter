@@ -17,6 +17,7 @@ This roadmap tracks all active and planned milestones for the repository across 
 | **CodaHive SDLC Graduation (Phase 2: Tier 2 Configurable Controls)** | [`specs/2026-11-30-sdlc-codahive-graduation-design.md`](../specs/2026-11-30-sdlc-codahive-graduation-design.md) | [`plans/2026-11-30-sdlc-codahive-graduation-phase-2.md`](2026-11-30-sdlc-codahive-graduation-phase-2.md) | COMPLETED | `ece1225` | @antigravity |
 | **CodaHive SDLC Graduation (Phase 3: Tier 3 Addons & Bootstrap Sync)** | [`specs/2026-11-30-sdlc-codahive-graduation-design.md`](../specs/2026-11-30-sdlc-codahive-graduation-design.md) | [`plans/2026-11-30-sdlc-codahive-graduation-phase-3.md`](2026-11-30-sdlc-codahive-graduation-phase-3.md) | COMPLETED | `a8f3d74` | @antigravity |
 | **CodaHive SDLC Graduation (Phase 4: Anti-Bypass & Design Confirm Hardening)** | [`specs/2026-11-30-sdlc-codahive-graduation-design.md`](../specs/2026-11-30-sdlc-codahive-graduation-design.md) | [`plans/2026-12-01-sdlc-codahive-graduation-phase-4.md`](2026-12-01-sdlc-codahive-graduation-phase-4.md) | COMPLETED | `c3b471d` | @antigravity |
+| **Spec Template Mermaid Diagrams & Docs-Chain Gate (Options A + B)** | [`specs/2026-12-02-spec-template-mermaid-diagrams-design.md`](../specs/2026-12-02-spec-template-mermaid-diagrams-design.md) | [`plans/2026-12-02-spec-template-mermaid-diagrams-plan.md`](2026-12-02-spec-template-mermaid-diagrams-plan.md) | COMPLETED | `10e955f` | @antigravity |
 
 > All new YAML-front-matter initiatives are also auto-indexed in [`docs/INDEX.md`](../INDEX.md).
 

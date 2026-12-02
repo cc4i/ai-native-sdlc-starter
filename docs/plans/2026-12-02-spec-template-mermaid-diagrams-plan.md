@@ -1,8 +1,9 @@
 ---
 slug: spec-template-mermaid-diagrams
 kind: plan
-status: in-progress
+status: shipped
 parent: docs/specs/2026-12-02-spec-template-mermaid-diagrams-design.md
+shipped: 10e955f
 ---
 
 # Plan: Add Mermaid Architecture & Sequence Diagrams to Spec Template and Docs-Chain Gate (Options A + B)
@@ -10,7 +11,7 @@ parent: docs/specs/2026-12-02-spec-template-mermaid-diagrams-design.md
 **Linked Spec**: [`2026-12-02-spec-template-mermaid-diagrams-design.md`](../specs/2026-12-02-spec-template-mermaid-diagrams-design.md)  
 **Author**: Architect Agent  
 **Date**: 2026-12-02  
-**Status**: In Progress  
+**Status**: Completed  
 
 ---
 
@@ -67,7 +68,7 @@ parent: docs/specs/2026-12-02-spec-template-mermaid-diagrams-design.md
 - [x] **Step 4.1 (Green)**: Sync `bootstrap.sh` embedded heredocs (`spec.template.md`, `docs/specs/README.md`, `spec-architect` skill/command/agent, `scripts/check_docs_chain.py`, `sdlc-guard.json` with `spec_mermaid_since: ""`, and `evals/eval-config.json`), copy to `scripts/bootstrap.sh`, and verify `cmp -s` and `bash -n`.
 - [x] **Step 4.2**: Update `docs/FEATURE-MAP.md` covering Mermaid spec template support and `scripts/check_docs_chain.py` Option B enforcement.
 - [x] **Step 4.3**: Run `make verify`, `make eval`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `python3 scripts/check_feature_map.py`, and `review-pr --base main`, then commit implementation cleanly.
-- [ ] **Step 4.4**: Stamp plan `status: shipped` with `shipped: <sha>`, update `docs/FEATURE-MAP.md` & `docs/plans/00-ROADMAP.md`, regenerate `docs/INDEX.md`, and commit the shipped stamp.
+- [x] **Step 4.4**: Stamp plan `status: shipped` with `shipped: <sha>`, update `docs/FEATURE-MAP.md` & `docs/plans/00-ROADMAP.md`, regenerate `docs/INDEX.md`, and commit the shipped stamp.
 
 ---
 

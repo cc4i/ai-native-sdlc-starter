@@ -24,4 +24,4 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 |---|---|---|---|
 | [2026-12-02-spec-template-mermaid-diagrams-intent.md](intent/2026-12-02-spec-template-mermaid-diagrams-intent.md) | intent | accepted | - |
 | [2026-12-02-spec-template-mermaid-diagrams-design.md](specs/2026-12-02-spec-template-mermaid-diagrams-design.md) | spec | approved | - |
-| [2026-12-02-spec-template-mermaid-diagrams-plan.md](plans/2026-12-02-spec-template-mermaid-diagrams-plan.md) | plan | in-progress | - |
+| [2026-12-02-spec-template-mermaid-diagrams-plan.md](plans/2026-12-02-spec-template-mermaid-diagrams-plan.md) | plan | shipped | 10e955f |
