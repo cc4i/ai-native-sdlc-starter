@@ -50,7 +50,48 @@ And [no internal system details or stack traces are leaked]
 
 ## 3. Architecture & Interface Contracts
 
-### 3.1 Data Models & Schemas
+### 3.1 System Architecture Diagram (Mermaid)
+*Required for every design spec. Show components, trust boundaries, data stores, and external integrations.*
+
+```mermaid
+flowchart LR
+    Client["Client Application"] -->|"HTTPS + Bearer JWT"| Gateway["API Gateway / Auth Guard"]
+    Gateway -->|"Validated Request"| Service["Claims Service"]
+    Service -->|"Read Claim"| Store[("Primary Database")]
+    Service -->|"Append Event"| Audit[("Audit Log Store")]
+```
+
+### 3.2 Sequence Diagram for Complex Flows (Mermaid)
+*Required whenever a flow involves multi-step orchestration, asynchronous jobs or webhooks, cross-service calls, retries/timeouts, or branching auth/error paths. For trivial single-hop CRUD already clear from 3.1, state `N/A: single-hop flow covered by Section 3.1`.*
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Caller as "Client"
+    participant Gateway as "API Gateway"
+    participant Service as "Claims Service"
+    participant DB as "Primary Database"
+    participant Audit as "Audit Log"
+
+    Caller->>Gateway: GET /api/v1/claims/{id}/status (Bearer JWT)
+    Gateway->>Gateway: Validate JWT & claims:read scope
+    alt Unauthorized or invalid token
+        Gateway-->>Caller: 403 Forbidden (FORBIDDEN)
+    else Authorized
+        Gateway->>Service: Forward authenticated request
+        Service->>DB: Fetch claim status by id & tenant
+        alt Claim found
+            DB-->>Service: Claim record (status, updatedAt)
+            Service->>Audit: Record read audit event
+            Service-->>Caller: 200 OK (ExamplePayload)
+        else Claim not found
+            DB-->>Service: Empty result
+            Service-->>Caller: 404 Not Found (CLAIM_NOT_FOUND)
+        end
+    end
+```
+
+### 3.3 Data Models & Schemas
 ```json
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -66,7 +107,7 @@ And [no internal system details or stack traces are leaked]
 }
 ```
 
-### 3.2 API Contracts (REST / gRPC / Events)
+### 3.4 API Contracts (REST / gRPC / Events)
 - **Method & Route**: `GET /api/v1/claims/{id}/status`
 - **Auth**: Bearer JWT (`scopes: ["claims:read"]`)
 - **Rate Limit**: 50 req/sec per tenant

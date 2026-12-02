@@ -24,6 +24,11 @@ Checks:
    files touch configured `code_prefixes`, requires zero `draft` specs and at
    least one active (`approved` / `in-progress`) or newly branch-shipped YAML plan
    (historical shipped plans on `main` never authorize new code changes).
+7. Spec Mermaid diagrams (`require_spec_mermaid`, `spec_mermaid_since`): active YAML
+   specs dated on or after `spec_mermaid_since` must contain a fenced Mermaid
+   architecture diagram (`flowchart`, `graph`, `architecture-beta`, `block-beta`,
+   or C4) and either a Mermaid `sequenceDiagram` block or explicit `N/A` in the
+   Sequence Diagram section.
 
 Exit codes: 0 clean, 1 violations found.
 """
@@ -42,6 +47,8 @@ from typing import Any
 REPO = pathlib.Path(__file__).resolve().parent.parent
 BASE_CANDIDATES = ("origin/main", "main")
 DEFAULT_LEGACY_MAX_NUMBER = 12
+DEFAULT_REQUIRE_SPEC_MERMAID = True
+DEFAULT_SPEC_MERMAID_SINCE = "2026-12-02"
 DEFAULT_CODE_PREFIXES: tuple[str, ...] = (
     "src/",
     "app/",
@@ -80,6 +87,18 @@ _SHA = re.compile(r"[0-9a-f]{7,40}")
 _OPEN_BOX = re.compile(r"^\s*[-*]\s\[ \]", re.MULTILINE)
 _DONE_BOX = re.compile(r"^\s*[-*]\s\[[xX]\]", re.MULTILINE)
 _SKIP_FILENAMES = frozenset({"README.md", "00-ROADMAP.md"})
+_DATED_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2})-")
+_MERMAID_FENCE = re.compile(r"```mermaid[ \t]*\r?\n(.*?)```", re.DOTALL | re.IGNORECASE)
+_ARCH_MERMAID = re.compile(
+    r"^\s*(?:flowchart|graph|architecture-beta|block-beta|C4Context|C4Container|C4Component)\b",
+    re.MULTILINE,
+)
+_SEQ_MERMAID = re.compile(r"^\s*sequenceDiagram\b", re.MULTILINE)
+_SEQ_SECTION = re.compile(
+    r"^#{2,4}\s+[^\n]*sequence\s+diagram[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+_NA_MARKER = re.compile(r"\bN/A\b", re.IGNORECASE)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -454,6 +473,47 @@ def check_plans_account_for_feature_map(
     return checked
 
 
+def check_spec_mermaid_diagrams(
+    artifacts: list[Artifact],
+    repo: pathlib.Path,
+    problems: list[str],
+    *,
+    require_spec_mermaid: bool = DEFAULT_REQUIRE_SPEC_MERMAID,
+    spec_mermaid_since: str = DEFAULT_SPEC_MERMAID_SINCE,
+) -> int:
+    """Require Mermaid architecture diagram + sequence diagram (or N/A) in active specs."""
+    if not require_spec_mermaid:
+        return 0
+    checked = 0
+    for art in artifacts:
+        if art.kind != "spec" or art.status in (None, "superseded"):
+            continue
+        if spec_mermaid_since:
+            date_match = _DATED_PREFIX.match(art.name)
+            if date_match and date_match.group(1) < spec_mermaid_since:
+                continue
+        checked += 1
+        text = (repo / art.rel).read_text(encoding="utf-8", errors="ignore")
+        blocks = _MERMAID_FENCE.findall(text)
+        has_arch = any(_ARCH_MERMAID.search(body) for body in blocks)
+        if not has_arch:
+            problems.append(
+                f"{art.rel}: missing required Mermaid architecture diagram block "
+                "(add a fenced `mermaid` `flowchart` or architecture diagram)."
+            )
+        has_seq = any(_SEQ_MERMAID.search(body) for body in blocks)
+        if not has_seq:
+            has_na = any(
+                _NA_MARKER.search(match.group(0)) for match in _SEQ_SECTION.finditer(text)
+            )
+            if not has_na:
+                problems.append(
+                    f"{art.rel}: missing Mermaid `sequenceDiagram` for complex flows "
+                    "(add a `sequenceDiagram` block or state `N/A` in the Sequence Diagram section)."
+                )
+    return checked
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify SDLC docs chain integrity.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
@@ -479,6 +539,15 @@ def main(argv: list[str] | None = None) -> int:
     guard_cfg = _load_guard_config(repo)
     legacy_max_raw = guard_cfg.get("legacy_max_number", DEFAULT_LEGACY_MAX_NUMBER)
     legacy_max_number = int(legacy_max_raw) if isinstance(legacy_max_raw, int) else DEFAULT_LEGACY_MAX_NUMBER
+    require_spec_mermaid = bool(
+        guard_cfg.get("require_spec_mermaid", DEFAULT_REQUIRE_SPEC_MERMAID)
+    )
+    spec_mermaid_since_raw = guard_cfg.get("spec_mermaid_since", DEFAULT_SPEC_MERMAID_SINCE)
+    spec_mermaid_since = (
+        str(spec_mermaid_since_raw)
+        if isinstance(spec_mermaid_since_raw, str)
+        else DEFAULT_SPEC_MERMAID_SINCE
+    )
     code_prefixes = tuple(str(p) for p in (guard_cfg.get("code_prefixes") or DEFAULT_CODE_PREFIXES))
     problems: list[str] = []
 
@@ -489,6 +558,13 @@ def main(argv: list[str] | None = None) -> int:
     boxes = check_plan_checkboxes(artifacts, repo, problems)
     check_finished_plans_are_stamped(artifacts, repo, problems)
     mapped = check_plans_account_for_feature_map(artifacts, repo, problems)
+    spec_diagrams = check_spec_mermaid_diagrams(
+        artifacts,
+        repo,
+        problems,
+        require_spec_mermaid=require_spec_mermaid,
+        spec_mermaid_since=spec_mermaid_since,
+    )
     code_checked = 0
     if args.require_plan_for_code:
         code_checked = check_code_changes_have_plan(
@@ -510,7 +586,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"docs-chain: {len(artifacts)} YAML artifacts, {citations} citations, "
         f"{commits} shipped commits, {boxes} shipped plans, {mapped} feature-map checks, "
-        f"{rules} cross-artifact rules{extra}, all consistent"
+        f"{spec_diagrams} spec diagram check(s), {rules} cross-artifact rules{extra}, all consistent"
     )
     return 0
 

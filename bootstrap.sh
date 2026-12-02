@@ -304,7 +304,48 @@ And [no internal system details or stack traces are leaked]
 
 ## 3. Architecture & Interface Contracts
 
-### 3.1 Data Models & Schemas
+### 3.1 System Architecture Diagram (Mermaid)
+*Required for every design spec. Show components, trust boundaries, data stores, and external integrations.*
+
+```mermaid
+flowchart LR
+    Client["Client Application"] -->|"HTTPS + Bearer JWT"| Gateway["API Gateway / Auth Guard"]
+    Gateway -->|"Validated Request"| Service["Claims Service"]
+    Service -->|"Read Claim"| Store[("Primary Database")]
+    Service -->|"Append Event"| Audit[("Audit Log Store")]
+```
+
+### 3.2 Sequence Diagram for Complex Flows (Mermaid)
+*Required whenever a flow involves multi-step orchestration, asynchronous jobs or webhooks, cross-service calls, retries/timeouts, or branching auth/error paths. For trivial single-hop CRUD already clear from 3.1, state `N/A: single-hop flow covered by Section 3.1`.*
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Caller as "Client"
+    participant Gateway as "API Gateway"
+    participant Service as "Claims Service"
+    participant DB as "Primary Database"
+    participant Audit as "Audit Log"
+
+    Caller->>Gateway: GET /api/v1/claims/{id}/status (Bearer JWT)
+    Gateway->>Gateway: Validate JWT & claims:read scope
+    alt Unauthorized or invalid token
+        Gateway-->>Caller: 403 Forbidden (FORBIDDEN)
+    else Authorized
+        Gateway->>Service: Forward authenticated request
+        Service->>DB: Fetch claim status by id & tenant
+        alt Claim found
+            DB-->>Service: Claim record (status, updatedAt)
+            Service->>Audit: Record read audit event
+            Service-->>Caller: 200 OK (ExamplePayload)
+        else Claim not found
+            DB-->>Service: Empty result
+            Service-->>Caller: 404 Not Found (CLAIM_NOT_FOUND)
+        end
+    end
+```
+
+### 3.3 Data Models & Schemas
 ```json
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -320,7 +361,7 @@ And [no internal system details or stack traces are leaked]
 }
 ```
 
-### 3.2 API Contracts (REST / gRPC / Events)
+### 3.4 API Contracts (REST / gRPC / Events)
 - **Method & Route**: `GET /api/v1/claims/{id}/status`
 - **Auth**: Bearer JWT (`scopes: ["claims:read"]`)
 - **Rate Limit**: 50 req/sec per tenant
@@ -744,8 +785,9 @@ This directory houses all Stage 2 technical design and requirements specificatio
 1. **Direct Linkage & YAML Front Matter**: Every new spec (`YYYY-MM-DD-<slug>-design.md`) carries YAML front matter (`slug`, `kind: spec`, `status`) and links to an `accepted` intent in `docs/intent/`.
 2. **Hard Confirm for Design**: Every new design spec starts at `status: draft` and pauses for explicit human confirmation (`status: approved`). `scripts/agent_guard.py` and `scripts/check_docs_chain.py` block plan creation and code edits while any design spec sits at `status: draft`.
 3. **Gherkin Acceptance Criteria**: Every capability must define unambiguous `Given / When / Then` testable scenarios.
-4. **Institutional Skill Application**: Specs must apply corporate security, brand, and UX skills during generation.
-5. **Adversarial Spec Validation**: Run the `spec-validator` subagent (3-skeptic majority review) to detect ambiguities and holes before writing plans.
+4. **Mermaid Architecture & Sequence Diagrams**: Every new design spec must include a Mermaid architecture diagram (`flowchart`) in Section 3.1 and a Mermaid `sequenceDiagram` in Section 3.2 for complicated multi-step, async, cross-service, or branching flows (or state explicit `N/A` in Section 3.2 for trivial single-hop CRUD). `scripts/check_docs_chain.py` enforces this gate via `require_spec_mermaid` and `spec_mermaid_since` in `sdlc-guard.json`.
+5. **Institutional Skill Application**: Specs must apply corporate security, brand, and UX skills during generation.
+6. **Adversarial Spec Validation**: Run the `spec-validator` subagent (3-skeptic majority review) to detect ambiguities and holes before writing plans.
 
 ## 📄 File Naming Convention
 - `YYYY-MM-DD-<slug>-design.md` (Required for all new designs, e.g., `2026-12-01-claims-status-design.md`)
@@ -1031,15 +1073,16 @@ SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .gemini/skills/spec-architect/SKILL.md
 ---
 name: spec-architect
-description: Transform an approved intent.md into an unambiguous, testable technical spec.md with Gherkin acceptance criteria.
+description: Transform an approved intent.md into an unambiguous, testable technical spec.md with Mermaid diagrams and Gherkin acceptance criteria.
 ---
 
 # Spec Architect Skill
 
 1. Parse problem, constraints, and open questions from linked intent artifact.
 2. Apply `secure-api-design` standards.
-3. Draft Gherkin scenarios (`Given / When / Then`) covering happy paths, auth errors, boundary inputs, and timeouts.
-4. Output to `docs/specs/YYYY-MM-DD-<slug>-design.md` with YAML front matter.
+3. Author a Mermaid system architecture diagram (`flowchart`) in Section 3.1, and a Mermaid `sequenceDiagram` in Section 3.2 for complicated flows (or explicit `N/A` rationale for single-hop CRUD).
+4. Draft Gherkin scenarios (`Given / When / Then`) covering happy paths, auth errors, boundary inputs, and timeouts.
+5. Output using `docs/templates/spec.template.md` to `docs/specs/YYYY-MM-DD-<slug>-design.md` with YAML front matter (`status: draft`).
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .gemini/skills/secure-api-design/SKILL.md
@@ -1096,7 +1139,7 @@ SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .gemini/agents/architect.md
 # Architect Subagent
 **Role**: Technical Spec & TDD Implementation Planning  
-Produce Gherkin `docs/specs/` and micro-stepped `docs/plans/` with safety harnesses. Never edit code directly.
+Produce Mermaid architecture and sequence diagrams, Gherkin `docs/specs/`, and micro-stepped `docs/plans/` with safety harnesses. Never edit code directly.
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .gemini/agents/engineer.md
@@ -1124,7 +1167,7 @@ cat << 'SDLC_EMBED_EOF' > .claude/commands/spec-architect.md
 description: Transform an approved intent.md into an unambiguous Gherkin-compliant technical specification
 ---
 
-Read the linked `docs/intent/YYYY-MM-DD-<slug>-intent.md`, draft Gherkin acceptance scenarios covering happy paths, edge cases, auth, and errors following `docs/templates/spec.template.md`, and save to `docs/specs/YYYY-MM-DD-<slug>-design.md`.
+Read the linked `docs/intent/YYYY-MM-DD-<slug>-intent.md`, author a Mermaid system architecture diagram (`flowchart`) in Section 3.1 and a Mermaid `sequenceDiagram` in Section 3.2 for complicated flows (or explicit `N/A` for single-hop CRUD), draft Gherkin acceptance scenarios covering happy paths, edge cases, auth, and errors following `docs/templates/spec.template.md`, and save to `docs/specs/YYYY-MM-DD-<slug>-design.md`.
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .claude/commands/verify.md
@@ -2122,6 +2165,11 @@ Checks:
    files touch configured `code_prefixes`, requires zero `draft` specs and at
    least one active (`approved` / `in-progress`) or newly branch-shipped YAML plan
    (historical shipped plans on `main` never authorize new code changes).
+7. Spec Mermaid diagrams (`require_spec_mermaid`, `spec_mermaid_since`): active YAML
+   specs dated on or after `spec_mermaid_since` must contain a fenced Mermaid
+   architecture diagram (`flowchart`, `graph`, `architecture-beta`, `block-beta`,
+   or C4) and either a Mermaid `sequenceDiagram` block or explicit `N/A` in the
+   Sequence Diagram section.
 
 Exit codes: 0 clean, 1 violations found.
 """
@@ -2140,6 +2188,8 @@ from typing import Any
 REPO = pathlib.Path(__file__).resolve().parent.parent
 BASE_CANDIDATES = ("origin/main", "main")
 DEFAULT_LEGACY_MAX_NUMBER = 12
+DEFAULT_REQUIRE_SPEC_MERMAID = True
+DEFAULT_SPEC_MERMAID_SINCE = "2026-12-02"
 DEFAULT_CODE_PREFIXES: tuple[str, ...] = (
     "src/",
     "app/",
@@ -2178,6 +2228,18 @@ _SHA = re.compile(r"[0-9a-f]{7,40}")
 _OPEN_BOX = re.compile(r"^\s*[-*]\s\[ \]", re.MULTILINE)
 _DONE_BOX = re.compile(r"^\s*[-*]\s\[[xX]\]", re.MULTILINE)
 _SKIP_FILENAMES = frozenset({"README.md", "00-ROADMAP.md"})
+_DATED_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2})-")
+_MERMAID_FENCE = re.compile(r"```mermaid[ \t]*\r?\n(.*?)```", re.DOTALL | re.IGNORECASE)
+_ARCH_MERMAID = re.compile(
+    r"^\s*(?:flowchart|graph|architecture-beta|block-beta|C4Context|C4Container|C4Component)\b",
+    re.MULTILINE,
+)
+_SEQ_MERMAID = re.compile(r"^\s*sequenceDiagram\b", re.MULTILINE)
+_SEQ_SECTION = re.compile(
+    r"^#{2,4}\s+[^\n]*sequence\s+diagram[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+_NA_MARKER = re.compile(r"\bN/A\b", re.IGNORECASE)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2552,6 +2614,47 @@ def check_plans_account_for_feature_map(
     return checked
 
 
+def check_spec_mermaid_diagrams(
+    artifacts: list[Artifact],
+    repo: pathlib.Path,
+    problems: list[str],
+    *,
+    require_spec_mermaid: bool = DEFAULT_REQUIRE_SPEC_MERMAID,
+    spec_mermaid_since: str = DEFAULT_SPEC_MERMAID_SINCE,
+) -> int:
+    """Require Mermaid architecture diagram + sequence diagram (or N/A) in active specs."""
+    if not require_spec_mermaid:
+        return 0
+    checked = 0
+    for art in artifacts:
+        if art.kind != "spec" or art.status in (None, "superseded"):
+            continue
+        if spec_mermaid_since:
+            date_match = _DATED_PREFIX.match(art.name)
+            if date_match and date_match.group(1) < spec_mermaid_since:
+                continue
+        checked += 1
+        text = (repo / art.rel).read_text(encoding="utf-8", errors="ignore")
+        blocks = _MERMAID_FENCE.findall(text)
+        has_arch = any(_ARCH_MERMAID.search(body) for body in blocks)
+        if not has_arch:
+            problems.append(
+                f"{art.rel}: missing required Mermaid architecture diagram block "
+                "(add a fenced `mermaid` `flowchart` or architecture diagram)."
+            )
+        has_seq = any(_SEQ_MERMAID.search(body) for body in blocks)
+        if not has_seq:
+            has_na = any(
+                _NA_MARKER.search(match.group(0)) for match in _SEQ_SECTION.finditer(text)
+            )
+            if not has_na:
+                problems.append(
+                    f"{art.rel}: missing Mermaid `sequenceDiagram` for complex flows "
+                    "(add a `sequenceDiagram` block or state `N/A` in the Sequence Diagram section)."
+                )
+    return checked
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify SDLC docs chain integrity.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
@@ -2577,6 +2680,15 @@ def main(argv: list[str] | None = None) -> int:
     guard_cfg = _load_guard_config(repo)
     legacy_max_raw = guard_cfg.get("legacy_max_number", DEFAULT_LEGACY_MAX_NUMBER)
     legacy_max_number = int(legacy_max_raw) if isinstance(legacy_max_raw, int) else DEFAULT_LEGACY_MAX_NUMBER
+    require_spec_mermaid = bool(
+        guard_cfg.get("require_spec_mermaid", DEFAULT_REQUIRE_SPEC_MERMAID)
+    )
+    spec_mermaid_since_raw = guard_cfg.get("spec_mermaid_since", DEFAULT_SPEC_MERMAID_SINCE)
+    spec_mermaid_since = (
+        str(spec_mermaid_since_raw)
+        if isinstance(spec_mermaid_since_raw, str)
+        else DEFAULT_SPEC_MERMAID_SINCE
+    )
     code_prefixes = tuple(str(p) for p in (guard_cfg.get("code_prefixes") or DEFAULT_CODE_PREFIXES))
     problems: list[str] = []
 
@@ -2587,6 +2699,13 @@ def main(argv: list[str] | None = None) -> int:
     boxes = check_plan_checkboxes(artifacts, repo, problems)
     check_finished_plans_are_stamped(artifacts, repo, problems)
     mapped = check_plans_account_for_feature_map(artifacts, repo, problems)
+    spec_diagrams = check_spec_mermaid_diagrams(
+        artifacts,
+        repo,
+        problems,
+        require_spec_mermaid=require_spec_mermaid,
+        spec_mermaid_since=spec_mermaid_since,
+    )
     code_checked = 0
     if args.require_plan_for_code:
         code_checked = check_code_changes_have_plan(
@@ -2608,7 +2727,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"docs-chain: {len(artifacts)} YAML artifacts, {citations} citations, "
         f"{commits} shipped commits, {boxes} shipped plans, {mapped} feature-map checks, "
-        f"{rules} cross-artifact rules{extra}, all consistent"
+        f"{spec_diagrams} spec diagram check(s), {rules} cross-artifact rules{extra}, all consistent"
     )
     return 0
 
@@ -3894,6 +4013,8 @@ cat << EOF > sdlc-guard.json
   ],
   "require_plan_before_code": true,
   "require_design_confirm": true,
+  "require_spec_mermaid": true,
+  "spec_mermaid_since": "",
   "legacy_max_number": -1,
   "protected_paths": [],
   "screenshot_dir": ".playwright-mcp/",
@@ -4109,7 +4230,15 @@ cat << 'SDLC_EMBED_EOF' > evals/eval-config.json
     {
       "id": "eval-spec-gherkin",
       "name": "Spec Generation with Gherkin Acceptance Criteria",
-      "required_sections": ["User Stories & Acceptance Criteria", "Architecture & Interface Contracts", "Policy, Security & Quality Constraints"]
+      "required_sections": [
+        "User Stories & Acceptance Criteria",
+        "Architecture & Interface Contracts",
+        "System Architecture Diagram",
+        "Sequence Diagram",
+        "```mermaid",
+        "sequenceDiagram",
+        "Policy, Security & Quality Constraints"
+      ]
     },
     {
       "id": "eval-tdd-plan",

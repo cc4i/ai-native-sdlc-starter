@@ -268,6 +268,100 @@ class TestCheckDocsChain(unittest.TestCase):
             res_shipped_branch.returncode, 0, res_shipped_branch.stdout + res_shipped_branch.stderr
         )
 
+    def test_spec_mermaid_diagram_gate_enforced_from_cutoff_and_configurable(self):
+        # Historical 2026-11-30 spec without Mermaid passes under default cutoff (2026-12-02)
+        self._write_valid_chain()
+        self.assertEqual(_run_check(self.repo).returncode, 0)
+
+        # Fresh repos setting spec_mermaid_since: "" fail even on 2026-11-30 Mermaid-less specs
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"require_spec_mermaid": true, "spec_mermaid_since": ""}\n',
+            encoding="utf-8",
+        )
+        res_strict = _run_check(self.repo)
+        self.assertEqual(res_strict.returncode, 1)
+        self.assertIn("architecture", res_strict.stdout.lower())
+
+        # Restore default cutoff for dated 2026-12-02 checks
+        (self.repo / "sdlc-guard.json").unlink()
+        gamma_intent = self.repo / "docs" / "intent" / "2026-12-02-gamma-intent.md"
+        gamma_spec = self.repo / "docs" / "specs" / "2026-12-02-gamma-design.md"
+        gamma_intent.write_text(
+            "---\nslug: gamma\nkind: intent\nstatus: accepted\n---\n# Gamma\n",
+            encoding="utf-8",
+        )
+
+        # 1. Missing any Mermaid block -> fail
+        gamma_spec.write_text(
+            "---\nslug: gamma\nkind: spec\nstatus: approved\n---\n# Gamma Spec\nNo diagrams\n",
+            encoding="utf-8",
+        )
+        res_none = _run_check(self.repo)
+        self.assertEqual(res_none.returncode, 1)
+        self.assertIn("mermaid", res_none.stdout.lower())
+
+        # 2. Only sequenceDiagram (no architecture flowchart/graph) -> fail on missing architecture
+        gamma_spec.write_text(
+            "---\nslug: gamma\nkind: spec\nstatus: approved\n---\n# Gamma Spec\n"
+            "```mermaid\nsequenceDiagram\n    Alice->>Bob: Hi\n```\n",
+            encoding="utf-8",
+        )
+        res_seq_only = _run_check(self.repo)
+        self.assertEqual(res_seq_only.returncode, 1)
+        self.assertIn("architecture", res_seq_only.stdout.lower())
+
+        # 3. Only flowchart LR (no sequenceDiagram and no N/A in Sequence Diagram section) -> fail
+        gamma_spec.write_text(
+            "---\nslug: gamma\nkind: spec\nstatus: approved\n---\n# Gamma Spec\n"
+            "```mermaid\nflowchart LR\n    A --> B\n```\n",
+            encoding="utf-8",
+        )
+        res_arch_only = _run_check(self.repo)
+        self.assertEqual(res_arch_only.returncode, 1)
+        self.assertIn("sequencediagram", res_arch_only.stdout.lower())
+
+        # 4. Flowchart + explicit N/A inside Sequence Diagram section -> pass
+        gamma_spec.write_text(
+            "---\nslug: gamma\nkind: spec\nstatus: approved\n---\n# Gamma Spec\n"
+            "### 3.1 System Architecture Diagram (Mermaid)\n"
+            "```mermaid\nflowchart LR\n    A --> B\n```\n"
+            "### 3.2 Sequence Diagram for Complex Flows (Mermaid)\n"
+            "N/A: single-hop flow covered by Section 3.1\n",
+            encoding="utf-8",
+        )
+        res_na = _run_check(self.repo)
+        self.assertEqual(res_na.returncode, 0, res_na.stdout + res_na.stderr)
+
+        # 5. Flowchart + sequenceDiagram -> pass
+        gamma_spec.write_text(
+            "---\nslug: gamma\nkind: spec\nstatus: approved\n---\n# Gamma Spec\n"
+            "```mermaid\nflowchart LR\n    A --> B\n```\n"
+            "```mermaid\nsequenceDiagram\n    A->>B: Call\n```\n",
+            encoding="utf-8",
+        )
+        res_both = _run_check(self.repo)
+        self.assertEqual(res_both.returncode, 0, res_both.stdout + res_both.stderr)
+
+        # 6. Superseded spec dated 2026-12-02 without Mermaid -> pass
+        gamma_spec.write_text(
+            "---\nslug: gamma\nkind: spec\nstatus: superseded\n---\n# Old Gamma\n",
+            encoding="utf-8",
+        )
+        res_superseded = _run_check(self.repo)
+        self.assertEqual(res_superseded.returncode, 0, res_superseded.stdout + res_superseded.stderr)
+
+        # 7. Opt-out via require_spec_mermaid: false -> pass on Mermaid-less 2026-12-02 spec
+        gamma_spec.write_text(
+            "---\nslug: gamma\nkind: spec\nstatus: approved\n---\n# Gamma Spec\nNo diagrams\n",
+            encoding="utf-8",
+        )
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"require_spec_mermaid": false}\n',
+            encoding="utf-8",
+        )
+        res_opt_out = _run_check(self.repo)
+        self.assertEqual(res_opt_out.returncode, 0, res_opt_out.stdout + res_opt_out.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

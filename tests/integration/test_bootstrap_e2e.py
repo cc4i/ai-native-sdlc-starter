@@ -95,7 +95,21 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertFalse(guard_cfg.get("enable_live_receipt_gate"))
             self.assertEqual(guard_cfg.get("legacy_max_number"), -1)
             self.assertTrue(guard_cfg.get("require_plan_before_code"))
+            self.assertTrue(guard_cfg.get("require_spec_mermaid"))
+            self.assertEqual(guard_cfg.get("spec_mermaid_since"), "")
             self.assertIn("app/", guard_cfg.get("code_prefixes", []))
+
+            spec_tpl = (target / "docs" / "templates" / "spec.template.md").read_text(
+                encoding="utf-8"
+            )
+            for token in (
+                "System Architecture Diagram",
+                "flowchart",
+                "Sequence Diagram",
+                "sequenceDiagram",
+            ):
+                self.assertIn(token, spec_tpl)
+            self.assertNotIn("\u2014", spec_tpl)
 
             # Git hooks must be auto-activated after bootstrap git init
             hooks_path = _run(["git", "config", "--get", "core.hooksPath"], target)
@@ -131,6 +145,23 @@ class TestBootstrapE2E(unittest.TestCase):
 
             eval_res = _run(["make", "eval"], target)
             self.assertEqual(eval_res.returncode, 0, eval_res.stdout + eval_res.stderr)
+
+            # Option B check_docs_chain.py must fail on a new spec missing Mermaid diagrams
+            bad_spec = target / "docs" / "specs" / "2026-12-02-missing-mermaid-design.md"
+            try:
+                bad_spec.write_text(
+                    "---\nslug: missing-mermaid\nkind: spec\nstatus: draft\n---\n# Bad Spec\n",
+                    encoding="utf-8",
+                )
+                chk_mermaid = _run(["python3", "scripts/check_docs_chain.py"], target)
+                self.assertEqual(
+                    chk_mermaid.returncode,
+                    1,
+                    "Expected check_docs_chain.py to reject spec without Mermaid diagrams",
+                )
+            finally:
+                if bad_spec.exists():
+                    bad_spec.unlink()
 
             # Active pre-commit hook must block committing unplanned src/ code on a feature branch
             _run(["git", "checkout", "-b", "feat/unplanned"], target)
