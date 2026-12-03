@@ -1,7 +1,8 @@
 ---
 slug: unify-agent-surfaces
 kind: plan
-status: in-progress
+status: shipped
+shipped: 56a547c
 parent: docs/specs/2026-12-03-unify-agent-surfaces-design.md
 ---
 
@@ -10,7 +11,7 @@ parent: docs/specs/2026-12-03-unify-agent-surfaces-design.md
 **Linked Spec**: [`docs/specs/2026-12-03-unify-agent-surfaces-design.md`](../specs/2026-12-03-unify-agent-surfaces-design.md)  
 **Author**: Architect / Engineer Agent  
 **Date**: 2026-12-03  
-**Status**: In Progress  
+**Status**: Completed  
 
 ---
 
@@ -134,7 +135,7 @@ parent: docs/specs/2026-12-03-unify-agent-surfaces-design.md
 ### Execution Group 7: Full Verification, Commit & Ship Stamp
 - [x] **Step 7.1**: `make verify`, `make eval`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `uv run python -m src.cli review-pr --base main`.
 - [x] **Step 7.2**: Run stateless `verifier` subagent pass (bounded max 2). Apply fixes.
-- [ ] **Step 7.3**: Commit with explicit paths (`git add -- <paths>`), stamp plan `status: shipped` + `shipped: <sha>`, regenerate `docs/INDEX.md`, commit stamp. Push / PR only on maintainer request.
+- [x] **Step 7.3**: Commit with explicit paths (`git add -- <paths>`), stamp plan `status: shipped` + `shipped: <sha>`, regenerate `docs/INDEX.md`, commit stamp. Push / PR only on maintainer request.
 
 ---
 
@@ -154,11 +155,11 @@ parent: docs/specs/2026-12-03-unify-agent-surfaces-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Command**: `make verify` exits 0 (includes `agent_surfaces.py check`).
-- [ ] **Eval**: `make eval` exits 0.
-- [ ] **Sync**: `cmp -s bootstrap.sh scripts/bootstrap.sh` and `bash -n bootstrap.sh` exit 0.
-- [ ] **Unit Tests**: `tests/unit/test_agent_surfaces.py` and `tests/unit/test_bootstrap_embed_parity.py` new and passing; updated unit tests passing.
-- [ ] **Integration Tests**: new e2e scenarios 5.1–5.4, 6.1–6.4, 7.1–7.6 passing.
-- [ ] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits 0.
-- [ ] **Legacy scan**: `git ls-files | xargs grep -l -E '\.gemini/|GEMINI\.md|CODEX\.md|\.cursorrules|copilot-instructions|\.claude/commands|Gemini CLI'` returns only allowlisted paths.
-- [ ] **Zero Anti-Shortcuts**: No `TODO`, `FIXME`, or stubbed implementations.
+- [x] **Command**: `make verify` exits 0 (includes `agent_surfaces.py check`).
+- [x] **Eval**: `make eval` exits 0.
+- [x] **Sync**: `cmp -s bootstrap.sh scripts/bootstrap.sh` and `bash -n bootstrap.sh` exit 0.
+- [x] **Unit Tests**: `tests/unit/test_agent_surfaces.py` and `tests/unit/test_bootstrap_embed_parity.py` new and passing; updated unit tests passing.
+- [x] **Integration Tests**: new e2e scenarios 5.1–5.4, 6.1–6.4, 7.1–7.6 passing.
+- [x] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits 0.
+- [x] **Legacy scan**: `git ls-files | xargs grep -l -E '\.gemini/|GEMINI\.md|CODEX\.md|\.cursorrules|copilot-instructions|\.claude/commands|Gemini CLI'` returns only allowlisted paths.
+- [x] **Zero Anti-Shortcuts**: No `TODO`, `FIXME`, or stubbed implementations.

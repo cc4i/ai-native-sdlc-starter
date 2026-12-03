@@ -604,4 +604,5 @@ Audit result that triggered this amendment: tidy-layout repos updated from the p
 
 - **Spec Gate Verdict**: Pass 1 (stateless `adversarial-review`, 2026-12-03): 2 Blocker, 7 Important, 4 Nit, all `PROPOSE FIX` applied in this revision (`.gitignore` symlink whitelist; Stage 3/4 hook attribution; rule 8 legacy-token scan with allowlist; enumerated live references; migration class table; matrix column-scoped parsing; parity set and substitution values; `check-control-bands.py` marked manual; check wired into `verify.sh`; guard branch wording; hook token; Codex read-only mapping; README exemption). Not run by reviewer: live tool loading of each location, Windows symlink behavior.
 - **Sign-off**: [x] Maintainer approval on 2026-12-03 ("approve + numbered": numbered wizard rows added in §3.11 / Scenario 7.2b)
+- **Amendments sign-off**: [x] Maintainer approved implementation amendments (§3.3 hook cwd, §3.9 pristine upgrade / text rewrites / deselected-tool pruning / manifest baseline, §3.11 plugin test seam, §3.12 update cleanup) by requesting PR and merge on 2026-12-03
 - **Ready for Stage 3 (Build)**: `docs/plans/2026-12-03-unify-agent-surfaces-plan.md`
