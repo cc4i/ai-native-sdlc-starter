@@ -1,7 +1,8 @@
 ---
 slug: bounded-validation-loops
 kind: plan
-status: in-progress
+status: shipped
+shipped: d444c40
 parent: docs/specs/2026-12-03-bounded-validation-loops-design.md
 ---
 
@@ -10,7 +11,7 @@ parent: docs/specs/2026-12-03-bounded-validation-loops-design.md
 **Linked Spec**: [`docs/specs/2026-12-03-bounded-validation-loops-design.md`](../specs/2026-12-03-bounded-validation-loops-design.md)  
 **Author**: Architect / Engineer Agent  
 **Date**: 2026-12-03  
-**Status**: In Progress  
+**Status**: Completed  
 
 ---
 
@@ -80,7 +81,7 @@ parent: docs/specs/2026-12-03-bounded-validation-loops-design.md
 
 ### Execution Group 5: Verification, Commits, Shipped Stamp & Open PR
 - [x] **Step 5.1**: Run hygiene check, `make verify`, `make eval`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, and `uv run python -m src.cli review-pr --base main`.
-- [ ] **Step 5.2**: Commit implementation explicitly, stamp this plan `status: shipped` with `shipped: <sha>`, update `docs/FEATURE-MAP.md` & `docs/INDEX.md`, verify green, commit stamp, push branch, and open PR with CI green.
+- [x] **Step 5.2**: Commit implementation explicitly, stamp this plan `status: shipped` with `shipped: <sha>`, update `docs/FEATURE-MAP.md` & `docs/INDEX.md`, verify green, commit stamp, push branch, and open PR with CI green.
 
 ---
 
@@ -97,8 +98,8 @@ parent: docs/specs/2026-12-03-bounded-validation-loops-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Sync**: `cmp -s bootstrap.sh scripts/bootstrap.sh` and `bash -n bootstrap.sh` exit 0.
-- [ ] **Verify**: `make verify` exits code 0 (`ruff check .`, docs chain, index, directive checks, boundaries, feature map, full pytest suite).
-- [ ] **Eval**: `make eval` exits code 0 (`5/5` evals, SHA-256 lock, reference + mutant graders).
-- [ ] **PR Review Gate**: `uv run python -m src.cli review-pr --base main` reports `Verdict: PASS`.
-- [ ] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits code 0.
+- [x] **Sync**: `cmp -s bootstrap.sh scripts/bootstrap.sh` and `bash -n bootstrap.sh` exit 0.
+- [x] **Verify**: `make verify` exits code 0 (`ruff check .`, docs chain, index, directive checks, boundaries, feature map, full pytest suite).
+- [x] **Eval**: `make eval` exits code 0 (`5/5` evals, SHA-256 lock, reference + mutant graders).
+- [x] **PR Review Gate**: `uv run python -m src.cli review-pr --base main` reports `Verdict: PASS`.
+- [x] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits code 0.
