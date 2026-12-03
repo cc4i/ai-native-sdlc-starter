@@ -56,4 +56,4 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 |---|---|---|---|
 | [2026-12-03-unify-agent-surfaces-intent.md](intent/2026-12-03-unify-agent-surfaces-intent.md) | intent | accepted | - |
 | [2026-12-03-unify-agent-surfaces-design.md](specs/2026-12-03-unify-agent-surfaces-design.md) | spec | approved | - |
-| [2026-12-03-unify-agent-surfaces-plan.md](plans/2026-12-03-unify-agent-surfaces-plan.md) | plan | draft | - |
+| [2026-12-03-unify-agent-surfaces-plan.md](plans/2026-12-03-unify-agent-surfaces-plan.md) | plan | in-progress | - |

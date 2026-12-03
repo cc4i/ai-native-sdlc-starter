@@ -71,7 +71,7 @@ def _write_minimal_eval_fixture(repo: Path, script_dir: Path) -> None:
     manifest = {
         "schema_version": 1,
         "datasets": [{"path": "evals/eval-config.json", "sha256": sha, "split": "core"}],
-        "anti_contamination": {"scan_dirs": [".gemini/skills"], "forbidden_tokens": []},
+        "anti_contamination": {"scan_dirs": [".agents/skills"], "forbidden_tokens": []},
         "saturation": {"results_file": "evals/last-results.json", "threshold_pass_rate": 1.0, "min_consecutive_runs": 3, "fail_on_saturated": False},
         "grader_validation": {
             "module": "evals/run_evals.py",
@@ -97,7 +97,7 @@ class TestDualLayoutResolution(unittest.TestCase):
                 cfg_dir = repo / ".sdlc" if layout == "tidy" else repo
                 cfg_dir.mkdir(parents=True, exist_ok=True)
 
-                for rel in ("docs/intent", "docs/specs", "docs/plans", "docs/reviews", "docs/templates", ".gemini/skills", ".gemini/agents", ".agents/skills", "src"):
+                for rel in ("docs/intent", "docs/specs", "docs/plans", "docs/reviews", "docs/templates", ".agents/skills", ".agents/agents", "src"):
                     (repo / rel).mkdir(parents=True, exist_ok=True)
                 (repo / "AGENTS.md").write_text("# Agents\nKeep backups under `.sdlc/.backup/`.\n", encoding="utf-8")
                 (repo / "README.md").write_text("# Demo\nSee `docs/FEATURE-MAP.md`.\n", encoding="utf-8")
@@ -246,7 +246,7 @@ class TestDualLayoutResolution(unittest.TestCase):
                 script_dir = repo / ".sdlc" / "scripts" if layout == "tidy" else repo / "scripts"
                 cfg_dir = repo / ".sdlc" if layout == "tidy" else repo
                 cfg_dir.mkdir(parents=True, exist_ok=True)
-                for rel in ("docs/intent", "docs/specs", "docs/plans", "docs/reviews", "docs/templates", "evals", ".agents/skills", ".gemini/skills", ".gemini/agents", ".githooks"):
+                for rel in ("docs/intent", "docs/specs", "docs/plans", "docs/reviews", "docs/templates", "evals", ".agents/skills", ".agents/agents", ".githooks"):
                     (repo / rel).mkdir(parents=True, exist_ok=True)
                 (repo / "docs" / "templates" / "intent.template.md").write_text(
                     "---\nslug: [feature-slug]\nkind: intent\nstatus: proposed\n---\n# Intent: [Short Feature / Improvement Title]\nDate: [YYYY-MM-DD]\n",

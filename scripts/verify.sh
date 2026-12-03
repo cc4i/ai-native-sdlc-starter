@@ -50,6 +50,9 @@ fi
 if [ -f "${SDLC_SCRIPTS_DIR}/check_agents_md.py" ]; then
     python3 "${SDLC_SCRIPTS_DIR}/check_agents_md.py"
 fi
+if [ -f "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" check
+fi
 if [ -f "${SDLC_SCRIPTS_DIR}/check_boundaries.py" ] && { [ -f "./.sdlc/boundaries.json" ] || [ -f "./boundaries.json" ]; }; then
     python3 "${SDLC_SCRIPTS_DIR}/check_boundaries.py" --check
 fi

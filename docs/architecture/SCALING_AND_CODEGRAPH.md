@@ -54,12 +54,12 @@ curl -fsSL https://raw.githubusercontent.com/colbymchenry/codegraph/main/install
 npm i -g @colbymchenry/codegraph
 ```
 
-### Step 2: Wire Up Your AI Agents (Antigravity, Gemini, Claude Code, Cursor)
+### Step 2: Wire Up Your AI Agents (Antigravity, Claude Code, Cursor)
 In a fresh terminal, auto-configure the MCP server into your local agent environments:
 ```bash
 codegraph install
 ```
-This automatically registers the CodeGraph MCP server into **Antigravity IDE**, **Gemini CLI**, **Claude Code**, and **Cursor**.
+This automatically registers the CodeGraph MCP server into **Antigravity IDE**, **Claude Code**, and **Cursor**.
 
 ### Step 3: Initialize Your Project Index
 In your project root:

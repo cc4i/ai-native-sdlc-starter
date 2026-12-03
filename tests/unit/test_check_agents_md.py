@@ -30,10 +30,12 @@ class TestCheckAgentsMd(unittest.TestCase):
             '[tool.mypy]\npython_version = "3.14"\n',
             encoding="utf-8",
         )
-        for name in ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "DSH.md", "CODEX.md", "README.md"):
+        for name in ("AGENTS.md", "README.md"):
             (self.repo / name).write_text(
                 f"# {name}\nUses Python 3.14 and `src/app.py`.\n", encoding="utf-8"
             )
+        (self.repo / "CLAUDE.md").write_text("@AGENTS.md\n\n# Claude notes\n", encoding="utf-8")
+        (self.repo / "DSH.md").write_text("# DSH\nRead AGENTS.md first.\n", encoding="utf-8")
         _git(
             self.repo,
             "add",
@@ -41,9 +43,7 @@ class TestCheckAgentsMd(unittest.TestCase):
             "pyproject.toml",
             "AGENTS.md",
             "CLAUDE.md",
-            "GEMINI.md",
             "DSH.md",
-            "CODEX.md",
             "README.md",
         )
         _git(self.repo, "commit", "-m", "init")
@@ -93,6 +93,12 @@ class TestCheckAgentsMd(unittest.TestCase):
         res = self._run("--word-ceiling", "50")
         self.assertEqual(res.returncode, 1)
         self.assertIn("ceiling", res.stdout)
+
+    def test_adapter_directive_must_reference_agents_md(self):
+        (self.repo / "DSH.md").write_text("# DSH\nOwn rules duplicated here.\n", encoding="utf-8")
+        res = self._run()
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("DSH.md: must reference AGENTS.md", res.stdout)
 
 
 if __name__ == "__main__":

@@ -40,7 +40,7 @@ status: approved
 Given the branch is checked out
 When `python3 scripts/agent_surfaces.py check` runs
 Then it exits 0
-And none of `.gemini/`, `GEMINI.md`, `CODEX.md`, `.cursorrules`, `.cursor/`, `.github/copilot-instructions.md`, root `hooks.json`, `.claude/commands/` exist
+And none of `.gemini/`, `GEMINI.md`, `CODEX.md`, `.cursorrules`, `.cursor/rules/sdlc.mdc`, `.github/copilot-instructions.md`, root `hooks.json`, `.claude/commands/` exist (other `.cursor/` files such as `.cursor/mcp.json` stay allowed)
 And no git-tracked file outside the §3.8 rule 8 allowlist contains a legacy token (`.gemini/`, `GEMINI.md`, `CODEX.md`, `.cursorrules`, `copilot-instructions`, `.claude/commands`, `Gemini CLI`)
 ```
 
@@ -421,14 +421,14 @@ sequenceDiagram
 
 ### 3.7 Deletions (live repo and generated projects)
 
-`.gemini/` (entire), `GEMINI.md`, `CODEX.md`, `.cursorrules`, `.cursor/` (entire), `.github/copilot-instructions.md`, root `hooks.json`, `.claude/commands/` (entire), `.claude/agents/verifier.md` (moved to `.agents/agents/verifier.md`), `.agents/skills` symlink (replaced by real directory).
+`.gemini/` (entire), `GEMINI.md`, `CODEX.md`, `.cursorrules`, `.cursor/rules/sdlc.mdc` (and the then-empty `.cursor/`; user-owned `.cursor/*` files stay allowed), `.github/copilot-instructions.md`, root `hooks.json`, `.claude/commands/` (entire), `.claude/agents/verifier.md` (moved to `.agents/agents/verifier.md`), `.agents/skills` symlink (replaced by real directory).
 
 ### 3.8 Consistency Script Contract: `scripts/agent_surfaces.py`
 
 - `python3 scripts/agent_surfaces.py sync [--root DIR] [--tools codex,copilot]`: regenerate `.claude/skills` and `.claude/agents` symlinks; regenerate `.codex/agents/*.toml` if `.codex/agents/` exists or `codex` requested; regenerate `.github/agents/*.agent.md` if that directory exists or `copilot` requested; delete generated adapter files whose canonical subagent no longer exists. Exit 0.
 - `python3 scripts/agent_surfaces.py check [--root DIR]`: read-only. Exit 1 with one line per violation for:
   1. Any forbidden legacy surface from §3.7 present.
-  2. `.claude/skills` / `.claude/agents` missing, not symlinks to `../.agents/skills` / `../.agents/agents`, or (inside a git work tree) not tracked per `git ls-files`.
+  2. `.claude/skills` / `.claude/agents` missing, not symlinks to `../.agents/skills` / `../.agents/agents`, or (inside a git work tree) ignored per `git check-ignore --no-index` (works before the first commit, catching the `.gitignore` trailing-slash trap).
   3. Skill `SKILL.md` missing, front matter `name` ≠ directory, or empty `description`.
   4. Subagent missing `name` (≠ file stem), `description`, `tools`, or `readonly`.
   5. Present adapters (`.codex/agents/`, `.github/agents/`) differ byte-for-byte from what `sync` would produce.

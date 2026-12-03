@@ -16,7 +16,7 @@ class TestReadmeCleanliness(unittest.TestCase):
             "README.md should not contain a redundant ASCII file directory tree block.",
         )
         self.assertNotIn(
-            "├── GEMINI.md",
+            "├── AGENTS.md",
             self.readme_content,
             "ASCII directory tree should be removed from README.md.",
         )

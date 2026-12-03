@@ -1,7 +1,7 @@
 ---
 slug: unify-agent-surfaces
 kind: plan
-status: draft
+status: in-progress
 parent: docs/specs/2026-12-03-unify-agent-surfaces-design.md
 ---
 
@@ -10,7 +10,7 @@ parent: docs/specs/2026-12-03-unify-agent-surfaces-design.md
 **Linked Spec**: [`docs/specs/2026-12-03-unify-agent-surfaces-design.md`](../specs/2026-12-03-unify-agent-surfaces-design.md)  
 **Author**: Architect / Engineer Agent  
 **Date**: 2026-12-03  
-**Status**: Draft  
+**Status**: In Progress  
 
 ---
 
@@ -93,27 +93,27 @@ parent: docs/specs/2026-12-03-unify-agent-surfaces-design.md
 ## 3. Micro-Stepped Execution Groups
 
 ### Execution Group 1: Consistency Script (TDD)
-- [ ] **Step 1.1 (Red)**: Create `tests/unit/test_agent_surfaces.py` using `tempfile.TemporaryDirectory()` fixture repos. Cases: each rule 1–8 passing and failing (Scenarios 1.1–1.3, 2.1–2.4, 3.1–3.2, 4.1); `sync` creates symlinks, generates TOML (incl. `sandbox_mode = "read-only"` for `readonly: true`) and `.agent.md` (mapped tools), removes orphaned generated files, is idempotent; `check` is read-only (fixture mtime/hash unchanged); adapters checked only when their directory exists; rule 8 skipped with `not run` outside a git work tree; rule 8 allowlist honored. Run `uv run pytest tests/unit/test_agent_surfaces.py` → fails (module missing).
-- [ ] **Step 1.2 (Green)**: Implement `scripts/agent_surfaces.py` (argparse `sync|check`, `--root`, `--tools`; one violation per line; exit 1 on any violation). Tests pass.
-- [ ] **Step 1.3 (Refactor)**: `uv run ruff check scripts/agent_surfaces.py tests/unit/test_agent_surfaces.py`; `uv run ruff format`.
+- [x] **Step 1.1 (Red)**: Create `tests/unit/test_agent_surfaces.py` using `tempfile.TemporaryDirectory()` fixture repos. Cases: each rule 1–8 passing and failing (Scenarios 1.1–1.3, 2.1–2.4, 3.1–3.2, 4.1); `sync` creates symlinks, generates TOML (incl. `sandbox_mode = "read-only"` for `readonly: true`) and `.agent.md` (mapped tools), removes orphaned generated files, is idempotent; `check` is read-only (fixture mtime/hash unchanged); adapters checked only when their directory exists; rule 8 skipped with `not run` outside a git work tree; rule 8 allowlist honored. Run `uv run pytest tests/unit/test_agent_surfaces.py` → fails (module missing).
+- [x] **Step 1.2 (Green)**: Implement `scripts/agent_surfaces.py` (argparse `sync|check`, `--root`, `--tools`; one violation per line; exit 1 on any violation). Tests pass.
+- [x] **Step 1.3 (Refactor)**: `uv run ruff check scripts/agent_surfaces.py tests/unit/test_agent_surfaces.py`; `uv run ruff format`.
 
 ### Execution Group 2: Canonical Layout in This Repository
-- [ ] **Step 2.1**: `git rm .agents/skills` (symlink); `git mv .gemini/skills .agents/skills`.
-- [ ] **Step 2.2**: Edit skills: merge command text into `intent-capture` (scaffold via `scripts/new-intent.sh`, grill loop max 3 questions/turn, incident template), `spec-architect`, `verifier-loop`, `drift-report`; create `plan-author` and `pr-review`. Every `SKILL.md` front matter `name` = directory.
-- [ ] **Step 2.3**: Create `.agents/agents/*.md` with front matter (`product-owner`: Read, Grep, Glob, Write, Edit / false; `architect`: + Bash / false; `engineer`: + Bash / false; `verifier`: Read, Grep, Glob, Bash / true). `verifier` body = `.claude/agents/verifier.md` + auditor's anti-shortcut hunt list. `git rm` `.gemini/agents/`, `.claude/agents/verifier.md`.
-- [ ] **Step 2.4**: `git mv .gemini/hooks.json .agents/hooks.json`; `git rm hooks.json GEMINI.md CODEX.md .cursorrules .cursor/rules/sdlc.mdc .github/copilot-instructions.md .claude/commands/*`.
-- [ ] **Step 2.5**: Rewrite `AGENTS.md` (spec §3.5 matrix verbatim, §3.6 table, §3.10 overlay, CodeGraph section from former `GEMINI.md`, slash mapping `/grill-me`,`/new-intent`→`/intent-capture`, `/verify`→`/verifier-loop`, `/review-pr`→`/pr-review`, symlink note `git config core.symlinks true`). Rewrite `CLAUDE.md` and `DSH.md` as thin adapters.
-- [ ] **Step 2.6**: Update `.gitignore`; run `python3 scripts/agent_surfaces.py sync --tools codex,copilot`; `git add` explicit paths incl. symlinks; confirm `git ls-files -s .claude/skills .claude/agents` shows mode `120000`.
-- [ ] **Step 2.7 (Verify)**: `python3 scripts/agent_surfaces.py check` exits 0 except rule 8 hits in files fixed by Groups 3–4 (recorded list).
+- [x] **Step 2.1**: `git rm .agents/skills` (symlink); `git mv .gemini/skills .agents/skills`.
+- [x] **Step 2.2**: Edit skills: merge command text into `intent-capture` (scaffold via `scripts/new-intent.sh`, grill loop max 3 questions/turn, incident template), `spec-architect`, `verifier-loop`, `drift-report`; create `plan-author` and `pr-review`. Every `SKILL.md` front matter `name` = directory.
+- [x] **Step 2.3**: Create `.agents/agents/*.md` with front matter (`product-owner`: Read, Grep, Glob, Write, Edit / false; `architect`: + Bash / false; `engineer`: + Bash / false; `verifier`: Read, Grep, Glob, Bash / true). `verifier` body = `.claude/agents/verifier.md` + auditor's anti-shortcut hunt list. `git rm` `.gemini/agents/`, `.claude/agents/verifier.md`.
+- [x] **Step 2.4**: `git mv .gemini/hooks.json .agents/hooks.json`; `git rm hooks.json GEMINI.md CODEX.md .cursorrules .cursor/rules/sdlc.mdc .github/copilot-instructions.md .claude/commands/*`.
+- [x] **Step 2.5**: Rewrite `AGENTS.md` (spec §3.5 matrix verbatim, §3.6 table, §3.10 overlay, CodeGraph section from former `GEMINI.md`, slash mapping `/grill-me`,`/new-intent`→`/intent-capture`, `/verify`→`/verifier-loop`, `/review-pr`→`/pr-review`, symlink note `git config core.symlinks true`). Rewrite `CLAUDE.md` and `DSH.md` as thin adapters.
+- [x] **Step 2.6**: Update `.gitignore`; run `python3 scripts/agent_surfaces.py sync --tools codex,copilot`; `git add` explicit paths incl. symlinks; confirm `git ls-files -s .claude/skills .claude/agents` shows mode `120000`.
+- [x] **Step 2.7 (Verify)**: `python3 scripts/agent_surfaces.py check` exits 0 except rule 8 hits in files fixed by Groups 3–4 (recorded list).
 
 ### Execution Group 3: Checks, Tests, CI, Evals (TDD)
-- [ ] **Step 3.1 (Red)**: Update `tests/unit/test_multi_tool_directives.py`, `test_growth_detector.py`, `test_check_agents_md.py`, `test_readme_cleanliness.py`, `test_sdlc_layout_resolution.py` to the new layout. Run → failures in `check_agents_md.py`, `check-artifacts.sh` expectations.
-- [ ] **Step 3.2 (Green)**: Modify `scripts/check_agents_md.py`, `scripts/check-artifacts.sh`, `scripts/verify.sh` (wire `agent_surfaces.py check`), `Makefile`, `evals/run_evals.py`, `evals/manifest.json`, `evals/README.md`, both workflows. Run `make eval`; if the integrity lock changes, run `python3 scripts/audit_eval_integrity.py --repo . --update-manifest`.
-- [ ] **Step 3.3 (Verify)**: `uv run pytest tests/unit -q` green.
+- [x] **Step 3.1 (Red)**: Update `tests/unit/test_multi_tool_directives.py`, `test_growth_detector.py`, `test_check_agents_md.py`, `test_readme_cleanliness.py`, `test_sdlc_layout_resolution.py` to the new layout. Run → failures in `check_agents_md.py`, `check-artifacts.sh` expectations.
+- [x] **Step 3.2 (Green)**: Modify `scripts/check_agents_md.py`, `scripts/check-artifacts.sh`, `scripts/verify.sh` (wire `agent_surfaces.py check`), `Makefile`, `evals/run_evals.py`, `evals/manifest.json`, `evals/README.md`, both workflows. Run `make eval`; if the integrity lock changes, run `python3 scripts/audit_eval_integrity.py --repo . --update-manifest`.
+- [x] **Step 3.3 (Verify)**: `uv run pytest tests/unit -q` green.
 
 ### Execution Group 4: Live Docs & Companion Registry
-- [ ] **Step 4.1**: Update `README.md`, `ONBOARDING.md`, `REVIEW.md`, `docs/references/{lessons,companion-plugins,operational-recipes}.md`, `docs/specs/README.md`, `docs/plans/README.md`, `docs/architecture/SCALING_AND_CODEGRAPH.md`, `docs/FEATURE-MAP.md` (spec §3.10 tables verbatim in registry).
-- [ ] **Step 4.2 (Verify)**: `python3 scripts/agent_surfaces.py check` exits 0 (rule 8 clean); `python3 scripts/check_feature_map.py` exits 0.
+- [x] **Step 4.1**: Update `README.md`, `ONBOARDING.md`, `REVIEW.md`, `docs/references/{lessons,companion-plugins,operational-recipes}.md`, `docs/specs/README.md`, `docs/plans/README.md`, `docs/architecture/SCALING_AND_CODEGRAPH.md`, `docs/FEATURE-MAP.md` (spec §3.10 tables verbatim in registry).
+- [x] **Step 4.2 (Verify)**: `python3 scripts/agent_surfaces.py check` exits 0 (rule 8 clean); `python3 scripts/check_feature_map.py` exits 0.
 
 ### Execution Group 5: Bootstrap Generation, Updater Migration & Parity (TDD)
 - [ ] **Step 5.1 (Red)**: Create `tests/unit/test_bootstrap_embed_parity.py`; extend `tests/integration/test_bootstrap_e2e.py` with Scenarios 5.1 (`--tools=all`), 5.2 (default), 5.3 (legacy fixture with manifest hashes + custom skill), 5.4 (modified `GEMINI.md`, with and without `--force`), and `--dry-run` no-write assertion. Run → failures.

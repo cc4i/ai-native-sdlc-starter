@@ -29,9 +29,9 @@ help:
 
 init: install-hooks
 	@echo "🚀 Initializing AI-Native SDLC project repository..."
-	@mkdir -p docs/intent docs/specs docs/plans docs/reviews docs/templates evals .gemini/skills .gemini/agents .agents/skills .claude/commands .cursor/rules scripts .githooks
+	@mkdir -p docs/intent docs/specs docs/plans docs/reviews docs/templates evals .agents/skills .agents/agents scripts .githooks
 	@chmod +x scripts/*.sh evals/*.py .githooks/* 2>/dev/null || true
-	@echo "✅ Initialization complete. Review CLAUDE.md, GEMINI.md, AGENTS.md, and DSH.md to tailor project instructions."
+	@echo "✅ Initialization complete. Review AGENTS.md (rules), then run python3 scripts/agent_surfaces.py sync."
 
 install-hooks:
 	@bash ./scripts/install-hooks.sh
