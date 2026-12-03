@@ -18,7 +18,15 @@ import re
 import subprocess
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 
 _TS_TEST_RE = re.compile(r"\.(test|spec)\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$")
 _TS_CODE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts")

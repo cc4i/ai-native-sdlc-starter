@@ -99,12 +99,22 @@ _SED_INPLACE = re.compile(r"\bsed\b[^\n;&|]*\s-i\S*(?:\s|$)")
 
 
 def _default_repo_root() -> Path:
-    return Path(__file__).resolve().parent.parent
+    script_dir = Path(__file__).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+def _resolve_guard_config(repo_root: Path) -> Path:
+    tidy = repo_root / ".sdlc" / "guard.json"
+    if tidy.is_file():
+        return tidy
+    return repo_root / "sdlc-guard.json"
 
 
 def load_config(repo_root: Path) -> dict[str, Any]:
     cfg = dict(DEFAULT_CONFIG)
-    cfg_path = repo_root / "sdlc-guard.json"
+    cfg_path = _resolve_guard_config(repo_root)
     if cfg_path.is_file():
         try:
             loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -346,7 +356,9 @@ def _shell_write_code_targets(
 def _run_gate_script(
     repo_root: Path, script_rel: str, extra_args: list[str] | None = None, timeout: int = 10
 ) -> tuple[int, str]:
-    script = repo_root / script_rel
+    script = repo_root / ".sdlc" / script_rel if script_rel.startswith("scripts/") else repo_root / script_rel
+    if not script.is_file():
+        script = repo_root / script_rel
     if not script.is_file():
         return 0, ""
     cmd = [sys.executable, str(script), *(extra_args or [])]

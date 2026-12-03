@@ -23,7 +23,15 @@ import re
 import subprocess
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 BASE_CANDIDATES = ("origin/main", "main")
 
 _NOT_SURFACE = re.compile(
@@ -52,7 +60,9 @@ class Trigger:
 
 
 def load_surface_config(repo: pathlib.Path) -> tuple[str, list[Trigger]]:
-    cfg_path = repo / "sdlc-surface.json"
+    cfg_path = repo / ".sdlc" / "surface.json"
+    if not cfg_path.is_file():
+        cfg_path = repo / "sdlc-surface.json"
     if not cfg_path.is_file():
         return "docs/FEATURE-MAP.md", []
     data = json.loads(cfg_path.read_text(encoding="utf-8"))

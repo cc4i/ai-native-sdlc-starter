@@ -23,7 +23,15 @@ import pathlib
 import sys
 from typing import Any
 
-REPO_DEFAULT = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO_DEFAULT = _resolve_repo_root(__file__)
 SKIP_DIRS = frozenset({".git", ".venv", ".uv_cache", "__pycache__", "node_modules", ".pytest_cache"})
 
 

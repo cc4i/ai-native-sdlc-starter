@@ -22,7 +22,15 @@ import subprocess
 import sys
 import tomllib
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 DEFAULT_WORD_CEILING = 2500
 
 PRIMARY_DIRECTIVES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "DSH.md", "CODEX.md")
@@ -53,6 +61,7 @@ _NOT_A_PATH = re.compile(
     | ^docs/intent/00X-
     | ^docs/reviews/00X-
     | ^docs/intent/000-   # only validated if repo has it; real files resolve
+    | ^\.sdlc/\.backup/   # gitignored updater snapshots created lazily
     """,
     re.X,
 )

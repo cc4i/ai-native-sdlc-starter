@@ -44,7 +44,15 @@ import subprocess
 import sys
 from typing import Any
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 BASE_CANDIDATES = ("origin/main", "main")
 DEFAULT_LEGACY_MAX_NUMBER = 12
 DEFAULT_REQUIRE_SPEC_MERMAID = True
@@ -113,7 +121,9 @@ class Artifact:
 
 
 def _load_guard_config(repo: pathlib.Path) -> dict[str, Any]:
-    cfg_path = repo / "sdlc-guard.json"
+    cfg_path = repo / ".sdlc" / "guard.json"
+    if not cfg_path.is_file():
+        cfg_path = repo / "sdlc-guard.json"
     if not cfg_path.is_file():
         return {}
     try:

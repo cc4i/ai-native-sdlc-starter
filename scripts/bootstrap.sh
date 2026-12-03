@@ -2,25 +2,31 @@
 # ==============================================================================
 # AI-Native SDLC Standalone Bootstrap Script (Multi-Agent Edition)
 # ==============================================================================
-# This script initializes ANY new or existing repository with the AI-Native SDLC
-# architecture (Tiers 1-2 by default; Tier 3 via opt-in flags) WITHOUT needing
-# to clone this starter repository.
+# Initializes a new or existing repository with the tidy AI-Native SDLC layout
+# (.sdlc/ + 5 visible root files), or safely updates an existing repository
+# via --update WITHOUT needing to clone this starter repository.
 #
 # Usage:
 #   bash bootstrap.sh [target-directory] [options]
 #   curl -fsSL https://raw.githubusercontent.com/cc4i/ai-native-sdlc-starter/main/bootstrap.sh | bash -s -- [target-directory] [options]
 #
 # Options:
-#   --name=<name>          Project name (default: directory name)
+#   --name=<name>          Project name (default: directory basename)
 #   --stack=<stack>        Tech stack: python | typescript | go | rust | generic
+#   --tools=<list|all>     Optional directives: codex,dsh,cursor,copilot,all (antigravity,claude always on)
 #   --with-live-gate       Enable Tier 3 cryptographic live verification receipt gate
 #   --with-eval-integrity  Enable Tier 3 eval SHA-256 lock, anti-contamination & grader validation
 #   --no-git               Skip git init
-#   --force                Overwrite existing configuration files
+#   --update               Safely update managed SDLC files in an existing repository
+#   --dry-run              Preview --update classification and JSON advisories with zero writes
+#   --interactive          Prompt [y/N/d] on locally modified managed files during --update
+#   --force                Overwrite existing files (in --update: forces managed files only after backup)
 #   --help, -h             Show help message
 # ==============================================================================
 
 set -euo pipefail
+
+BOOTSTRAP_VERSION="2.0.0"
 
 BOLD="\033[1m"
 GREEN="\033[0;32m"
@@ -33,15 +39,41 @@ RESET="\033[0m"
 TARGET_DIR=""
 PROJECT_NAME=""
 STACK=""
+TOOLS_ARG=""
+TOOLS_EXPLICIT=false
+STACK_EXPLICIT=false
+NAME_EXPLICIT=false
+LIVE_EXPLICIT=false
+EVAL_EXPLICIT=false
 INIT_GIT=true
 FORCE=false
 WITH_LIVE_GATE=false
 WITH_EVAL_INTEGRITY=false
+UPDATE_MODE=false
+DRY_RUN=false
+INTERACTIVE=false
+
+LAYOUT="tidy"
+HAS_ANTIGRAVITY=true
+HAS_CLAUDE=true
+HAS_CODEX=false
+HAS_DSH=false
+HAS_CURSOR=false
+HAS_COPILOT=false
+TOOLS_CSV="antigravity,claude"
+
+STAGING_DIR=""
+cleanup_staging() {
+    if [ -n "${STAGING_DIR}" ] && [ -d "${STAGING_DIR}" ]; then
+        rm -rf "${STAGING_DIR}"
+    fi
+}
+trap cleanup_staging EXIT
 
 print_banner() {
     echo -e "${CYAN}${BOLD}"
     echo "================================================================================"
-    echo "  🚀 AI-Native SDLC Project Bootstrapper (Multi-Agent Edition)"
+    echo "  🚀 AI-Native SDLC Project Bootstrapper (Multi-Agent Edition v${BOOTSTRAP_VERSION})"
     echo "================================================================================"
     echo -e "${RESET}"
 }
@@ -54,22 +86,106 @@ usage() {
     echo "Usage: ${script_name} <target-directory> [options]"
     echo ""
     echo "Arguments:"
-    echo "  <target-directory>     Path to new or existing project folder (e.g. ./my-app)"
+    echo "  <target-directory>     Path to new or existing project folder (defaults to '.' with --update)"
     echo ""
     echo "Options:"
     echo "  --name=<name>          Project name (default: directory basename)"
     echo "  --stack=<stack>        Tech stack: python | typescript | go | rust | generic"
+    echo "  --tools=<list|all>     Optional directives: codex,dsh,cursor,copilot,all (antigravity,claude always enabled)"
     echo "  --with-live-gate       Enable Tier 3 cryptographic live verification receipt gate"
     echo "  --with-eval-integrity  Enable Tier 3 eval SHA-256 lock & grader meta-validation"
     echo "  --no-git               Do not initialize a Git repository"
-    echo "  --force                Overwrite existing configuration files"
+    echo "  --update               Safely update an existing SDLC-managed repository"
+    echo "  --dry-run              Preview --update actions and JSON key advisories without writing"
+    echo "  --interactive          Prompt [y/N/d] on locally modified managed files during --update"
+    echo "  --force                Overwrite existing configuration files (managed files only under --update)"
     echo "  -h, --help             Show this help message"
     echo ""
     echo "Examples:"
     echo "  ${script_name} ./my-new-app --name='Billing Service' --stack=python"
-    echo "  ${script_name} ./my-ts-app --stack=typescript --with-live-gate"
-    echo "  ${script_name} ./my-ai-app --stack=python --with-live-gate --with-eval-integrity"
+    echo "  ${script_name} ./my-new-app --stack=typescript --tools=codex,cursor --with-live-gate"
+    echo "  ${script_name} ./existing-app --update --dry-run"
+    echo "  ${script_name} ./existing-app --update --interactive"
     exit "$exit_code"
+}
+
+parse_tools() {
+    local spec="$1"
+    HAS_ANTIGRAVITY=true
+    HAS_CLAUDE=true
+    HAS_CODEX=false
+    HAS_DSH=false
+    HAS_CURSOR=false
+    HAS_COPILOT=false
+
+    if [ -n "$spec" ]; then
+        local old_ifs="$IFS"
+        IFS=','
+        read -r -a raw_tokens <<< "$spec"
+        IFS="$old_ifs"
+        for raw_tok in "${raw_tokens[@]}"; do
+            local tok
+            tok="$(echo "$raw_tok" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+            if [ -z "$tok" ]; then
+                continue
+            fi
+            case "$tok" in
+                antigravity|claude)
+                    ;;
+                codex)
+                    HAS_CODEX=true
+                    ;;
+                dsh)
+                    HAS_DSH=true
+                    ;;
+                cursor)
+                    HAS_CURSOR=true
+                    ;;
+                copilot)
+                    HAS_COPILOT=true
+                    ;;
+                all)
+                    HAS_CODEX=true
+                    HAS_DSH=true
+                    HAS_CURSOR=true
+                    HAS_COPILOT=true
+                    ;;
+                *)
+                    echo -e "${RED}❌ Error: Unknown tool '$raw_tok' in --tools. Allowed: antigravity, claude, codex, dsh, cursor, copilot, all.${RESET}" >&2
+                    exit 1
+                    ;;
+            esac
+        done
+    fi
+
+    local enabled=("antigravity" "claude")
+    [ "$HAS_CODEX" = true ] && enabled+=("codex")
+    [ "$HAS_DSH" = true ] && enabled+=("dsh")
+    [ "$HAS_CURSOR" = true ] && enabled+=("cursor")
+    [ "$HAS_COPILOT" = true ] && enabled+=("copilot")
+    local joined
+    joined="$(IFS=','; echo "${enabled[*]}")"
+    TOOLS_CSV="$joined"
+}
+
+set_layout_paths() {
+    if [ "$LAYOUT" = "legacy" ]; then
+        SDLC_SCRIPTS_REL="scripts"
+        GUARD_CFG_REL="sdlc-guard.json"
+        SURFACE_CFG_REL="sdlc-surface.json"
+        BOUNDARIES_CFG_REL="boundaries.json"
+        BANDS_CFG_REL="bands.yaml"
+        LIVE_SUITES_CFG_REL="live-suites.json"
+        REVIEW_REL="REVIEW.md"
+    else
+        SDLC_SCRIPTS_REL=".sdlc/scripts"
+        GUARD_CFG_REL=".sdlc/guard.json"
+        SURFACE_CFG_REL=".sdlc/surface.json"
+        BOUNDARIES_CFG_REL=".sdlc/boundaries.json"
+        BANDS_CFG_REL=".sdlc/bands.yaml"
+        LIVE_SUITES_CFG_REL=".sdlc/live-suites.json"
+        REVIEW_REL="docs/REVIEW.md"
+    fi
 }
 
 if [ $# -eq 0 ]; then
@@ -83,18 +199,35 @@ for arg in "$@"; do
             ;;
         --name=*)
             PROJECT_NAME="${arg#*=}"
+            NAME_EXPLICIT=true
             ;;
         --stack=*)
             STACK="${arg#*=}"
+            STACK_EXPLICIT=true
+            ;;
+        --tools=*)
+            TOOLS_ARG="${arg#*=}"
+            TOOLS_EXPLICIT=true
             ;;
         --with-live-gate)
             WITH_LIVE_GATE=true
+            LIVE_EXPLICIT=true
             ;;
         --with-eval-integrity)
             WITH_EVAL_INTEGRITY=true
+            EVAL_EXPLICIT=true
             ;;
         --no-git)
             INIT_GIT=false
+            ;;
+        --update)
+            UPDATE_MODE=true
+            ;;
+        --dry-run)
+            DRY_RUN=true
+            ;;
+        --interactive)
+            INTERACTIVE=true
             ;;
         --force)
             FORCE=true
@@ -109,36 +242,158 @@ for arg in "$@"; do
     esac
 done
 
-if [ -z "$TARGET_DIR" ]; then
-    echo -e "${RED}Error: Target directory required.${RESET}" >&2
-    echo ""
-    usage 1
-fi
-
-mkdir -p "$TARGET_DIR"
-cd "$TARGET_DIR"
-TARGET_DIR_FULL="$(pwd)"
-
-# Self-overwrite protection guard
-if ([ -f "$TARGET_DIR_FULL/scripts/bootstrap.sh" ] || [ -f "$TARGET_DIR_FULL/bootstrap.sh" ]) && [ -d "$TARGET_DIR_FULL/docs" ] && [ "$FORCE" = false ]; then
-    echo -e "${RED}❌ Safety Guard: Target directory '$TARGET_DIR_FULL' is the starter repository itself.${RESET}"
-    echo "   Bootstrapping into the starter repo will overwrite repository source files."
-    echo "   Remediation: Specify a separate target directory (e.g. $(basename "$0") ./my-app) or use --force if intentional."
+if { [ "$DRY_RUN" = true ] || [ "$INTERACTIVE" = true ]; } && [ "$UPDATE_MODE" = false ]; then
+    echo -e "${RED}❌ Error: --dry-run and --interactive can only be used with --update.${RESET}" >&2
     exit 1
 fi
+
+if [ "$UPDATE_MODE" = true ] && [ "$INTERACTIVE" = true ] && [ "$FORCE" = true ]; then
+    echo -e "${RED}❌ Error: --interactive and --force cannot be combined.${RESET}" >&2
+    exit 1
+fi
+
+if [ -z "$TARGET_DIR" ]; then
+    if [ "$UPDATE_MODE" = true ]; then
+        TARGET_DIR="."
+    else
+        echo -e "${RED}Error: Target directory required.${RESET}" >&2
+        echo ""
+        usage 1
+    fi
+fi
+
+parse_tools "$TOOLS_ARG"
+
+if [ "$UPDATE_MODE" = true ]; then
+    if [ ! -d "$TARGET_DIR" ]; then
+        echo -e "${RED}Error: Target directory '$TARGET_DIR' does not exist for --update.${RESET}" >&2
+        exit 1
+    fi
+else
+    mkdir -p "$TARGET_DIR"
+fi
+
+TARGET_DIR_FULL="$(cd "$TARGET_DIR" && pwd)"
+
+# Starter repository self-overwrite protection guard
+if [ "$UPDATE_MODE" = true ]; then
+    if [ -f "$TARGET_DIR_FULL/scripts/bootstrap.sh" ] && [ -f "$TARGET_DIR_FULL/bootstrap.sh" ] && [ -d "$TARGET_DIR_FULL/docs" ]; then
+        echo -e "${RED}❌ Safety Guard: Target directory '$TARGET_DIR_FULL' is the starter repository itself.${RESET}"
+        echo "   Running --update against the starter repo itself is blocked to protect source files."
+        exit 1
+    fi
+else
+    if ([ -f "$TARGET_DIR_FULL/scripts/bootstrap.sh" ] || [ -f "$TARGET_DIR_FULL/bootstrap.sh" ]) && [ -d "$TARGET_DIR_FULL/docs" ] && [ "$FORCE" = false ]; then
+        echo -e "${RED}❌ Safety Guard: Target directory '$TARGET_DIR_FULL' is the starter repository itself.${RESET}"
+        echo "   Bootstrapping into the starter repo will overwrite repository source files."
+        echo "   Remediation: Specify a separate target directory (e.g. $(basename "$0") ./my-app) or use --force if intentional."
+        exit 1
+    fi
+fi
+
+if [ "$UPDATE_MODE" = true ]; then
+    while IFS='=' read -r k v; do
+        case "$k" in
+            LAYOUT) LAYOUT="$v" ;;
+            TOOLS_CSV) [ "$TOOLS_EXPLICIT" = false ] && TOOLS_ARG="$v" ;;
+            PROJECT_NAME) [ "$NAME_EXPLICIT" = false ] && [ -n "$v" ] && PROJECT_NAME="$v" ;;
+            STACK) [ "$STACK_EXPLICIT" = false ] && [ -n "$v" ] && STACK="$v" ;;
+            WITH_LIVE_GATE) [ "$LIVE_EXPLICIT" = false ] && [ "$v" = "true" ] && WITH_LIVE_GATE=true ;;
+            WITH_EVAL_INTEGRITY) [ "$EVAL_EXPLICIT" = false ] && [ "$v" = "true" ] && WITH_EVAL_INTEGRITY=true ;;
+        esac
+    done < <(python3 - "$TARGET_DIR_FULL" << 'PY_INSPECT'
+import json
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+manifest_path = root / ".sdlc" / "manifest.json"
+manifest = {}
+if manifest_path.is_file():
+    try:
+        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            manifest = loaded
+    except (OSError, json.JSONDecodeError):
+        manifest = {}
+
+layout = str(manifest.get("layout") or "").strip().lower()
+if layout not in ("tidy", "legacy"):
+    if (root / ".sdlc" / "guard.json").is_file() or (root / ".sdlc" / "scripts" / "agent_guard.py").is_file():
+        layout = "tidy"
+    elif (root / "sdlc-guard.json").is_file() or (root / "scripts" / "agent_guard.py").is_file() or (root / "REVIEW.md").is_file():
+        layout = "legacy"
+    else:
+        layout = "tidy"
+
+raw_tools = manifest.get("tools")
+if isinstance(raw_tools, list) and raw_tools:
+    tools_csv = ",".join(str(x) for x in raw_tools)
+else:
+    detected = ["antigravity", "claude"]
+    if (root / "CODEX.md").is_file():
+        detected.append("codex")
+    if (root / "DSH.md").is_file():
+        detected.append("dsh")
+    if (root / ".cursorrules").is_file() or (root / ".cursor" / "rules" / "sdlc.mdc").is_file():
+        detected.append("cursor")
+    if (root / ".github" / "copilot-instructions.md").is_file():
+        detected.append("copilot")
+    tools_csv = ",".join(detected)
+
+project_name = str(manifest.get("project_name") or "").strip()
+if not project_name and (root / "README.md").is_file():
+    for line in (root / "README.md").read_text(encoding="utf-8", errors="ignore").splitlines():
+        if line.startswith("# "):
+            project_name = line[2:].strip()
+            break
+
+stack = str(manifest.get("stack") or "").strip()
+if not stack and (root / "README.md").is_file():
+    m = re.search(r"Stack:\s*\*\*([A-Za-z0-9_.-]+)\*\*", (root / "README.md").read_text(encoding="utf-8", errors="ignore"))
+    if m:
+        stack = m.group(1)
+
+with_live = bool(
+    manifest.get("with_live_gate")
+    or (root / ".sdlc" / "live-suites.json").is_file()
+    or (root / "live-suites.json").is_file()
+    or (root / ".sdlc" / "scripts" / "verify_live_receipt.py").is_file()
+    or (root / "scripts" / "verify_live_receipt.py").is_file()
+)
+with_eval = bool(
+    manifest.get("with_eval_integrity")
+    or (root / "evals" / "manifest.json").is_file()
+    or (root / ".sdlc" / "scripts" / "audit_eval_integrity.py").is_file()
+    or (root / "scripts" / "audit_eval_integrity.py").is_file()
+)
+
+print(f"LAYOUT={layout}")
+print(f"TOOLS_CSV={tools_csv}")
+print(f"PROJECT_NAME={project_name}")
+print(f"STACK={stack}")
+print(f"WITH_LIVE_GATE={'true' if with_live else 'false'}")
+print(f"WITH_EVAL_INTEGRITY={'true' if with_eval else 'false'}")
+PY_INSPECT
+    )
+    parse_tools "$TOOLS_ARG"
+fi
+
+set_layout_paths
 
 if [ -z "$PROJECT_NAME" ]; then
     PROJECT_NAME="$(basename "$TARGET_DIR_FULL")"
 fi
 
 if [ -z "$STACK" ]; then
-    if [ -f "package.json" ] || [ -f "tsconfig.json" ]; then
+    if [ -f "$TARGET_DIR_FULL/package.json" ] || [ -f "$TARGET_DIR_FULL/tsconfig.json" ]; then
         STACK="typescript"
-    elif [ -f "requirements.txt" ] || [ -f "pyproject.toml" ] || [ -f "Pipfile" ]; then
+    elif [ -f "$TARGET_DIR_FULL/requirements.txt" ] || [ -f "$TARGET_DIR_FULL/pyproject.toml" ] || [ -f "$TARGET_DIR_FULL/Pipfile" ]; then
         STACK="python"
-    elif [ -f "go.mod" ]; then
+    elif [ -f "$TARGET_DIR_FULL/go.mod" ]; then
         STACK="go"
-    elif [ -f "Cargo.toml" ]; then
+    elif [ -f "$TARGET_DIR_FULL/Cargo.toml" ]; then
         STACK="rust"
     else
         STACK="generic"
@@ -147,19 +402,77 @@ fi
 
 DATE_TODAY="$(date +"%Y-%m-%d")"
 
-print_banner
-echo -e "${BOLD}Target Directory    :${RESET} ${BLUE}$TARGET_DIR_FULL${RESET}"
-echo -e "${BOLD}Project Name        :${RESET} ${GREEN}$PROJECT_NAME${RESET}"
-echo -e "${BOLD}Tech Stack          :${RESET} ${YELLOW}$STACK${RESET}"
-echo -e "${BOLD}Live Receipt Gate   :${RESET} $WITH_LIVE_GATE"
-echo -e "${BOLD}Eval Integrity Gate :${RESET} $WITH_EVAL_INTEGRITY"
-echo -e "${BOLD}Git Init            :${RESET} $INIT_GIT"
-echo ""
+apply_layout_tokens() {
+    local dest="$1"
+    python3 - "$dest" "$SDLC_SCRIPTS_REL" "$GUARD_CFG_REL" "$SURFACE_CFG_REL" "$BOUNDARIES_CFG_REL" "$BANDS_CFG_REL" "$LIVE_SUITES_CFG_REL" "$REVIEW_REL" "$PROJECT_NAME" "$STACK" "$DATE_TODAY" << 'PY_TOKENS'
+import pathlib
+import sys
+
+dest = pathlib.Path(sys.argv[1])
+replacements = {
+    "@SDLC_SCRIPTS_REL@": sys.argv[2],
+    "@GUARD_CFG_REL@": sys.argv[3],
+    "@SURFACE_CFG_REL@": sys.argv[4],
+    "@BOUNDARIES_CFG_REL@": sys.argv[5],
+    "@BANDS_CFG_REL@": sys.argv[6],
+    "@LIVE_SUITES_CFG_REL@": sys.argv[7],
+    "@REVIEW_REL@": sys.argv[8],
+    "@PROJECT_NAME@": sys.argv[9],
+    "@STACK@": sys.argv[10],
+    "@DATE_TODAY@": sys.argv[11],
+}
+surface_cfg = sys.argv[4]
+live_suites_cfg = sys.argv[7]
+targets = [
+    "docs/intent/README.md",
+    "docs/specs/README.md",
+    "docs/plans/README.md",
+    "docs/plans/00-ROADMAP.md",
+    "docs/references/lessons.md",
+    "docs/FEATURE-MAP.md",
+    ".claude/agents/verifier.md",
+    ".gemini/agents/auditor.md",
+    ".claude/settings.json",
+    ".gemini/hooks.json",
+    ".claude/commands/review-pr.md",
+    ".claude/commands/new-intent.md",
+    "AGENTS.md",
+    "GEMINI.md",
+    "CLAUDE.md",
+    "DSH.md",
+    "CODEX.md",
+    surface_cfg,
+    live_suites_cfg,
+    "Makefile",
+    ".github/workflows/artifact-integrity.yml",
+    "README.md",
+]
+for rel in targets:
+    p = dest / rel
+    if not p.is_file():
+        continue
+    text = p.read_text(encoding="utf-8")
+    updated = text
+    for token, val in replacements.items():
+        if token in updated:
+            updated = updated.replace(token, val)
+    if updated != text:
+        p.write_text(updated, encoding="utf-8")
+PY_TOKENS
+}
+
+emit_sdlc_tree() {
+    local dest="$1"
+    local EMIT_FORCE="$2"
+    local EMIT_QUIET="${3:-false}"
+    mkdir -p "$dest"
+    (
+        cd "$dest"
 
 # ------------------------------------------------------------------------------
 # 1. Directory Structure Creation (Tiers 1-2 Default)
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}📁 (1/7) Creating AI-Native SDLC directory hierarchy...${RESET}"
+if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}📁 (1/7) Creating AI-Native SDLC directory hierarchy...${RESET}"; fi
 mkdir -p \
     docs/intent \
     docs/specs \
@@ -168,11 +481,11 @@ mkdir -p \
     docs/templates \
     docs/references \
     evals \
-    scripts \
+    .sdlc \
+    "${SDLC_SCRIPTS_REL}" \
     .githooks \
     .claude/commands \
     .claude/agents \
-    .cursor/rules \
     .gemini/skills/intent-capture \
     .gemini/skills/spec-architect \
     .gemini/skills/secure-api-design \
@@ -185,7 +498,7 @@ mkdir -p \
 # ------------------------------------------------------------------------------
 # 2. Write YAML-Front-Matter Templates & References (Tiers 1-2)
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}📝 (2/7) Writing lifecycle Markdown templates and references...${RESET}"
+if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}📝 (2/7) Writing lifecycle Markdown templates and references...${RESET}"; fi
 cat << 'SDLC_EMBED_EOF' > docs/templates/intent.template.md
 ---
 slug: [feature-slug]
@@ -582,7 +895,7 @@ This directory houses all Stage 3 implementation plans and release roadmaps.
 1. **Plan Before Code**: Never implement non-trivial code changes without an approved plan in `docs/plans/`.
 2. **Hard Pause Before Implementation**: A newly written plan stops at `status: draft` until the user explicitly approves it (`status: approved`) and it is promoted to `status: in-progress`. Never write code in the same turn that drafts the plan.
 3. **Micro-Stepped Tasks**: Break work into small, atomic execution groups with explicit `Red -> Green -> Refactor` TDD steps.
-4. **Traceability & YAML Front Matter**: Every new plan carries YAML front matter (`slug`, `kind: plan`, `status`, `parent`) pointing to a valid `docs/specs/` file. `scripts/check_docs_chain.py` enforces the status state machine (`draft -> approved -> in-progress -> shipped` with reachable `shipped: <sha>`).
+4. **Traceability & YAML Front Matter**: Every new plan carries YAML front matter (`slug`, `kind: plan`, `status`, `parent`) pointing to a valid `docs/specs/` file. `@SDLC_SCRIPTS_REL@/check_docs_chain.py` enforces the status state machine (`draft -> approved -> in-progress -> shipped` with reachable `shipped: <sha>`).
 5. **Spec-Amendment-on-Removal**: Removing, renaming, or retiring an existing user-facing feature, CLI command, API endpoint, or invariant requires amending the parent spec first (marking the retired behavior with `status: superseded` or explicit removal criteria) before executing the deletion plan.
 6. **Dropped-Task Idiom**: When a planned task is intentionally skipped after approval, never silently delete it or leave it unchecked on a `shipped` plan. Mark it `- [x] <Task> - DROPPED: <reason>` so `check_docs_chain.py` sees the accounting trail.
 7. **Feature-Map Accounting**: Once `docs/FEATURE-MAP.md` exists, every new `shipped` plan must account for it explicitly (either updating `docs/FEATURE-MAP.md` or noting `- [x] Update docs/FEATURE-MAP.md - N/A (<reason>)`).
@@ -603,7 +916,7 @@ Root agent directives (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `DSH.md`, `CODEX.m
 
 | Knowledge Kind | Where It Belongs |
 |---|---|
-| Must always hold, mechanically decidable | Blocking `PreToolUse` hook (`scripts/agent_guard.py`) or CI gate |
+| Must always hold, mechanically decidable | Blocking `PreToolUse` hook (`@SDLC_SCRIPTS_REL@/agent_guard.py`) or CI gate |
 | Recurring judgment or domain invariant | Skill under `.gemini/skills/` + `.agents/skills/` paired with a regression test |
 | Historical post-mortems, failure forensics, and measured timings | This file (`docs/references/lessons.md`) |
 
@@ -771,9 +1084,67 @@ def isolate_cloud_and_llm_credentials(
 Pair this with network-layer transport mocks (`httpx.MockTransport` or injected fake clients) so any accidental outbound call fails immediately rather than silently billing an account.
 SDLC_EMBED_EOF
 
+cat << 'SDLC_EMBED_EOF' > docs/references/companion-plugins.md
+# Optional Companion Plugins Registry (`docs/references/companion-plugins.md`)
+
+External plugins and CLIs listed here enhance the AI-Native SDLC workflow when installed locally, while leaving `make verify`, `make eval`, and git hooks strictly non-blocking when absent.
+
+---
+
+## 📋 Registry Schema
+
+Every registered optional companion entry specifies:
+- **Plugin ID & Repository**: Canonical name and upstream source URL.
+- **Optionality**: Explicitly non-blocking at runtime (zero hard dependency).
+- **SDLC Stage Mapping**: Which workflow stages or commands benefit.
+- **Install Commands**: Exact installation commands for supported agent harnesses.
+- **Graceful Degradation**: What works natively if the plugin is not installed.
+
+---
+
+## 🧩 Registered Companion Plugins
+
+### 1. Elephant-Goldfish Model (`egm`)
+
+- **Repository**: `https://github.com/google/elephant-goldfish-model`
+- **Optionality**: Optional companion (non-blocking when absent; zero files vendored into starter scripts)
+- **SDLC Stage Mapping**:
+  - **Stage 1 (Intent Capture)**: `/egm:egm-brainstorm` for structured multi-perspective problem interrogation before drafting `docs/intent/`
+  - **Stage 2 & 3 (Design & Plan Review)**: `/egm:egm-review` and `/egm:egm-resolve` for stateless Goldfish comprehension, architectural alternatives challenge, and finding triage before Hard Confirm gates
+  - **Stage 6 (Post-Ship Hygiene)**: `/egm:egm-drift-report` to audit checked-in specs against implementation drift
+- **Install Commands**:
+  - **Antigravity**:
+    ```bash
+    agy plugin install https://github.com/google/elephant-goldfish-model
+    ```
+  - **Claude Code**:
+    ```bash
+    claude plugin marketplace add google/elephant-goldfish-model && claude plugin install egm@egm
+    ```
+  - **OpenAI Codex**:
+    ```bash
+    codex plugin marketplace add google/elephant-goldfish-model && codex plugin add egm@egm
+    ```
+- **Graceful Degradation**: Without `egm`, native `.gemini/skills/{intent-capture,spec-architect,adversarial-review}/`, `.gemini/agents/auditor.md`, `.claude/agents/verifier.md`, and deterministic CI/git hooks enforce the full SDLC chain independently.
+
+---
+
+### 2. CodeGraph (`codegraph`)
+
+- **Repository**: `https://github.com/colbymchenry/codegraph`
+- **Optionality**: Optional companion (automatically suggested by `verify.sh` once codebases exceed 25 files or 2,500 LOC)
+- **SDLC Stage Mapping**:
+  - **Stage 2, 3 & 5 (Impact & Blast Radius)**: Symbol-graph exploration via `.codegraph/` / `codegraph_explore` to inspect callers and cross-file dependencies before refactoring
+- **Install Command**:
+  ```bash
+  codegraph init
+  ```
+- **Graceful Degradation**: Without `.codegraph/`, agents inspect callers via targeted search (`rg` / `grep`) and standard architectural boundary gates (`check_boundaries.py`).
+SDLC_EMBED_EOF
+
 cat << 'SDLC_EMBED_EOF' > docs/intent/README.md
 # Stage 1: Intent Artifacts (`docs/intent/`)
-Houses raw problem statements & originator proto-specs with YAML front matter (`YYYY-MM-DD-<slug>-intent.md`). Use `/grill-me` or `./scripts/new-intent.sh` to scaffold.
+Houses raw problem statements & originator proto-specs with YAML front matter (`YYYY-MM-DD-<slug>-intent.md`). Use `/grill-me` or `./@SDLC_SCRIPTS_REL@/new-intent.sh` to scaffold.
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > docs/specs/README.md
@@ -783,21 +1154,22 @@ This directory houses all Stage 2 technical design and requirements specificatio
 
 ## 🎯 Rules
 1. **Direct Linkage & YAML Front Matter**: Every new spec (`YYYY-MM-DD-<slug>-design.md`) carries YAML front matter (`slug`, `kind: spec`, `status`) and links to an `accepted` intent in `docs/intent/`.
-2. **Hard Confirm for Design**: Every new design spec starts at `status: draft` and pauses for explicit human confirmation (`status: approved`). `scripts/agent_guard.py` and `scripts/check_docs_chain.py` block plan creation and code edits while any design spec sits at `status: draft`.
+2. **Hard Confirm for Design**: Every new design spec starts at `status: draft` and pauses for explicit human confirmation (`status: approved`). `@SDLC_SCRIPTS_REL@/agent_guard.py` and `@SDLC_SCRIPTS_REL@/check_docs_chain.py` block plan creation and code edits while any design spec sits at `status: draft`.
 3. **Gherkin Acceptance Criteria**: Every capability must define unambiguous `Given / When / Then` testable scenarios.
-4. **Mermaid Architecture & Sequence Diagrams**: Every new design spec must include a Mermaid architecture diagram (`flowchart`) in Section 3.1 and a Mermaid `sequenceDiagram` in Section 3.2 for complicated multi-step, async, cross-service, or branching flows (or state explicit `N/A` in Section 3.2 for trivial single-hop CRUD). `scripts/check_docs_chain.py` enforces this gate via `require_spec_mermaid` and `spec_mermaid_since` in `sdlc-guard.json`.
+4. **Mermaid Architecture & Sequence Diagrams**: Every new design spec must include a Mermaid architecture diagram (`flowchart`) in Section 3.1 and a Mermaid `sequenceDiagram` in Section 3.2 for complicated multi-step, async, cross-service, or branching flows (or state explicit `N/A` in Section 3.2 for trivial single-hop CRUD). `@SDLC_SCRIPTS_REL@/check_docs_chain.py` enforces this gate via `require_spec_mermaid` and `spec_mermaid_since` in `@GUARD_CFG_REL@`.
 5. **Institutional Skill Application**: Specs must apply corporate security, brand, and UX skills during generation.
 6. **Adversarial Spec Validation**: Run the `spec-validator` subagent (3-skeptic majority review) to detect ambiguities and holes before writing plans.
+7. **Optional Companion Plugins Convention**: Any future spec integrating an external plugin or optional CLI companion MUST register it in `docs/references/companion-plugins.md` (with install commands per agent and SDLC stage mapping), remain strictly non-blocking when absent, and surface install reminders via the standard `bootstrap.sh` completion banner and scaffolded `README.md` section rather than vendoring plugin code.
 
 ## 📄 File Naming Convention
 - `YYYY-MM-DD-<slug>-design.md` (Required for all new designs, e.g., `2026-12-01-claims-status-design.md`)
 - `NNN-feature-name.md` (Legacy grandfathered specs `000`–`012` prior to YAML front-matter adoption)
 SDLC_EMBED_EOF
 
-cat << EOF > docs/plans/00-ROADMAP.md
-# Master Product Roadmap (\`docs/plans/00-ROADMAP.md\`)
+cat << 'SDLC_EMBED_EOF' > docs/plans/00-ROADMAP.md
+# Master Product Roadmap (`docs/plans/00-ROADMAP.md`)
 
-Project: **$PROJECT_NAME**  
+Project: **@PROJECT_NAME@**  
 Active Release: **v1.0-mvp**
 
 ---
@@ -806,7 +1178,7 @@ Active Release: **v1.0-mvp**
 
 | Milestone | Linked Spec | Linked Plan | Status | Owner |
 | :--- | :--- | :--- | :--- | :--- |
-| **001: Initial Core MVP** | \`docs/specs/YYYY-MM-DD-initial-mvp-design.md\` | \`docs/plans/YYYY-MM-DD-initial-mvp-phase-1.md\` | PROPOSED | @owner |
+| **001: Initial Core MVP** | `docs/specs/YYYY-MM-DD-initial-mvp-design.md` | `docs/plans/YYYY-MM-DD-initial-mvp-phase-1.md` | PROPOSED | @owner |
 
 ---
 
@@ -814,36 +1186,37 @@ Active Release: **v1.0-mvp**
 
 - [ ] Add telemetry & observability monitoring
 - [ ] Add continuous anomaly diagnostic sidecar
-EOF
+SDLC_EMBED_EOF
 
-cat << EOF > docs/FEATURE-MAP.md
-# $PROJECT_NAME Feature Map
+cat << 'SDLC_EMBED_EOF' > docs/FEATURE-MAP.md
+# @PROJECT_NAME@ Feature Map
 
-**Verified against \`0000000\` ($DATE_TODAY).**
+**Verified against `0000000` (@DATE_TODAY@).**
 
-Living user-facing and developer-facing surface inventory for **$PROJECT_NAME**.
-\`scripts/check_feature_map.py\` enforces that branches modifying surface paths defined in \`sdlc-surface.json\` update this file (or provide a \`Feature-map: none - <reason>\` git commit trailer).
+Living user-facing and developer-facing surface inventory for **@PROJECT_NAME@**.
+`@SDLC_SCRIPTS_REL@/check_feature_map.py` enforces that branches modifying surface paths defined in `@SURFACE_CFG_REL@` update this file (or provide a `Feature-map: none - <reason>` git commit trailer).
 
 ---
 
-## 1. Developer Commands (\`Makefile\`)
+## 1. Developer Commands (`Makefile`)
 
-- \`make verify\`: Single-command verification loop (docs chain, index, directives, boundaries, feature map, lint, tests).
-- \`make eval\`: Continuous AI regression evaluation suite.
-- \`make audit\`: Artifact chain, directive, boundary, and feature-map checks.
-- \`make new-intent TITLE="..."\`: Scaffold \`docs/intent/YYYY-MM-DD-<slug>-intent.md\`.
+- `make verify`: Single-command verification loop (docs chain, index, directives, boundaries, feature map, lint, tests).
+- `make eval`: Continuous AI regression evaluation suite.
+- `make audit`: Artifact chain, directive, boundary, and feature-map checks.
+- `make update-sdlc`: Safely upgrade managed SDLC scripts and templates (`@SDLC_SCRIPTS_REL@/update-sdlc.sh`).
+- `make new-intent TITLE="..."`: Scaffold `docs/intent/YYYY-MM-DD-<slug>-intent.md`.
 
-## 2. Automation & SDLC Gates (\`scripts/\`)
+## 2. Automation & SDLC Gates (`@SDLC_SCRIPTS_REL@/`)
 
-- Dual-harness safety guard: \`scripts/agent_guard.py\` + \`sdlc-guard.json\` (\`.claude/settings.json\` & \`.gemini/hooks.json\`).
-- Docs & directive gates: \`scripts/check_docs_chain.py\`, \`scripts/generate_docs_index.py\`, \`scripts/check_agents_md.py\`.
-- Configurable Tier 2 gates: \`scripts/check_feature_map.py\`, \`scripts/mypy_ratchet.py\`, \`scripts/check_affected_tests.py\`, \`scripts/check_boundaries.py\`.
-EOF
+- Dual-harness safety guard: `@SDLC_SCRIPTS_REL@/agent_guard.py` + `@GUARD_CFG_REL@` (`.claude/settings.json` & `.gemini/hooks.json`).
+- Docs & directive gates: `@SDLC_SCRIPTS_REL@/check_docs_chain.py`, `@SDLC_SCRIPTS_REL@/generate_docs_index.py`, `@SDLC_SCRIPTS_REL@/check_agents_md.py`.
+- Configurable Tier 2 gates: `@SDLC_SCRIPTS_REL@/check_feature_map.py`, `@SDLC_SCRIPTS_REL@/mypy_ratchet.py`, `@SDLC_SCRIPTS_REL@/check_affected_tests.py`, `@SDLC_SCRIPTS_REL@/check_boundaries.py`.
+SDLC_EMBED_EOF
 
 # ------------------------------------------------------------------------------
 # 3. Write Multi-Agent Skills, Subagents & Hook Configurations
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}🧠 (3/7) Installing skills, subagents, and dual-harness safety hooks...${RESET}"
+if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}🧠 (3/7) Installing skills, subagents, and dual-harness safety hooks...${RESET}"; fi
 cat << 'SDLC_EMBED_EOF' > .gemini/skills/tdd/SKILL.md
 ---
 name: tdd
@@ -954,9 +1327,9 @@ than paraphrasing them:
 ```bash
 make verify
 make eval
-python3 scripts/check_docs_chain.py
-python3 scripts/generate_docs_index.py --check
-python3 scripts/check_agents_md.py
+python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py
+python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check
+python3 @SDLC_SCRIPTS_REL@/check_agents_md.py
 ```
 
 ## What to look for beyond green
@@ -1005,7 +1378,7 @@ cat << 'SDLC_EMBED_EOF' > .claude/settings.json
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/agent_guard.py\""
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/@SDLC_SCRIPTS_REL@/agent_guard.py\""
           }
         ]
       }
@@ -1023,7 +1396,7 @@ cat << 'SDLC_EMBED_EOF' > .gemini/hooks.json
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ./scripts/agent_guard.py",
+            "command": "python3 ./@SDLC_SCRIPTS_REL@/agent_guard.py",
             "timeout": 15
           }
         ]
@@ -1032,7 +1405,7 @@ cat << 'SDLC_EMBED_EOF' > .gemini/hooks.json
     "Stop": [
       {
         "type": "command",
-        "command": "python3 ./scripts/agent_guard.py",
+        "command": "python3 ./@SDLC_SCRIPTS_REL@/agent_guard.py",
         "timeout": 10
       }
     ]
@@ -1047,7 +1420,7 @@ cat << 'SDLC_EMBED_EOF' > .gemini/agents/auditor.md
 
 ## Guidelines
 - **Never edit, write, or commit implementation code directly.** Report objective findings with exact `file:line` evidence and command outputs.
-- Run `make verify`, `make eval`, `python3 scripts/check_docs_chain.py`, `python3 scripts/generate_docs_index.py --check`, and `python3 scripts/check_agents_md.py`.
+- Run `make verify`, `make eval`, `python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py`, `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check`, and `python3 @SDLC_SCRIPTS_REL@/check_agents_md.py`.
 - Hunt for anti-shortcuts (leftover TODOs, stub methods, disabled tests, fake mock returns, tautological assertions).
 - Apply **4 "Beyond Green" Checks**:
   1. **Test sensitivity**: Confirm a test exists that fails if the implementation change is reverted.
@@ -1180,10 +1553,10 @@ SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .claude/commands/review-pr.md
 ---
-description: Run adversarial PR review against REVIEW.md and docs/specs/
+description: Run adversarial PR review against @REVIEW_REL@ and docs/specs/
 ---
 
-Review the branch diff against `REVIEW.md` and linked `docs/specs/` / `docs/plans/`. Categorize findings into Blocker, Important, and Nit with file:line citations.
+Review the branch diff against `@REVIEW_REL@` and linked `docs/specs/` / `docs/plans/`. Categorize findings into Blocker, Important, and Nit with file:line citations.
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .claude/commands/new-intent.md
@@ -1191,18 +1564,18 @@ cat << 'SDLC_EMBED_EOF' > .claude/commands/new-intent.md
 description: Scaffold a new intent artifact in docs/intent/ from the standard template
 ---
 
-Run `./scripts/new-intent.sh "$ARGUMENTS"` to scaffold `docs/intent/YYYY-MM-DD-<slug>-intent.md`, then begin requirements grilling.
+Run `./@SDLC_SCRIPTS_REL@/new-intent.sh "$ARGUMENTS"` to scaffold `docs/intent/YYYY-MM-DD-<slug>-intent.md`, then begin requirements grilling.
 SDLC_EMBED_EOF
 
 # ------------------------------------------------------------------------------
 # 4. Write Multi-Agent Directives & Policies
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}⚙️  (4/7) Writing multi-agent directives (Stack: $STACK)...${RESET}"
+if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}⚙️  (4/7) Writing multi-agent directives (Stack: $STACK)...${RESET}"; fi
 
 cat << 'SDLC_EMBED_EOF' > AGENTS.md
 # Universal Agent Directives (AGENTS.md)
 
-System instructions and SDLC guardrails for all coding agents operating in this repository (Claude Code, Google Antigravity, DeepSeek Harness, OpenAI Codex, Cursor, GitHub Copilot).
+System instructions and SDLC guardrails for all coding agents operating in this repository.
 
 ---
 
@@ -1211,80 +1584,86 @@ System instructions and SDLC guardrails for all coding agents operating in this 
 1. **Artifact Chain & Hard Pause Before Code**:
    - Every new artifact uses `YYYY-MM-DD-<slug>-<kind>.md` with YAML front matter under `docs/intent/`, `docs/specs/`, and `docs/plans/`.
    - Design specs (`docs/specs/`) and plans (`docs/plans/`) start at `status: draft`. Pause for explicit human confirmation on the design (`status: approved`) before writing a plan, and on the plan (`status: approved` / `status: in-progress`) before editing code.
-   - `scripts/agent_guard.py` (`.claude/settings.json` and `.gemini/hooks.json`) blocks `git add -A`/`.`, `git commit -a`, `--no-verify`/`-n`, direct `main` commits/pushes, `--squash`/`--rebase` PR merges, shell writes to code paths, and code edits without a confirmed design and active YAML plan.
+   - `@SDLC_SCRIPTS_REL@/agent_guard.py` (`.claude/settings.json` and `.gemini/hooks.json`) blocks `git add -A`/`.`, `git commit -a`, `--no-verify`/`-n`, direct `main` commits/pushes, `--squash`/`--rebase` PR merges, shell writes to code paths, and code edits without a confirmed design and active YAML plan.
 2. **Strict Test-Driven Development (TDD)**:
    - Follow `.gemini/skills/tdd/SKILL.md` (Red -> Green -> Refactor, behavior-focused tests, zero mock-only assertions).
    - Never gut or skip failing tests.
 3. **Single-Command Verification**:
-   - Run `make verify` (`scripts/verify.sh`) and `make eval` (`evals/run_evals.py`) before declaring any task complete.
+   - Run `make verify` (`@SDLC_SCRIPTS_REL@/verify.sh`) and `make eval` (`evals/run_evals.py`) before declaring any task complete.
 4. **Living Surface & Knowledge Routing**:
-   - Update `docs/FEATURE-MAP.md` when surface paths in `sdlc-surface.json` change (enforced by `scripts/check_feature_map.py`).
-   - Record post-mortems and empirical lessons in `docs/references/lessons.md`; reuse hardening patterns in `docs/references/operational-recipes.md`.
-   - Never hand-edit `docs/INDEX.md`; regenerate with `python3 scripts/generate_docs_index.py`.
+   - Update `docs/FEATURE-MAP.md` when surface paths in `@SURFACE_CFG_REL@` change (enforced by `@SDLC_SCRIPTS_REL@/check_feature_map.py`).
+   - Record post-mortems and empirical lessons in `docs/references/lessons.md`; reuse hardening patterns in `docs/references/operational-recipes.md`; see optional plugins in `docs/references/companion-plugins.md`.
+   - Never hand-edit `docs/INDEX.md`; regenerate with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`.
 SDLC_EMBED_EOF
 
-cat << EOF > GEMINI.md
+cat << 'SDLC_EMBED_EOF' > GEMINI.md
 # Project Agent Directives (GEMINI.md)
 
-Project: **$PROJECT_NAME**  
-Stack: **$STACK**
+Project: **@PROJECT_NAME@**  
+Stack: **@STACK@**
 
 ---
 
 ## 🎯 Primary Directives & Workflow Loop
 
-1. **Artifact Chain & Hard Pause**: Never write non-trivial code without an approved plan in \`docs/plans/\` linked to \`docs/specs/\` and \`docs/intent/\`.
-2. **Strict TDD**: Follow \`.gemini/skills/tdd/SKILL.md\` (Red -> Green -> Refactor). Never weaken failing tests.
-3. **Single-Command Verification**: Run \`make verify\` (\`scripts/verify.sh\`) and \`make eval\` (\`evals/run_evals.py\`) before finishing.
-4. **Safety Guard**: \`.gemini/hooks.json\` invokes \`scripts/agent_guard.py\` configured via \`sdlc-guard.json\`.
-5. **Living Index & Feature Map**: Regenerate \`docs/INDEX.md\` via \`scripts/generate_docs_index.py\` and keep \`docs/FEATURE-MAP.md\` current.
+1. **Artifact Chain & Hard Pause**: Never write non-trivial code without an approved plan in `docs/plans/` linked to `docs/specs/` and `docs/intent/`.
+2. **Strict TDD**: Follow `.gemini/skills/tdd/SKILL.md` (Red -> Green -> Refactor). Never weaken failing tests.
+3. **Single-Command Verification**: Run `make verify` (`@SDLC_SCRIPTS_REL@/verify.sh`) and `make eval` (`evals/run_evals.py`) before finishing.
+4. **Safety Guard**: `.gemini/hooks.json` invokes `@SDLC_SCRIPTS_REL@/agent_guard.py` configured via `@GUARD_CFG_REL@`.
+5. **Living Index & Feature Map**: Regenerate `docs/INDEX.md` via `@SDLC_SCRIPTS_REL@/generate_docs_index.py` and keep `docs/FEATURE-MAP.md` current.
 
 ## 📋 Key Paths
 
-- \`docs/intent/\`, \`docs/specs/\`, \`docs/plans/\`, \`docs/reviews/\`, \`docs/templates/\`
-- \`docs/plans/00-ROADMAP.md\`, \`docs/FEATURE-MAP.md\`, \`docs/INDEX.md\`
-- \`docs/references/lessons.md\`, \`docs/references/operational-recipes.md\`
-- \`REVIEW.md\`, \`evals/run_evals.py\`, \`.gemini/skills/\`
-EOF
+- `docs/intent/`, `docs/specs/`, `docs/plans/`, `docs/reviews/`, `docs/templates/`
+- `docs/plans/00-ROADMAP.md`, `docs/FEATURE-MAP.md`, `docs/INDEX.md`
+- `docs/references/lessons.md`, `docs/references/operational-recipes.md`, `docs/references/companion-plugins.md`
+- `@REVIEW_REL@`, `evals/run_evals.py`, `.gemini/skills/`
+SDLC_EMBED_EOF
 
-cat << EOF > CLAUDE.md
+cat << 'SDLC_EMBED_EOF' > CLAUDE.md
 # Anthropic Claude Code Agent Directives (CLAUDE.md)
 
-Project: **$PROJECT_NAME**  
-Stack: **$STACK**
+Project: **@PROJECT_NAME@**  
+Stack: **@STACK@**
 
 ---
 
 ## 🎯 Primary Directives & Workflow Loop
 
-1. **Artifact Chain & Hard Pause**: New plans under \`docs/plans/\` start at \`status: draft\`. Wait for explicit approval before coding.
-2. **Strict TDD & Verification**: Follow \`.gemini/skills/tdd/SKILL.md\`, run \`make verify\` (\`scripts/verify.sh\`), and invoke \`.claude/agents/verifier.md\` before claiming completion.
-3. **Deterministic Hook Guard**: \`.claude/settings.json\` invokes \`scripts/agent_guard.py\` (\`sdlc-guard.json\`). Always stage explicit file paths (\`git add -- <paths>\`) and merge PRs with \`--merge\`.
-4. **Knowledge Routing**: Record post-mortems in \`docs/references/lessons.md\`; keep \`docs/FEATURE-MAP.md\` and \`docs/INDEX.md\` synchronized.
+1. **Artifact Chain & Hard Pause**: New plans under `docs/plans/` start at `status: draft`. Wait for explicit approval before coding.
+2. **Strict TDD & Verification**: Follow `.gemini/skills/tdd/SKILL.md`, run `make verify` (`@SDLC_SCRIPTS_REL@/verify.sh`), and invoke `.claude/agents/verifier.md` before claiming completion.
+3. **Deterministic Hook Guard**: `.claude/settings.json` invokes `@SDLC_SCRIPTS_REL@/agent_guard.py` (`@GUARD_CFG_REL@`). Always stage explicit file paths (`git add -- <paths>`) and merge PRs with `--merge`.
+4. **Knowledge Routing**: Record post-mortems in `docs/references/lessons.md`; keep `docs/FEATURE-MAP.md` and `docs/INDEX.md` synchronized.
 
-## ⚡ Claude Code Slash Commands (\`.claude/commands/\`)
+## ⚡ Claude Code Slash Commands (`.claude/commands/`)
 
-- \`/grill-me\`, \`/spec-architect\`, \`/verify\`, \`/review-pr\`, \`/new-intent\`
-EOF
+- `/grill-me`, `/spec-architect`, `/verify`, `/review-pr`, `/new-intent`
+SDLC_EMBED_EOF
 
+if [ "$HAS_DSH" = true ]; then
 cat << 'SDLC_EMBED_EOF' > DSH.md
 # DeepSeek Harness Directives (DSH.md)
 
 1. **Artifact Chain**: Ground all changes in `docs/intent/`, `docs/specs/`, and `docs/plans/` (with YAML front matter).
-2. **Strict TDD**: Follow `.agents/skills/tdd/SKILL.md` and run `make verify` (`scripts/verify.sh`).
+2. **Strict TDD**: Follow `.agents/skills/tdd/SKILL.md` and run `make verify` (`@SDLC_SCRIPTS_REL@/verify.sh`).
 3. **Isolation & Hygiene**: Stage explicit paths only; keep caches workspace-local (`UV_CACHE_DIR=.uv_cache`); never commit directly to `main`.
 4. **Skills**: `.agents/skills/` mirrors `.gemini/skills/`. Record post-mortems in `docs/references/lessons.md`.
 SDLC_EMBED_EOF
+fi
 
+if [ "$HAS_CODEX" = true ]; then
 cat << 'SDLC_EMBED_EOF' > CODEX.md
 # OpenAI Codex Directives (CODEX.md)
 
 1. **Spec & Plan First**: Require approved `docs/plans/` grounded in `docs/specs/` and `docs/intent/` before editing code.
 2. **Strict TDD**: Write failing tests first; never relax assertions to force green.
-3. **Verification**: Run `make verify` (`scripts/verify.sh`) and `make eval` (`evals/run_evals.py`) before completing any task.
-4. **References**: See `docs/FEATURE-MAP.md`, `docs/references/lessons.md`, and `REVIEW.md`.
+3. **Verification**: Run `make verify` (`@SDLC_SCRIPTS_REL@/verify.sh`) and `make eval` (`evals/run_evals.py`) before completing any task.
+4. **References**: See `docs/FEATURE-MAP.md`, `docs/references/lessons.md`, and `@REVIEW_REL@`.
 SDLC_EMBED_EOF
+fi
 
+if [ "$HAS_CURSOR" = true ]; then
+mkdir -p .cursor/rules
 cat << 'SDLC_EMBED_EOF' > .cursorrules
 # Cursor IDE Agent Rules (.cursorrules)
 
@@ -1306,7 +1685,9 @@ alwaysApply: true
 2. Strict TDD: Write or update behavioral tests before implementing application code.
 3. Verification: Run `make verify` before submitting a change.
 SDLC_EMBED_EOF
+fi
 
+if [ "$HAS_COPILOT" = true ]; then
 cat << 'SDLC_EMBED_EOF' > .github/copilot-instructions.md
 # GitHub Copilot Instructions (.github/copilot-instructions.md)
 
@@ -1314,8 +1695,9 @@ cat << 'SDLC_EMBED_EOF' > .github/copilot-instructions.md
 2. Practice strict TDD; never weaken failing test assertions.
 3. Run `make verify` before completion; leave zero TODO stubs or secrets.
 SDLC_EMBED_EOF
+fi
 
-cat << 'SDLC_EMBED_EOF' > REVIEW.md
+cat << 'SDLC_EMBED_EOF' > "${REVIEW_REL}"
 # Code Review Policy & Guidelines (REVIEW.md)
 
 ## 🏷️ Severity Classification Tiers
@@ -1337,8 +1719,8 @@ SDLC_EMBED_EOF
 # ------------------------------------------------------------------------------
 # 5. Install Tier 1 & Tier 2 Enforcement Scripts, Configs & Git Hooks
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}🛡️  (5/7) Installing Tier 1 & Tier 2 enforcement gates and hooks...${RESET}"
-cat << 'SDLC_EMBED_EOF' > scripts/agent_guard.py
+if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}🛡️  (5/7) Installing Tier 1 & Tier 2 enforcement gates and hooks...${RESET}"; fi
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/agent_guard.py"
 #!/usr/bin/env python3
 """Dual-harness PreToolUse & Stop SDLC Safety Guard.
 
@@ -1440,12 +1822,22 @@ _SED_INPLACE = re.compile(r"\bsed\b[^\n;&|]*\s-i\S*(?:\s|$)")
 
 
 def _default_repo_root() -> Path:
-    return Path(__file__).resolve().parent.parent
+    script_dir = Path(__file__).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+def _resolve_guard_config(repo_root: Path) -> Path:
+    tidy = repo_root / ".sdlc" / "guard.json"
+    if tidy.is_file():
+        return tidy
+    return repo_root / "sdlc-guard.json"
 
 
 def load_config(repo_root: Path) -> dict[str, Any]:
     cfg = dict(DEFAULT_CONFIG)
-    cfg_path = repo_root / "sdlc-guard.json"
+    cfg_path = _resolve_guard_config(repo_root)
     if cfg_path.is_file():
         try:
             loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -1687,7 +2079,9 @@ def _shell_write_code_targets(
 def _run_gate_script(
     repo_root: Path, script_rel: str, extra_args: list[str] | None = None, timeout: int = 10
 ) -> tuple[int, str]:
-    script = repo_root / script_rel
+    script = repo_root / ".sdlc" / script_rel if script_rel.startswith("scripts/") else repo_root / script_rel
+    if not script.is_file():
+        script = repo_root / script_rel
     if not script.is_file():
         return 0, ""
     cmd = [sys.executable, str(script), *(extra_args or [])]
@@ -2138,7 +2532,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > scripts/check_docs_chain.py
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/check_docs_chain.py"
 #!/usr/bin/env python3
 """Enforce YAML front-matter SDLC artifact chain integrity and citation validity.
 
@@ -2185,7 +2579,15 @@ import subprocess
 import sys
 from typing import Any
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 BASE_CANDIDATES = ("origin/main", "main")
 DEFAULT_LEGACY_MAX_NUMBER = 12
 DEFAULT_REQUIRE_SPEC_MERMAID = True
@@ -2254,7 +2656,9 @@ class Artifact:
 
 
 def _load_guard_config(repo: pathlib.Path) -> dict[str, Any]:
-    cfg_path = repo / "sdlc-guard.json"
+    cfg_path = repo / ".sdlc" / "guard.json"
+    if not cfg_path.is_file():
+        cfg_path = repo / "sdlc-guard.json"
     if not cfg_path.is_file():
         return {}
     try:
@@ -2735,7 +3139,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > scripts/generate_docs_index.py
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/generate_docs_index.py"
 #!/usr/bin/env python3
 """Generate `docs/INDEX.md` from YAML front matter across `docs/{intent,specs,plans,reports}`.
 
@@ -2755,7 +3159,15 @@ import collections
 import pathlib
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 ORDER = {"intent": 0, "spec": 1, "plan": 2, "report": 3}
 _SKIP_FILES = frozenset({"README.md", "00-ROADMAP.md"})
 
@@ -2868,7 +3280,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > scripts/check_agents_md.py
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/check_agents_md.py"
 #!/usr/bin/env python3
 """Verify that claims in root agent directives and README.md still hold.
 
@@ -2893,7 +3305,15 @@ import subprocess
 import sys
 import tomllib
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 DEFAULT_WORD_CEILING = 2500
 
 PRIMARY_DIRECTIVES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "DSH.md", "CODEX.md")
@@ -2924,6 +3344,7 @@ _NOT_A_PATH = re.compile(
     | ^docs/intent/00X-
     | ^docs/reviews/00X-
     | ^docs/intent/000-   # only validated if repo has it; real files resolve
+    | ^\.sdlc/\.backup/   # gitignored updater snapshots created lazily
     """,
     re.X,
 )
@@ -3082,7 +3503,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > scripts/check_feature_map.py
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/check_feature_map.py"
 #!/usr/bin/env python3
 """Config-driven feature surface gate against `docs/FEATURE-MAP.md`.
 
@@ -3108,7 +3529,15 @@ import re
 import subprocess
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 BASE_CANDIDATES = ("origin/main", "main")
 
 _NOT_SURFACE = re.compile(
@@ -3137,7 +3566,9 @@ class Trigger:
 
 
 def load_surface_config(repo: pathlib.Path) -> tuple[str, list[Trigger]]:
-    cfg_path = repo / "sdlc-surface.json"
+    cfg_path = repo / ".sdlc" / "surface.json"
+    if not cfg_path.is_file():
+        cfg_path = repo / "sdlc-surface.json"
     if not cfg_path.is_file():
         return "docs/FEATURE-MAP.md", []
     data = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -3358,7 +3789,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > scripts/mypy_ratchet.py
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/mypy_ratchet.py"
 #!/usr/bin/env python3
 """Monotonic mypy error ratchet: fail on new errors while tolerating a shrinking baseline.
 
@@ -3463,7 +3894,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > scripts/check_affected_tests.py
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/check_affected_tests.py"
 #!/usr/bin/env python3
 """AST-resolved affected test discovery and execution across Python and TypeScript workspaces.
 
@@ -3484,7 +3915,15 @@ import re
 import subprocess
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 
 _TS_TEST_RE = re.compile(r"\.(test|spec)\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$")
 _TS_CODE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts")
@@ -3733,7 +4172,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > scripts/check_boundaries.py
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/check_boundaries.py"
 #!/usr/bin/env python3
 """Config-driven Python AST architectural boundary ratchet (`boundaries.json`).
 
@@ -3755,7 +4194,15 @@ import pathlib
 import sys
 from typing import Any
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 
 
 @dataclasses.dataclass(frozen=True, order=True)
@@ -3836,14 +4283,20 @@ def scan_rule(repo: pathlib.Path, rule: dict[str, Any]) -> list[Violation]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check Python AST architectural boundaries.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
-    parser.add_argument("--config", default="boundaries.json", help="Relative path to config JSON")
+    parser.add_argument("--config", default=None, help="Relative path to config JSON")
     parser.add_argument("--check", action="store_true", help="Exit 1 on violations (default)")
     args = parser.parse_args(argv)
 
     repo = pathlib.Path(args.repo).resolve()
-    cfg_path = repo / args.config
+    if args.config:
+        config_rel = args.config
+    elif (repo / ".sdlc" / "boundaries.json").is_file():
+        config_rel = ".sdlc/boundaries.json"
+    else:
+        config_rel = "boundaries.json"
+    cfg_path = repo / config_rel
     if not cfg_path.is_file():
-        print(f"check-boundaries: {args.config} not found (skipping)")
+        print(f"check-boundaries: {config_rel} not found (skipping)")
         return 0
 
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -3879,7 +4332,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > scripts/new-intent.sh
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/new-intent.sh"
 #!/usr/bin/env bash
 # ==============================================================================
 # new-intent.sh - Scaffold a new Stage 1 Intent Markdown Artifact
@@ -3887,7 +4340,12 @@ cat << 'SDLC_EMBED_EOF' > scripts/new-intent.sh
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+else
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+fi
 cd "${ROOT_DIR}"
 
 TITLE="${1:-}"
@@ -3927,7 +4385,7 @@ sed -e "s/\[Short Feature \/ Improvement Title\]/${TITLE}/g" \
 echo "✅ Created new intent artifact: $TARGET_FILE"
 echo "👉 Next Step: Open your AI agent and brainstorm requirements using /grill-me!"
 SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > scripts/check-artifacts.sh
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/check-artifacts.sh"
 #!/usr/bin/env bash
 # ==============================================================================
 # check-artifacts.sh - Verify Artifact Chain Integrity & Traceability
@@ -3935,8 +4393,18 @@ cat << 'SDLC_EMBED_EOF' > scripts/check-artifacts.sh
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+else
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    SDLC_SCRIPTS_DIR="./scripts"
+fi
 cd "${ROOT_DIR}"
+if [ -d "./.sdlc/scripts" ]; then
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+fi
 
 echo "  - Checking directory structure..."
 
@@ -3956,15 +4424,15 @@ for dir in "${REQUIRED_DIRS[@]}"; do
 done
 
 # Strict YAML front-matter, state-machine, SHA reachability & citation checks
-if [ -f "./scripts/check_docs_chain.py" ]; then
+if [ -f "${SDLC_SCRIPTS_DIR}/check_docs_chain.py" ]; then
     echo "  - Running strict YAML docs-chain verification..."
-    python3 ./scripts/check_docs_chain.py
+    python3 "${SDLC_SCRIPTS_DIR}/check_docs_chain.py"
 fi
 
 # Check generated artifact index lockfile when present
-if [ -f "./scripts/generate_docs_index.py" ] && [ -f "${DOCS_PREFIX}INDEX.md" ]; then
+if [ -f "${SDLC_SCRIPTS_DIR}/generate_docs_index.py" ] && [ -f "${DOCS_PREFIX}INDEX.md" ]; then
     echo "  - Verifying docs/INDEX.md matches front matter..."
-    python3 ./scripts/generate_docs_index.py --check
+    python3 "${SDLC_SCRIPTS_DIR}/generate_docs_index.py" --check
 fi
 
 # Check CodeGraph knowledge index status
@@ -3995,7 +4463,7 @@ if [ "$WITH_LIVE_GATE" = true ]; then
     LIVE_GATE_JSON="true"
 fi
 
-cat << EOF > sdlc-guard.json
+cat << EOF > "${GUARD_CFG_REL}"
 {
   "code_prefixes": [
     "src/",
@@ -4007,6 +4475,7 @@ cat << EOF > sdlc-guard.json
     "cmd/",
     "pkg/",
     "services/",
+    ".sdlc/scripts/",
     "scripts/",
     "README.md",
     "AGENTS.md"
@@ -4027,7 +4496,7 @@ cat << EOF > sdlc-guard.json
 }
 EOF
 
-cat << 'SDLC_EMBED_EOF' > sdlc-surface.json
+cat << 'SDLC_EMBED_EOF' > "${SURFACE_CFG_REL}"
 {
   "map_path": "docs/FEATURE-MAP.md",
   "registry_triggers": [
@@ -4038,25 +4507,35 @@ cat << 'SDLC_EMBED_EOF' > sdlc-surface.json
   ],
   "surface_dir_triggers": [
     {
-      "path": "scripts/",
+      "path": "@SDLC_SCRIPTS_REL@/",
       "section": "2. Automation & SDLC Gates"
     }
   ]
 }
 SDLC_EMBED_EOF
 
-cat << 'SDLC_EMBED_EOF' > boundaries.json
+cat << 'SDLC_EMBED_EOF' > "${BOUNDARIES_CFG_REL}"
 {
   "rules": [],
   "allowlist": []
 }
 SDLC_EMBED_EOF
 
-cat << 'SDLC_EMBED_EOF' > scripts/verify.sh
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/verify.sh"
 #!/usr/bin/env bash
 set -euo pipefail
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+else
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    SDLC_SCRIPTS_DIR="./scripts"
+fi
 cd "${ROOT_DIR}"
+if [ -d "./.sdlc/scripts" ]; then
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+fi
 
 export UV_CACHE_DIR="${ROOT_DIR}/.uv_cache"
 
@@ -4069,28 +4548,28 @@ if [ -d ".git" ] && [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
     HOOKS_PATH=$(git config --get core.hooksPath 2>/dev/null || true)
     if [ "$HOOKS_PATH" != ".githooks" ]; then
         echo "  ❌ Git hooks are not active (core.hooksPath='${HOOKS_PATH:-unset}', expected '.githooks')."
-        echo "     Remediation: Run 'make init' or 'bash ./scripts/install-hooks.sh' to activate SDLC hooks."
+        echo "     Remediation: Run 'make init' or 'bash ${SDLC_SCRIPTS_DIR}/install-hooks.sh' to activate SDLC hooks."
         exit 1
     fi
 fi
-if [ -f "./scripts/check-artifacts.sh" ]; then
-    bash ./scripts/check-artifacts.sh
+if [ -f "${SDLC_SCRIPTS_DIR}/check-artifacts.sh" ]; then
+    bash "${SDLC_SCRIPTS_DIR}/check-artifacts.sh"
 fi
-if [ -f "./scripts/check_agents_md.py" ]; then
-    python3 ./scripts/check_agents_md.py
+if [ -f "${SDLC_SCRIPTS_DIR}/check_agents_md.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_agents_md.py"
 fi
-if [ -f "./scripts/check_boundaries.py" ] && [ -f "./boundaries.json" ]; then
-    python3 ./scripts/check_boundaries.py --check
+if [ -f "${SDLC_SCRIPTS_DIR}/check_boundaries.py" ] && { [ -f "./.sdlc/boundaries.json" ] || [ -f "./boundaries.json" ]; }; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_boundaries.py" --check
 fi
-if [ -f "./scripts/check_feature_map.py" ] && [ -f "./sdlc-surface.json" ] && [ -f "./docs/FEATURE-MAP.md" ]; then
-    python3 ./scripts/check_feature_map.py
+if [ -f "${SDLC_SCRIPTS_DIR}/check_feature_map.py" ] && { [ -f "./.sdlc/surface.json" ] || [ -f "./sdlc-surface.json" ]; } && [ -f "./docs/FEATURE-MAP.md" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_feature_map.py"
 fi
 
 echo "🧹 (2/4) Running syntax & lint checks..."
-for script in scripts/*.sh; do
+for script in .sdlc/scripts/*.sh scripts/*.sh; do
     if [ -f "$script" ]; then bash -n "$script"; fi
 done
-for pyfile in scripts/*.py evals/*.py; do
+for pyfile in .sdlc/scripts/*.py scripts/*.py evals/*.py; do
     if [ -f "$pyfile" ]; then python3 -m py_compile "$pyfile"; fi
 done
 if command -v node >/dev/null 2>&1; then
@@ -4122,10 +4601,146 @@ echo "✅ [SDLC Verify] ALL CHECKS PASSED. Ready for review."
 echo "=================================================="
 SDLC_EMBED_EOF
 
-cat << 'SDLC_EMBED_EOF' > scripts/install-hooks.sh
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/update-sdlc.sh"
+#!/usr/bin/env bash
+# ==============================================================================
+# update-sdlc.sh - Safe Repository SDLC Updater Wrapper
+# ==============================================================================
+# Invokes upstream bootstrap.sh in --update mode against the current repository.
+# Resolves both .sdlc/scripts/ (tidy layout) and scripts/ (legacy layout).
+# ==============================================================================
+
+set -euo pipefail
+
+ORIG_PWD="$(pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+else
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+fi
+
+DEFAULT_BOOTSTRAP_URL="https://raw.githubusercontent.com/cc4i/ai-native-sdlc-starter/main/bootstrap.sh"
+SOURCE_ARG=""
+PASS_ARGS=()
+TEMP_BOOTSTRAP=""
+
+cleanup() {
+    if [ -n "${TEMP_BOOTSTRAP}" ] && [ -f "${TEMP_BOOTSTRAP}" ]; then
+        rm -f "${TEMP_BOOTSTRAP}"
+    fi
+}
+trap cleanup EXIT
+
+usage() {
+    cat << EOF
+Usage: $(basename "$0") [options]
+
+Safely update SDLC scripts, templates, skills, and hooks in this repository.
+
+Options:
+  --from=<path|url>     Use a specific local bootstrap.sh file or HTTPS URL
+  --from <path|url>     Same as --from=<path|url>
+  --dry-run             Preview CREATE/UPDATE/SKIP classification and JSON advisories only
+  --interactive         Prompt [y/N/d] on locally modified managed files
+  --force               Force overwrite modified managed files after backup (never overwrites user-owned)
+  --tools=<csv|all>     Override optional directive tools (codex,dsh,cursor,copilot,all)
+  -h, --help            Show this help message
+
+Environment:
+  SDLC_BOOTSTRAP_PATH   Local bootstrap.sh override
+  SDLC_BOOTSTRAP_URL    Remote bootstrap.sh URL override
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --from=*)
+            SOURCE_ARG="${1#*=}"
+            ;;
+        --from)
+            if [ $# -lt 2 ]; then
+                echo "❌ Error: --from requires a path or URL argument." >&2
+                exit 1
+            fi
+            SOURCE_ARG="$2"
+            shift
+            ;;
+        --dry-run|--interactive|--force|--tools=*)
+            PASS_ARGS+=("$1")
+            ;;
+        *)
+            echo "❌ Error: Unknown option '$1' for update-sdlc.sh" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+    shift
+done
+
+resolve_local_path() {
+    local candidate="$1"
+    if [[ "$candidate" = /* ]]; then
+        printf '%s\n' "$candidate"
+    else
+        printf '%s/%s\n' "$ORIG_PWD" "$candidate"
+    fi
+}
+
+fetch_bootstrap_url() {
+    local url="$1"
+    if ! command -v curl >/dev/null 2>&1; then
+        echo "❌ Error: 'curl' is required to fetch $url (or pass --from /path/to/bootstrap.sh)." >&2
+        exit 1
+    fi
+    TEMP_BOOTSTRAP="$(mktemp)"
+    curl -fsSL "$url" -o "$TEMP_BOOTSTRAP"
+    printf '%s\n' "$TEMP_BOOTSTRAP"
+}
+
+BOOTSTRAP_FILE=""
+if [ -n "$SOURCE_ARG" ]; then
+    if [[ "$SOURCE_ARG" =~ ^https?:// ]]; then
+        BOOTSTRAP_FILE="$(fetch_bootstrap_url "$SOURCE_ARG")"
+    else
+        BOOTSTRAP_FILE="$(resolve_local_path "$SOURCE_ARG")"
+    fi
+elif [ -n "${SDLC_BOOTSTRAP_PATH:-}" ]; then
+    BOOTSTRAP_FILE="$(resolve_local_path "${SDLC_BOOTSTRAP_PATH}")"
+elif [ -n "${SDLC_BOOTSTRAP_URL:-}" ]; then
+    BOOTSTRAP_FILE="$(fetch_bootstrap_url "${SDLC_BOOTSTRAP_URL}")"
+elif [ -f "${ROOT_DIR}/bootstrap.sh" ]; then
+    BOOTSTRAP_FILE="${ROOT_DIR}/bootstrap.sh"
+else
+    BOOTSTRAP_FILE="$(fetch_bootstrap_url "${DEFAULT_BOOTSTRAP_URL}")"
+fi
+
+if [ ! -f "$BOOTSTRAP_FILE" ]; then
+    echo "❌ Error: bootstrap source not found at '$BOOTSTRAP_FILE'." >&2
+    exit 1
+fi
+
+cd "${ROOT_DIR}"
+if [ ${#PASS_ARGS[@]} -gt 0 ]; then
+    exec bash "$BOOTSTRAP_FILE" "$ROOT_DIR" --update "${PASS_ARGS[@]}"
+else
+    exec bash "$BOOTSTRAP_FILE" "$ROOT_DIR" --update
+fi
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/install-hooks.sh"
 #!/usr/bin/env bash
 set -euo pipefail
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+else
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+fi
 cd "${ROOT_DIR}"
 
 mkdir -p .githooks
@@ -4167,12 +4782,17 @@ if [ "$CURRENT_BRANCH" = "main" ] || [ "$CURRENT_BRANCH" = "master" ]; then
     exit 1
 fi
 
+SDLC_SCRIPTS_DIR="./scripts"
+if [ -d "./.sdlc/scripts" ]; then
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+fi
+
 # 1. Strict YAML docs-chain & staged code traceability check
 #    Requires confirmed designs (zero `status: draft` specs) and an active YAML plan
 #    whenever staged files modify any path in sdlc-guard.json `code_prefixes`.
-if [ -f "./scripts/check_docs_chain.py" ]; then
-    if ! python3 ./scripts/check_docs_chain.py --require-plan-for-code --staged; then
-        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: scripts/check_docs_chain.py --require-plan-for-code --staged failed.${RESET}"
+if [ -f "${SDLC_SCRIPTS_DIR}/check_docs_chain.py" ]; then
+    if ! python3 "${SDLC_SCRIPTS_DIR}/check_docs_chain.py" --require-plan-for-code --staged; then
+        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: ${SDLC_SCRIPTS_DIR}/check_docs_chain.py --require-plan-for-code --staged failed.${RESET}"
         exit 1
     fi
 fi
@@ -4185,8 +4805,8 @@ if command -v make >/dev/null 2>&1; then
         exit 1
     fi
 else
-    if ! bash ./scripts/verify.sh; then
-        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: scripts/verify.sh failed.${RESET}"
+    if ! bash "${SDLC_SCRIPTS_DIR}/verify.sh"; then
+        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: ${SDLC_SCRIPTS_DIR}/verify.sh failed.${RESET}"
         exit 1
     fi
 fi
@@ -4209,7 +4829,7 @@ SDLC_EMBED_EOF
 # ------------------------------------------------------------------------------
 # 6. Continuous AI Evaluation Suite & Optional Tier 3 Addons
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}🧪 (6/7) Setting up Continuous AI Evals and optional Tier 3 addons...${RESET}"
+if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}🧪 (6/7) Setting up Continuous AI Evals and optional Tier 3 addons...${RESET}"; fi
 
 cat << 'SDLC_EMBED_EOF' > evals/README.md
 # Continuous AI Evaluation Suite (`evals/`)
@@ -4316,11 +4936,13 @@ def main() -> None:
 
     manifest_file = root_dir / "evals" / "manifest.json"
     if manifest_file.is_file() and "--skip-integrity" not in sys.argv:
-        for script_rel in (
-            "scripts/audit_eval_integrity.py",
-            "scripts/validate_eval_graders.py",
+        for script_name in (
+            "audit_eval_integrity.py",
+            "validate_eval_graders.py",
         ):
-            script_path = root_dir / script_rel
+            script_path = root_dir / ".sdlc" / "scripts" / script_name
+            if not script_path.is_file():
+                script_path = root_dir / "scripts" / script_name
             if script_path.is_file():
                 res = subprocess.run(
                     [sys.executable, str(script_path), "--repo", str(root_dir)],
@@ -4343,8 +4965,8 @@ if __name__ == "__main__":
 SDLC_EMBED_EOF
 
 if [ "$WITH_LIVE_GATE" = true ]; then
-    echo -e "${CYAN}  + Installing Tier 3 opt-in cryptographic live verification receipt gate...${RESET}"
-    cat << 'SDLC_EMBED_EOF' > scripts/verify_live_receipt.py
+    if [ "${EMIT_QUIET}" != true ]; then echo -e "${CYAN}  + Installing Tier 3 opt-in cryptographic live verification receipt gate...${RESET}"; fi
+    cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/verify_live_receipt.py"
 #!/usr/bin/env python3
 """Opt-in cryptographic live verification receipt minter and verifier (schema_version: 2).
 
@@ -4378,7 +5000,15 @@ import sys
 import time
 from typing import Any
 
-REPO_DEFAULT = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO_DEFAULT = _resolve_repo_root(__file__)
 SCHEMA_VERSION = 2
 SKIP_DIRS = frozenset({".git", ".venv", ".uv_cache", "__pycache__", "node_modules", ".pytest_cache"})
 TRUTHY = frozenset({"1", "true", "yes", "on"})
@@ -4706,7 +5336,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Mint or verify cryptographic live verification receipts (schema_version: 2)."
     )
     parser.add_argument("--repo-root", default=str(REPO_DEFAULT), help="Repository root directory")
-    parser.add_argument("--config", default="live-suites.json", help="Suite config relative path")
+    parser.add_argument("--config", default=None, help="Suite config relative path")
     parser.add_argument("--mint", action="store_true", help="Run suites and mint signed receipt")
     parser.add_argument("--verify", action="store_true", help="Verify signed receipt freshness")
     parser.add_argument("--suite", default=None, help="Specific suite name for --mint")
@@ -4716,16 +5346,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(raw_argv)
 
     repo = pathlib.Path(args.repo_root).resolve()
-    cfg = _load_config(repo, args.config)
+    if args.config:
+        config_rel = args.config
+    elif (repo / ".sdlc" / "live-suites.json").is_file():
+        config_rel = ".sdlc/live-suites.json"
+    else:
+        config_rel = "live-suites.json"
+    cfg = _load_config(repo, config_rel)
     if cfg is None:
         if args.mint:
             print(
-                f"verify-live-receipt: `{args.config}` not found in {repo}. "
-                "Copy docs/templates/live-suites.template.json to live-suites.json first.",
+                f"verify-live-receipt: `{config_rel}` not found in {repo}. "
+                "Copy docs/templates/live-suites.template.json to .sdlc/live-suites.json (or live-suites.json) first.",
                 file=sys.stderr,
             )
             return 1
-        print(f"verify-live-receipt: `{args.config}` not configured (opt-in disabled).")
+        print(f"verify-live-receipt: `{config_rel}` not configured (opt-in disabled).")
         return 0
 
     if args.mint:
@@ -4736,7 +5372,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 SDLC_EMBED_EOF
-    cat << 'SDLC_EMBED_EOF' > scripts/audit_live_coverage_template.py
+    cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/audit_live_coverage_template.py"
 #!/usr/bin/env python3
 """Opt-in static live-suite coverage audit template.
 
@@ -4846,7 +5482,7 @@ SDLC_EMBED_EOF
   }
 }
 SDLC_EMBED_EOF
-    cat << 'SDLC_EMBED_EOF' > live-suites.json
+    cat << 'SDLC_EMBED_EOF' > "${LIVE_SUITES_CFG_REL}"
 {
   "schema_version": 2,
   "receipt_path": ".playwright-mcp/live-verification-receipt.json",
@@ -4854,8 +5490,8 @@ SDLC_EMBED_EOF
   "suites": {
     "live-smoke": {
       "description": "Default live smoke suite (customize with your real API/browser verification command)",
-      "command": ["python3", "scripts/check_docs_chain.py"],
-      "dependency_globs": ["scripts/*.py"],
+      "command": ["python3", "@SDLC_SCRIPTS_REL@/check_docs_chain.py"],
+      "dependency_globs": ["@SDLC_SCRIPTS_REL@/*.py"],
       "required_for_ship": true
     }
   }
@@ -4864,8 +5500,8 @@ SDLC_EMBED_EOF
 fi
 
 if [ "$WITH_EVAL_INTEGRITY" = true ]; then
-    echo -e "${CYAN}  + Installing Tier 3 opt-in eval integrity & grader meta-validation gates...${RESET}"
-    cat << 'SDLC_EMBED_EOF' > scripts/audit_eval_integrity.py
+    if [ "${EMIT_QUIET}" != true ]; then echo -e "${CYAN}  + Installing Tier 3 opt-in eval integrity & grader meta-validation gates...${RESET}"; fi
+    cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/audit_eval_integrity.py"
 #!/usr/bin/env python3
 """Opt-in AI eval dataset SHA-256 lock, anti-contamination, and saturation audit.
 
@@ -4891,7 +5527,15 @@ import pathlib
 import sys
 from typing import Any
 
-REPO_DEFAULT = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO_DEFAULT = _resolve_repo_root(__file__)
 SKIP_DIRS = frozenset({".git", ".venv", ".uv_cache", "__pycache__", "node_modules", ".pytest_cache"})
 
 
@@ -5064,7 +5708,7 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 SDLC_EMBED_EOF
-    cat << 'SDLC_EMBED_EOF' > scripts/validate_eval_graders.py
+    cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/validate_eval_graders.py"
 #!/usr/bin/env python3
 """Opt-in AI eval grader meta-validation gate (reference cases + planted-fault mutants).
 
@@ -5087,7 +5731,15 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-REPO_DEFAULT = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO_DEFAULT = _resolve_repo_root(__file__)
 
 
 def _load_grader_callable(
@@ -5234,20 +5886,23 @@ SDLC_EMBED_EOF
   }
 }
 SDLC_EMBED_EOF
-    python3 scripts/audit_eval_integrity.py --update-manifest >/dev/null
+    python3 "${SDLC_SCRIPTS_REL}/audit_eval_integrity.py" --update-manifest >/dev/null
 fi
 
-chmod +x scripts/*.sh scripts/*.py evals/*.py .githooks/* 2>/dev/null || true
+chmod +x "${SDLC_SCRIPTS_REL}"/*.sh "${SDLC_SCRIPTS_REL}"/*.py evals/*.py .githooks/* 2>/dev/null || true
 
 # ------------------------------------------------------------------------------
 # 7. Makefile, CI/CD Workflows, .gitignore, Control Bands, Index & Git Init
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}📦 (7/7) Generating Makefile, CI workflows, .gitignore, and docs/INDEX.md...${RESET}"
+if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}📦 (7/7) Generating Makefile, CI workflows, .gitignore, and docs/INDEX.md...${RESET}"; fi
 
 cat << 'SDLC_EMBED_EOF' > Makefile
 export UV_CACHE_DIR ?= $(CURDIR)/.uv_cache
+SDLC_SCRIPTS ?= @SDLC_SCRIPTS_REL@
+BOUNDARIES_CFG ?= @BOUNDARIES_CFG_REL@
+SURFACE_CFG ?= @SURFACE_CFG_REL@
 
-.PHONY: all help init install-hooks verify test lint eval format new-intent audit check-bands clean
+.PHONY: all help init install-hooks verify test lint eval format new-intent audit check-bands update-sdlc clean
 
 all: verify
 
@@ -5263,15 +5918,16 @@ help:
 	@echo "  make format        - Format codebase"
 	@echo "  make new-intent    - Scaffold new intent (make new-intent TITLE='...')"
 	@echo "  make audit         - Run docs chain, directives, boundaries, and feature-map checks"
+	@echo "  make update-sdlc   - Safely update managed SDLC files (supports ARGS='--dry-run')"
 
 init: install-hooks
 	@echo "✅ AI-Native SDLC project initialized."
 
 install-hooks:
-	@bash ./scripts/install-hooks.sh
+	@bash ./$(SDLC_SCRIPTS)/install-hooks.sh
 
 verify:
-	@bash ./scripts/verify.sh
+	@bash ./$(SDLC_SCRIPTS)/verify.sh
 
 test:
 	@echo "🧪 Running tests..."
@@ -5279,34 +5935,37 @@ test:
 	@echo "✓ All tests green."
 
 lint:
-	@bash ./scripts/check-artifacts.sh
-	@python3 ./scripts/check_agents_md.py
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
 
 eval:
 	@python3 ./evals/run_evals.py
 
 check-bands:
-	@python3 ./scripts/check-control-bands.py
+	@python3 ./$(SDLC_SCRIPTS)/check-control-bands.py
 
 format:
 	@echo "✨ Formatting codebase..."
 
 new-intent:
 	@if [ -z "$(TITLE)" ]; then echo "Usage: make new-intent TITLE='Feature Name'"; exit 1; fi
-	@bash ./scripts/new-intent.sh "$(TITLE)"
+	@bash ./$(SDLC_SCRIPTS)/new-intent.sh "$(TITLE)"
 
 audit:
-	@bash ./scripts/check-artifacts.sh
-	@python3 ./scripts/check_agents_md.py
-	@if [ -f ./scripts/check_boundaries.py ] && [ -f ./boundaries.json ]; then python3 ./scripts/check_boundaries.py --check; fi
-	@if [ -f ./scripts/check_feature_map.py ] && [ -f ./sdlc-surface.json ] && [ -f ./docs/FEATURE-MAP.md ]; then python3 ./scripts/check_feature_map.py; fi
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@if [ -f ./$(SDLC_SCRIPTS)/check_boundaries.py ] && [ -f ./$(BOUNDARIES_CFG) ]; then python3 ./$(SDLC_SCRIPTS)/check_boundaries.py --check; fi
+	@if [ -f ./$(SDLC_SCRIPTS)/check_feature_map.py ] && [ -f ./$(SURFACE_CFG) ] && [ -f ./docs/FEATURE-MAP.md ]; then python3 ./$(SDLC_SCRIPTS)/check_feature_map.py; fi
+
+update-sdlc:
+	@bash ./$(SDLC_SCRIPTS)/update-sdlc.sh $(ARGS)
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .github/workflows/ai-evals.yml
 name: Continuous AI Evals
 on:
   pull_request:
-    paths: ['GEMINI.md', 'REVIEW.md', '.gemini/**', 'docs/templates/**', 'evals/**']
+    paths: ['GEMINI.md', 'docs/REVIEW.md', 'REVIEW.md', '.gemini/**', 'docs/templates/**', 'evals/**']
   push:
     branches: [main]
   schedule:
@@ -5368,14 +6027,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - run: python3 scripts/check_docs_chain.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py
       - name: Verify Branch Source Traceability on PR
         if: github.event_name == 'pull_request'
-        run: python3 scripts/check_docs_chain.py --require-plan-for-code --base "origin/${{ github.base_ref }}"
-      - run: python3 scripts/generate_docs_index.py --check
-      - run: python3 scripts/check_agents_md.py
-      - run: python3 scripts/check_feature_map.py
-      - run: python3 scripts/check_boundaries.py --check
+        run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py --require-plan-for-code --base "origin/${{ github.base_ref }}"
+      - run: python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check
+      - run: python3 @SDLC_SCRIPTS_REL@/check_agents_md.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_feature_map.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_boundaries.py --check
       - name: Check Personal Agent Config & Home-Path Leaks
         run: |
           set -euo pipefail
@@ -5389,7 +6048,7 @@ jobs:
           fi
 SDLC_EMBED_EOF
 
-if [ ! -f ".gitignore" ] || [ "$FORCE" = true ]; then
+if [ ! -f ".gitignore" ] || [ "$EMIT_FORCE" = true ]; then
 cat << 'SDLC_EMBED_EOF' > .gitignore
 # Dependencies & Build
 node_modules/
@@ -5412,15 +6071,16 @@ __pycache__/
 !.claude/commands/
 !.claude/commands/**
 
-# Verification screenshots, receipts & scratch files
+# Verification screenshots, receipts, updater backups & scratch files
+.sdlc/.backup/
 .playwright-mcp/
 gha-creds-*.json
 mypy-output.txt
 SDLC_EMBED_EOF
 fi
 
-if [ ! -f "bands.yaml" ]; then
-cat << 'SDLC_EMBED_EOF' > bands.yaml
+if [ ! -f "${BANDS_CFG_REL}" ] || [ "$EMIT_FORCE" = true ]; then
+cat << 'SDLC_EMBED_EOF' > "${BANDS_CFG_REL}"
 version: 1.0.0
 description: Statistical control bands and telemetry guardrails
 
@@ -5433,15 +6093,24 @@ metrics:
 SDLC_EMBED_EOF
 fi
 
-cat << 'SDLC_EMBED_EOF' > scripts/check-control-bands.py
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/check-control-bands.py"
 #!/usr/bin/env python3
 import sys
 from pathlib import Path
 
 
+def _resolve_repo_root(script_file: str | Path) -> Path:
+    script_dir = Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
 def main() -> None:
-    root_dir = Path(__file__).resolve().parent.parent
-    bands_file = root_dir / "bands.yaml"
+    root_dir = _resolve_repo_root(__file__)
+    bands_file = root_dir / ".sdlc" / "bands.yaml"
+    if not bands_file.exists():
+        bands_file = root_dir / "bands.yaml"
     if not bands_file.exists():
         print("❌ Error: bands.yaml not found.")
         sys.exit(1)
@@ -5457,22 +6126,23 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 SDLC_EMBED_EOF
-chmod +x scripts/check-control-bands.py
+chmod +x "${SDLC_SCRIPTS_REL}/check-control-bands.py"
 
-if [ ! -f "README.md" ]; then
-cat << EOF > README.md
-# $PROJECT_NAME
+
+if [ ! -f "README.md" ] || [ "$EMIT_FORCE" = true ]; then
+cat << 'SDLC_EMBED_EOF' > README.md
+# @PROJECT_NAME@
 
 [![SDLC: AI-Native](https://img.shields.io/badge/SDLC-AI--Native-brightgreen.svg)](docs/plans/00-ROADMAP.md)
 
-Project: **$PROJECT_NAME**  
-Stack: **$STACK**
+Project: **@PROJECT_NAME@**  
+Stack: **@STACK@**
 
 ---
 
 ## 🚀 Quickstart & Verification Commands
 
-\`\`\`bash
+```bash
 # Run full verification loop (gates + lint + tests)
 make verify
 
@@ -5485,37 +6155,517 @@ make eval
 # Check telemetry control bands
 make check-bands
 
+# Safely update managed SDLC engine files
+make update-sdlc ARGS="--dry-run"
+
 # Scaffold new feature intent (YYYY-MM-DD-<slug>-intent.md)
 make new-intent TITLE="My Feature Name"
-\`\`\`
+```
 
 ---
 
 ## 📁 Repository Structure & Artifact Chain
 
-- \`docs/intent/\`: Originator problem statements & requirements.
-- \`docs/specs/\`: Technical specifications with Gherkin scenarios.
-- \`docs/plans/\`: Micro-stepped TDD execution plans and roadmap (\`docs/plans/00-ROADMAP.md\`).
-- \`docs/reviews/\`: PR Review audit reports.
-- \`docs/FEATURE-MAP.md\`: Living feature surface map enforced by \`scripts/check_feature_map.py\`.
-- \`docs/INDEX.md\`: Generated artifact index (\`scripts/generate_docs_index.py\`).
-- \`docs/references/lessons.md\`: Post-mortems and empirical measurements.
-- \`docs/references/operational-recipes.md\`: Hardening templates (.env parity, test-DB flock, offline CI).
-- \`sdlc-guard.json\`: Dual-harness PreToolUse safety guard configuration (\`scripts/agent_guard.py\`).
+- `docs/intent/`: Originator problem statements & requirements.
+- `docs/specs/`: Technical specifications with Gherkin scenarios.
+- `docs/plans/`: Micro-stepped TDD execution plans and roadmap (`docs/plans/00-ROADMAP.md`).
+- `docs/reviews/`: PR Review audit reports.
+- `@REVIEW_REL@`: Code review severity policy (Blocker, Important, Nit).
+- `docs/FEATURE-MAP.md`: Living feature surface map enforced by `@SDLC_SCRIPTS_REL@/check_feature_map.py`.
+- `docs/INDEX.md`: Generated artifact index (`@SDLC_SCRIPTS_REL@/generate_docs_index.py`).
+- `docs/references/lessons.md`: Post-mortems and empirical measurements.
+- `docs/references/operational-recipes.md`: Hardening templates (.env parity, test-DB flock, offline CI).
+- `docs/references/companion-plugins.md`: Optional non-blocking companion plugin integrations.
+- `@GUARD_CFG_REL@`: Dual-harness PreToolUse safety guard configuration (`@SDLC_SCRIPTS_REL@/agent_guard.py`).
+
+---
+
+## 🧩 Optional Companion Plugins (Recommended, Not Required)
+
+External companion plugins enhance Stage 1 ideation, Goldfish adversarial review, and drift detection while leaving `make verify` and `make eval` non-blocking when omitted. See `docs/references/companion-plugins.md` for full setup details:
+
+- **Elephant-Goldfish Model (`egm`)**:
+  - Antigravity: `agy plugin install https://github.com/google/elephant-goldfish-model`
+  - Claude Code: `claude plugin marketplace add google/elephant-goldfish-model && claude plugin install egm@egm`
+  - Codex: `codex plugin marketplace add google/elephant-goldfish-model && codex plugin add egm@egm`
+- **CodeGraph**: Run `codegraph init` once the repository grows beyond 25 files.
 
 ---
 
 ## 🤖 Universal Agent Directives
 
-- **DeepSeek Harness**: Directives in \`DSH.md\`, skills in \`.agents/skills/\`.
-- **Claude Code**: Directives in \`CLAUDE.md\`, hooks in \`.claude/settings.json\`, commands in \`.claude/commands/\`.
-- **Antigravity**: Directives in \`GEMINI.md\`, hooks in \`.gemini/hooks.json\`, skills in \`.gemini/skills/\`.
-- **OpenAI Codex**: Directives in \`CODEX.md\` and \`AGENTS.md\`.
-EOF
+- **Google Antigravity**: Directives in `GEMINI.md`, hooks in `.gemini/hooks.json`, skills in `.gemini/skills/`.
+- **Claude Code**: Directives in `CLAUDE.md`, hooks in `.claude/settings.json`, commands in `.claude/commands/`.
+- **Universal Contract**: Cross-agent guardrails in `AGENTS.md`.
+SDLC_EMBED_EOF
+if [ "$HAS_DSH" = true ]; then
+    echo "- **DeepSeek Harness**: Directives in \`DSH.md\`, skills in \`.agents/skills/\`." >> README.md
+fi
+if [ "$HAS_CODEX" = true ]; then
+    echo "- **OpenAI Codex**: Directives in \`CODEX.md\` and \`AGENTS.md\`." >> README.md
+fi
+if [ "$HAS_CURSOR" = true ]; then
+    echo "- **Cursor**: Rules in \`.cursorrules\` and \`.cursor/rules/sdlc.mdc\`." >> README.md
+fi
+if [ "$HAS_COPILOT" = true ]; then
+    echo "- **GitHub Copilot**: Instructions in \`.github/copilot-instructions.md\`." >> README.md
+fi
 fi
 
-# Generate initial docs/INDEX.md
-python3 scripts/generate_docs_index.py >/dev/null
+        apply_layout_tokens "$dest"
+        if [ "$WITH_EVAL_INTEGRITY" = true ] && [ -f "evals/manifest.json" ]; then
+            python3 "${SDLC_SCRIPTS_REL}/audit_eval_integrity.py" --repo "$dest" --update-manifest >/dev/null
+        fi
+    )
+}
+
+write_manifest_file() {
+    local target="$1"
+    python3 - "$target" "$LAYOUT" "$BOOTSTRAP_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" << 'PY_MANIFEST'
+import datetime as dt
+import hashlib
+import json
+import os
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1]).resolve()
+layout = sys.argv[2]
+version = sys.argv[3]
+project_name = sys.argv[4]
+stack = sys.argv[5]
+with_live = sys.argv[6] == "true"
+with_eval = sys.argv[7] == "true"
+tools = [t for t in sys.argv[8].split(",") if t]
+
+scripts_prefix = ".sdlc/scripts/" if layout == "tidy" else "scripts/"
+user_owned_set = {
+    "README.md",
+    "Makefile",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "DSH.md",
+    "CODEX.md",
+    ".cursorrules",
+    ".cursor/rules/sdlc.mdc",
+    ".github/copilot-instructions.md",
+    ".github/dependabot.yml",
+    ".gitignore",
+    ".claude/settings.json",
+    ".gemini/hooks.json",
+    "docs/REVIEW.md",
+    "REVIEW.md",
+    "docs/plans/00-ROADMAP.md",
+    "docs/FEATURE-MAP.md",
+    "docs/references/lessons.md",
+    "docs/references/operational-recipes.md",
+    ".sdlc/guard.json",
+    "sdlc-guard.json",
+    ".sdlc/surface.json",
+    "sdlc-surface.json",
+    ".sdlc/boundaries.json",
+    "boundaries.json",
+    ".sdlc/bands.yaml",
+    "bands.yaml",
+    ".sdlc/live-suites.json",
+    "live-suites.json",
+}
+
+def is_tracked_sdlc_path(rel: str) -> bool:
+    if rel in user_owned_set:
+        return True
+    if rel.startswith(scripts_prefix):
+        return True
+    for prefix in (
+        ".githooks/",
+        "docs/templates/",
+        ".gemini/skills/",
+        ".gemini/agents/",
+        ".agents/skills/",
+        ".claude/agents/",
+        ".claude/commands/",
+        ".github/workflows/",
+    ):
+        if rel.startswith(prefix):
+            return True
+    if rel in (
+        "docs/intent/README.md",
+        "docs/specs/README.md",
+        "docs/plans/README.md",
+        "docs/references/companion-plugins.md",
+        "evals/README.md",
+        "evals/run_evals.py",
+        "evals/eval-config.json",
+        "evals/manifest.json",
+    ):
+        return True
+    return False
+
+files_map = {}
+for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    dirnames[:] = sorted(d for d in dirnames if d not in {".git", ".backup", "__pycache__", ".venv", ".uv_cache"})
+    dp = pathlib.Path(dirpath)
+    # Check symlinked directory such as .agents/skills
+    for d in list(dirnames):
+        cand = dp / d
+        if cand.is_symlink():
+            rel = cand.relative_to(root).as_posix()
+            if rel == ".agents/skills":
+                files_map[rel] = {"ownership": "managed", "symlink_target": os.readlink(cand)}
+            dirnames.remove(d)
+    for fname in sorted(filenames):
+        fpath = dp / fname
+        rel = fpath.relative_to(root).as_posix()
+        if rel in {".sdlc/manifest.json", "docs/INDEX.md"}:
+            continue
+        if not is_tracked_sdlc_path(rel):
+            continue
+        ownership = "user-owned" if rel in user_owned_set else "managed"
+        if fpath.is_symlink():
+            files_map[rel] = {"ownership": ownership, "symlink_target": os.readlink(fpath)}
+        else:
+            digest = hashlib.sha256(fpath.read_bytes()).hexdigest()
+            files_map[rel] = {"sha256": digest, "ownership": ownership}
+
+manifest_dir = root / ".sdlc"
+manifest_dir.mkdir(parents=True, exist_ok=True)
+manifest = {
+    "schema_version": 1,
+    "layout": layout,
+    "bootstrap_version": version,
+    "project_name": project_name,
+    "stack": stack,
+    "with_live_gate": with_live,
+    "with_eval_integrity": with_eval,
+    "tools": tools,
+    "updated_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "files": dict(sorted(files_map.items())),
+}
+(manifest_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+PY_MANIFEST
+}
+
+run_safe_update() {
+    local staging="$1"
+    local target="$2"
+    python3 - "$staging" "$target" "$LAYOUT" "$BOOTSTRAP_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" "$DRY_RUN" "$INTERACTIVE" "$FORCE" << 'PY_UPDATE'
+import datetime as dt
+import difflib
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+
+staging = pathlib.Path(sys.argv[1]).resolve()
+target = pathlib.Path(sys.argv[2]).resolve()
+layout = sys.argv[3]
+version = sys.argv[4]
+project_name = sys.argv[5]
+stack = sys.argv[6]
+with_live = sys.argv[7] == "true"
+with_eval = sys.argv[8] == "true"
+tools = [t for t in sys.argv[9].split(",") if t]
+dry_run = sys.argv[10] == "true"
+interactive = sys.argv[11] == "true"
+force = sys.argv[12] == "true"
+
+user_owned_set = {
+    "README.md",
+    "Makefile",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "DSH.md",
+    "CODEX.md",
+    ".cursorrules",
+    ".cursor/rules/sdlc.mdc",
+    ".github/copilot-instructions.md",
+    ".github/dependabot.yml",
+    ".gitignore",
+    ".claude/settings.json",
+    ".gemini/hooks.json",
+    "docs/REVIEW.md",
+    "REVIEW.md",
+    "docs/plans/00-ROADMAP.md",
+    "docs/FEATURE-MAP.md",
+    "docs/references/lessons.md",
+    "docs/references/operational-recipes.md",
+    ".sdlc/guard.json",
+    "sdlc-guard.json",
+    ".sdlc/surface.json",
+    "sdlc-surface.json",
+    ".sdlc/boundaries.json",
+    "boundaries.json",
+    ".sdlc/bands.yaml",
+    "bands.yaml",
+    ".sdlc/live-suites.json",
+    "live-suites.json",
+}
+
+json_config_set = {
+    ".sdlc/guard.json",
+    "sdlc-guard.json",
+    ".sdlc/surface.json",
+    "sdlc-surface.json",
+    ".sdlc/boundaries.json",
+    "boundaries.json",
+    ".sdlc/live-suites.json",
+    "live-suites.json",
+}
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+def missing_json_keys(upstream: object, current: object, prefix: str = "") -> list[str]:
+    if not isinstance(upstream, dict) or not isinstance(current, dict):
+        return []
+    missing = []
+    for k in sorted(upstream.keys()):
+        dotted = f"{prefix}.{k}" if prefix else str(k)
+        if k not in current:
+            missing.append(dotted)
+        elif isinstance(upstream[k], dict) and isinstance(current[k], dict):
+            missing.extend(missing_json_keys(upstream[k], current[k], dotted))
+    return missing
+
+prev_manifest_path = target / ".sdlc" / "manifest.json"
+has_prev_manifest = prev_manifest_path.is_file()
+prev_files = {}
+if has_prev_manifest:
+    try:
+        loaded = json.loads(prev_manifest_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict) and isinstance(loaded.get("files"), dict):
+            prev_files = loaded["files"]
+    except (OSError, json.JSONDecodeError):
+        prev_files = {}
+        has_prev_manifest = False
+
+staged_files: list[tuple[str, pathlib.Path]] = []
+for dirpath, dirnames, filenames in os.walk(staging, followlinks=False):
+    dirnames[:] = sorted(d for d in dirnames if d not in {".git", "__pycache__"})
+    dp = pathlib.Path(dirpath)
+    for fname in sorted(filenames):
+        fpath = dp / fname
+        rel = fpath.relative_to(staging).as_posix()
+        if rel in {".sdlc/manifest.json", "docs/INDEX.md"}:
+            continue
+        staged_files.append((rel, fpath))
+
+skills_is_symlink = (target / ".agents" / "skills").is_symlink()
+
+tty_in = None
+if interactive:
+    try:
+        tty_in = open("/dev/tty", "r", encoding="utf-8", errors="ignore")
+    except OSError:
+        print(
+            "❌ Error: --interactive requires an interactive terminal (/dev/tty unavailable). "
+            "Use --dry-run, default --update, or --force instead.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+actions = []
+advisories = []
+if not has_prev_manifest:
+    advisories.append(
+        "[ADVISORY] No prior .sdlc/manifest.json baseline found (legacy pre-manifest repo). "
+        "Changed managed files default to WARN+SKIP; pass --interactive or --force (creates backup) to upgrade them."
+    )
+
+try:
+    for rel, src_path in staged_files:
+        # Avoid double-writing via .agents/skills symlink pointing to .gemini/skills
+        if skills_is_symlink and rel.startswith(".agents/skills/"):
+            continue
+
+        ownership = "user-owned" if rel in user_owned_set else "managed"
+        dst_path = target / rel
+        src_bytes = src_path.read_bytes()
+        src_sha = sha256_bytes(src_bytes)
+
+        if not dst_path.exists():
+            actions.append(("CREATE", rel, ownership, src_path, dst_path, src_sha))
+            continue
+
+        dst_bytes = dst_path.read_bytes()
+        dst_sha = sha256_bytes(dst_bytes)
+
+        if dst_sha == src_sha:
+            actions.append(("UNCHANGED", rel, ownership, src_path, dst_path, src_sha))
+            continue
+
+        if ownership == "user-owned":
+            actions.append(("SKIP (user-owned)", rel, ownership, src_path, dst_path, dst_sha))
+            if rel in json_config_set:
+                try:
+                    up_obj = json.loads(src_bytes.decode("utf-8"))
+                    cur_obj = json.loads(dst_bytes.decode("utf-8"))
+                    miss = missing_json_keys(up_obj, cur_obj)
+                    if miss:
+                        advisories.append(f"[ADVISORY] {rel} is missing upstream default key(s): {', '.join(miss)}")
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    advisories.append(f"[ADVISORY] {rel} could not be parsed as JSON; skipped key diff.")
+            if rel == ".gitignore":
+                text_gi = dst_bytes.decode("utf-8", errors="ignore")
+                if ".sdlc/.backup/" not in text_gi:
+                    advisories.append("[ADVISORY] .gitignore does not exclude .sdlc/.backup/ (consider adding '.sdlc/.backup/').")
+            continue
+
+        # Managed file differs on disk
+        prev_entry = prev_files.get(rel) or {}
+        baseline_sha = prev_entry.get("sha256")
+        unmodified_against_baseline = bool(has_prev_manifest and baseline_sha and baseline_sha == dst_sha)
+
+        if unmodified_against_baseline:
+            actions.append(("UPDATE", rel, ownership, src_path, dst_path, src_sha))
+        elif force:
+            actions.append(("UPDATE", rel, ownership, src_path, dst_path, src_sha))
+        elif dry_run or not interactive:
+            actions.append(("WARN+SKIP (modified)", rel, ownership, src_path, dst_path, baseline_sha or dst_sha))
+        else:
+            # Interactive [y/N/d]
+            assert tty_in is not None
+            diff_lines = list(
+                difflib.unified_diff(
+                    dst_bytes.decode("utf-8", errors="replace").splitlines(keepends=True),
+                    src_bytes.decode("utf-8", errors="replace").splitlines(keepends=True),
+                    fromfile=f"current/{rel}",
+                    tofile=f"upstream/{rel}",
+                )
+            )
+            preview = "".join(diff_lines[:60])
+            print(f"\n--- Modified managed file: {rel} ---")
+            if preview:
+                print(preview.rstrip())
+                if len(diff_lines) > 60:
+                    print(f"... ({len(diff_lines) - 60} more diff lines)")
+            while True:
+                sys.stdout.write(f"Apply upstream update to {rel} (old file backed up)? [y/N/d]: ")
+                sys.stdout.flush()
+                ans = tty_in.readline()
+                if not ans:
+                    choice = "n"
+                    break
+                choice = ans.strip().lower()
+                if choice == "d":
+                    print("".join(diff_lines).rstrip())
+                    continue
+                break
+            if choice in ("y", "yes"):
+                actions.append(("UPDATE", rel, ownership, src_path, dst_path, src_sha))
+            else:
+                actions.append(("WARN+SKIP (modified)", rel, ownership, src_path, dst_path, baseline_sha or dst_sha))
+finally:
+    if tty_in is not None:
+        tty_in.close()
+
+counts = {"CREATE": 0, "UPDATE": 0, "UNCHANGED": 0, "WARN+SKIP (modified)": 0, "SKIP (user-owned)": 0}
+for kind, rel, ownership, src_path, dst_path, _ in actions:
+    counts[kind] += 1
+    if kind != "UNCHANGED":
+        print(f"  [{kind}] {rel} ({ownership})")
+
+backup_dir = None
+timestamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
+if not dry_run:
+    eval_cfg_changed = False
+    for kind, rel, ownership, src_path, dst_path, _ in actions:
+        if kind == "CREATE":
+            dst_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_path, dst_path)
+            if rel == "evals/eval-config.json":
+                eval_cfg_changed = True
+        elif kind == "UPDATE":
+            if backup_dir is None:
+                backup_dir = target / ".sdlc" / ".backup" / timestamp
+            b_dest = backup_dir / rel
+            b_dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dst_path, b_dest)
+            dst_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_path, dst_path)
+            if rel == "evals/eval-config.json":
+                eval_cfg_changed = True
+
+    if eval_cfg_changed and (target / "evals" / "manifest.json").is_file():
+        scripts_dir = ".sdlc/scripts" if layout == "tidy" else "scripts"
+        audit_script = target / scripts_dir / "audit_eval_integrity.py"
+        if audit_script.is_file():
+            subprocess.run([sys.executable, str(audit_script), "--repo", str(target), "--update-manifest"], check=False)
+
+    new_files_map = dict(prev_files)
+    for kind, rel, ownership, src_path, dst_path, recorded_sha in actions:
+        if kind in ("CREATE", "UPDATE", "UNCHANGED", "SKIP (user-owned)"):
+            new_files_map[rel] = {"sha256": recorded_sha, "ownership": ownership}
+    if skills_is_symlink:
+        new_files_map[".agents/skills"] = {"ownership": "managed", "symlink_target": os.readlink(target / ".agents" / "skills")}
+
+    (target / ".sdlc").mkdir(parents=True, exist_ok=True)
+    updated_manifest = {
+        "schema_version": 1,
+        "layout": layout,
+        "bootstrap_version": version,
+        "project_name": project_name,
+        "stack": stack,
+        "with_live_gate": with_live,
+        "with_eval_integrity": with_eval,
+        "tools": tools,
+        "updated_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "files": dict(sorted(new_files_map.items())),
+    }
+    (target / ".sdlc" / "manifest.json").write_text(json.dumps(updated_manifest, indent=2) + "\n", encoding="utf-8")
+
+print("")
+print("Update Summary:")
+print(f"  Layout        : {layout}")
+print(f"  CREATE        : {counts['CREATE']}")
+print(f"  UPDATE        : {counts['UPDATE']}")
+print(f"  UNCHANGED     : {counts['UNCHANGED']}")
+print(f"  WARN+SKIP     : {counts['WARN+SKIP (modified)']}")
+print(f"  SKIP(user)    : {counts['SKIP (user-owned)']}")
+if backup_dir is not None:
+    print(f"  Backup        : {backup_dir.relative_to(target).as_posix()}/")
+for adv in advisories:
+    print(f"  {adv}")
+if counts["WARN+SKIP (modified)"] > 0 and dry_run:
+    print("  [DRY-RUN] Zero files modified.")
+elif counts["WARN+SKIP (modified)"] > 0 and not force:
+    print("  [WARN] Locally modified/pre-manifest managed files were skipped. Re-run with --interactive or --force (after reviewing --dry-run) to apply.")
+PY_UPDATE
+}
+
+print_banner
+echo -e "${BOLD}Target Directory    :${RESET} ${BLUE}$TARGET_DIR_FULL${RESET}"
+echo -e "${BOLD}Project Name        :${RESET} ${GREEN}$PROJECT_NAME${RESET}"
+echo -e "${BOLD}Tech Stack          :${RESET} ${YELLOW}$STACK${RESET}"
+echo -e "${BOLD}Layout              :${RESET} $LAYOUT (${SDLC_SCRIPTS_REL}/)"
+echo -e "${BOLD}Enabled Tools       :${RESET} $TOOLS_CSV"
+echo -e "${BOLD}Live Receipt Gate   :${RESET} $WITH_LIVE_GATE"
+echo -e "${BOLD}Eval Integrity Gate :${RESET} $WITH_EVAL_INTEGRITY"
+
+if [ "$UPDATE_MODE" = true ]; then
+    echo -e "${BOLD}Mode                :${RESET} ${CYAN}SAFE UPDATE${RESET} (dry-run=$DRY_RUN, interactive=$INTERACTIVE, force=$FORCE)"
+    echo ""
+    STAGING_DIR="$(mktemp -d)"
+    emit_sdlc_tree "$STAGING_DIR" "true" "true"
+    run_safe_update "$STAGING_DIR" "$TARGET_DIR_FULL"
+    exit 0
+fi
+
+echo -e "${BOLD}Git Init            :${RESET} $INIT_GIT"
+echo ""
+
+emit_sdlc_tree "$TARGET_DIR_FULL" "$FORCE" "false"
+
+cd "$TARGET_DIR_FULL"
+
+# Generate initial docs/INDEX.md and .sdlc/manifest.json
+python3 "${SDLC_SCRIPTS_REL}/generate_docs_index.py" --repo "$TARGET_DIR_FULL" >/dev/null
+write_manifest_file "$TARGET_DIR_FULL"
 
 # Optional Git initialization
 if [ "$INIT_GIT" = true ] && [ ! -d ".git" ]; then
@@ -5525,9 +6675,16 @@ if [ "$INIT_GIT" = true ] && [ ! -d ".git" ]; then
     git commit -q -m "feat: initialize repository with AI-Native SDLC architecture" || true
     INIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || true)"
     if [ -n "$INIT_SHA" ]; then
-        python3 -c "import pathlib, sys; p = pathlib.Path('docs/FEATURE-MAP.md'); p.write_text(p.read_text(encoding='utf-8').replace('\`0000000\`', f'\`{sys.argv[1]}\`'), encoding='utf-8')" "$INIT_SHA"
-        git add -- docs/FEATURE-MAP.md
-        git commit -q -m "chore: stamp docs/FEATURE-MAP.md against initial commit" || true
+        python3 - "$INIT_SHA" << 'PY_STAMP'
+import pathlib
+import sys
+
+p = pathlib.Path("docs/FEATURE-MAP.md")
+p.write_text(p.read_text(encoding="utf-8").replace("`0000000`", f"`{sys.argv[1]}`"), encoding="utf-8")
+PY_STAMP
+        write_manifest_file "$TARGET_DIR_FULL"
+        git add -- docs/FEATURE-MAP.md .sdlc/manifest.json
+        git commit -q -m "chore: stamp docs/FEATURE-MAP.md and manifest against initial commit" || true
     fi
     git config core.hooksPath .githooks
     echo -e "${GREEN}  ✓ Git initialized, initial commits created, and .githooks activated.${RESET}"
@@ -5539,11 +6696,20 @@ echo -e "${GREEN}${BOLD}✅ AI-Native SDLC Bootstrap Complete!${RESET}"
 echo -e "${GREEN}${BOLD}================================================================================${RESET}"
 echo ""
 echo -e "🚀 Next Steps to start building with your AI coding tool:"
-echo -e "  • DeepSeek Harness:   Directives in ${BOLD}DSH.md${RESET}; skills auto-loaded from ${BOLD}.agents/skills/${RESET}"
 echo -e "  • Claude Code:        Run ${CYAN}claude${RESET} and prompt ${CYAN}/grill-me${RESET} or ${CYAN}/verify${RESET}"
 echo -e "  • Google Antigravity: Open Antigravity and prompt: ${CYAN}\"/grill-me\"${RESET}"
-echo -e "  • OpenAI Codex:       Directives loaded from ${BOLD}CODEX.md${RESET} and ${BOLD}AGENTS.md${RESET}"
-echo -e "  • Cursor / Copilot:   Directives loaded from ${BOLD}.cursorrules${RESET} and ${BOLD}.github/copilot-instructions.md${RESET}"
+[ "$HAS_DSH" = true ] && echo -e "  • DeepSeek Harness:   Directives in ${BOLD}DSH.md${RESET}; skills auto-loaded from ${BOLD}.agents/skills/${RESET}"
+[ "$HAS_CODEX" = true ] && echo -e "  • OpenAI Codex:       Directives loaded from ${BOLD}CODEX.md${RESET} and ${BOLD}AGENTS.md${RESET}"
+[ "$HAS_CURSOR" = true ] && echo -e "  • Cursor:             Rules loaded from ${BOLD}.cursorrules${RESET} and ${BOLD}.cursor/rules/sdlc.mdc${RESET}"
+[ "$HAS_COPILOT" = true ] && echo -e "  • GitHub Copilot:     Instructions loaded from ${BOLD}.github/copilot-instructions.md${RESET}"
 echo -e "  • Activate Git hooks: Run ${CYAN}make init${RESET}"
 echo -e "  • Verify harness:     Run ${CYAN}make verify && make eval${RESET}"
+echo -e "  • Safe updates later: Run ${CYAN}make update-sdlc ARGS='--dry-run'${RESET}"
+echo ""
+echo -e "🧩 Optional Companion Plugins (Recommended, not required; see ${BOLD}docs/references/companion-plugins.md${RESET}):"
+echo -e "  • Elephant-Goldfish Model (EGM) adds Goldfish spec/plan review and drift checks:"
+echo -e "      Antigravity : ${CYAN}agy plugin install https://github.com/google/elephant-goldfish-model${RESET}"
+echo -e "      Claude Code : ${CYAN}claude plugin marketplace add google/elephant-goldfish-model && claude plugin install egm@egm${RESET}"
+echo -e "      Codex       : ${CYAN}codex plugin marketplace add google/elephant-goldfish-model && codex plugin add egm@egm${RESET}"
+echo -e "  • CodeGraph: Run ${CYAN}codegraph init${RESET} once your codebase exceeds 25 files."
 echo ""

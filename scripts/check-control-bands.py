@@ -7,15 +7,25 @@ Reads bands.yaml and evaluates metrics against rolling historical data.
 import sys
 from pathlib import Path
 
+
 # Add project root to sys.path
-root_dir = Path(__file__).resolve().parent.parent
+def _resolve_repo_root(script_file: str | Path) -> Path:
+    script_dir = Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+root_dir = _resolve_repo_root(__file__)
 sys.path.insert(0, str(root_dir))
 
 from src.tools.band_detector import BandDetector
 
 
 def main():
-    bands_file = root_dir / "bands.yaml"
+    bands_file = root_dir / ".sdlc" / "bands.yaml"
+    if not bands_file.exists():
+        bands_file = root_dir / "bands.yaml"
     if not bands_file.exists():
         print(f"❌ Error: {bands_file} not found.")
         sys.exit(1)

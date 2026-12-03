@@ -31,7 +31,15 @@ import sys
 import time
 from typing import Any
 
-REPO_DEFAULT = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO_DEFAULT = _resolve_repo_root(__file__)
 SCHEMA_VERSION = 2
 SKIP_DIRS = frozenset({".git", ".venv", ".uv_cache", "__pycache__", "node_modules", ".pytest_cache"})
 TRUTHY = frozenset({"1", "true", "yes", "on"})
@@ -359,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Mint or verify cryptographic live verification receipts (schema_version: 2)."
     )
     parser.add_argument("--repo-root", default=str(REPO_DEFAULT), help="Repository root directory")
-    parser.add_argument("--config", default="live-suites.json", help="Suite config relative path")
+    parser.add_argument("--config", default=None, help="Suite config relative path")
     parser.add_argument("--mint", action="store_true", help="Run suites and mint signed receipt")
     parser.add_argument("--verify", action="store_true", help="Verify signed receipt freshness")
     parser.add_argument("--suite", default=None, help="Specific suite name for --mint")
@@ -369,16 +377,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(raw_argv)
 
     repo = pathlib.Path(args.repo_root).resolve()
-    cfg = _load_config(repo, args.config)
+    if args.config:
+        config_rel = args.config
+    elif (repo / ".sdlc" / "live-suites.json").is_file():
+        config_rel = ".sdlc/live-suites.json"
+    else:
+        config_rel = "live-suites.json"
+    cfg = _load_config(repo, config_rel)
     if cfg is None:
         if args.mint:
             print(
-                f"verify-live-receipt: `{args.config}` not found in {repo}. "
-                "Copy docs/templates/live-suites.template.json to live-suites.json first.",
+                f"verify-live-receipt: `{config_rel}` not found in {repo}. "
+                "Copy docs/templates/live-suites.template.json to .sdlc/live-suites.json (or live-suites.json) first.",
                 file=sys.stderr,
             )
             return 1
-        print(f"verify-live-receipt: `{args.config}` not configured (opt-in disabled).")
+        print(f"verify-live-receipt: `{config_rel}` not configured (opt-in disabled).")
         return 0
 
     if args.mint:

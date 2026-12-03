@@ -17,7 +17,15 @@ import collections
 import pathlib
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 ORDER = {"intent": 0, "spec": 1, "plan": 2, "report": 3}
 _SKIP_FILES = frozenset({"README.md", "00-ROADMAP.md"})
 

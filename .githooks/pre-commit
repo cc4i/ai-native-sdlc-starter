@@ -27,12 +27,17 @@ if [ "$CURRENT_BRANCH" = "main" ] || [ "$CURRENT_BRANCH" = "master" ]; then
     exit 1
 fi
 
+SDLC_SCRIPTS_DIR="./scripts"
+if [ -d "./.sdlc/scripts" ]; then
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+fi
+
 # 1. Strict YAML docs-chain & staged code traceability check
 #    Requires confirmed designs (zero `status: draft` specs) and an active YAML plan
 #    whenever staged files modify any path in sdlc-guard.json `code_prefixes`.
-if [ -f "./scripts/check_docs_chain.py" ]; then
-    if ! python3 ./scripts/check_docs_chain.py --require-plan-for-code --staged; then
-        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: scripts/check_docs_chain.py --require-plan-for-code --staged failed.${RESET}"
+if [ -f "${SDLC_SCRIPTS_DIR}/check_docs_chain.py" ]; then
+    if ! python3 "${SDLC_SCRIPTS_DIR}/check_docs_chain.py" --require-plan-for-code --staged; then
+        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: ${SDLC_SCRIPTS_DIR}/check_docs_chain.py --require-plan-for-code --staged failed.${RESET}"
         exit 1
     fi
 fi
@@ -45,8 +50,8 @@ if command -v make >/dev/null 2>&1; then
         exit 1
     fi
 else
-    if ! bash ./scripts/verify.sh; then
-        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: scripts/verify.sh failed.${RESET}"
+    if ! bash "${SDLC_SCRIPTS_DIR}/verify.sh"; then
+        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: ${SDLC_SCRIPTS_DIR}/verify.sh failed.${RESET}"
         exit 1
     fi
 fi
