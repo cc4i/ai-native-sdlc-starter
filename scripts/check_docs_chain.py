@@ -373,7 +373,7 @@ def check_code_changes_have_plan(
     # stamped `shipped` ON THIS BRANCH (not inherited from main).
     branch_changed, branch_merge_base, current_branch = _branch_context(repo, base)
     eff_merge_base = merge_base or branch_merge_base
-    if current_branch not in (None, "main", "master") and eff_merge_base:
+    if current_branch not in ("main", "master") and eff_merge_base:
         has_head = _git(repo, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
         branch_shipped: list[Artifact] = []
         for art in artifacts:
