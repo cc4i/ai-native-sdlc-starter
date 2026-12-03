@@ -460,6 +460,7 @@ sequenceDiagram
   | Untouched user-owned entry files (`AGENTS.md`, `CLAUDE.md`, `DSH.md`, `README.md`, `Makefile`, `.gitignore`; sha equals manifest baseline) | Backup, replace with the new upstream version (implementation amendment: without this, `make verify` fails right after update because the old `AGENTS.md` lacks the matrix and the old `.gitignore` ignores the symlinks) | Same |
   | Same files, customized | Keep; save the upstream version to `.sdlc/.backup/<ts>/upstream/<file>` and print a merge advisory | Same (user-owned files are never overwritten) |
   | Bootstrap-authored legacy sentences inside living docs (`docs/references/lessons.md`, `docs/FEATURE-MAP.md`) | Backup, rewrite only the exact known sentences | Same |
+  | Surfaces of a tool deselected on update (`DSH.md` when `dsh` is off; generated `.codex/agents/*` when `codex` is off; generated `.github/agents/*` when `copilot` is off) | Backup, remove when untouched/generated; customized `DSH.md` or hand-written adapter files are kept with a `MANUAL MIGRATION` line (amendment requested by maintainer 2026-12-03) | Backup, remove |
   | Migrated custom skill or subagent | Print `MANUAL MIGRATION: map it to a stage in the AGENTS.md SDLC Trigger Matrix` (rule 7 fails until mapped) | Same |
 
   Manifest baseline amendment: a skipped user-owned file keeps its previous upstream sha in `.sdlc/manifest.json` (never the customized on-disk sha), so a customized file is never mistaken for an untouched one on a later run.

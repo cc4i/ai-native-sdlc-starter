@@ -964,6 +964,48 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertRegex(upd.stdout, r"Extra agent tools\s+none\s+detected")
             self.assertRegex(upd.stdout, r"Companion plugins \(install now\)\s+none\s+default")
 
+    def test_update_prunes_surfaces_of_deselected_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "prune-tools"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--tools=all"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            for rel in ("DSH.md", ".codex/agents/verifier.toml", ".github/agents/verifier.agent.md"):
+                self.assertTrue((target / rel).is_file(), rel)
+
+            upd = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--tools=antigravity,claude"],
+                Path(tmpdir),
+            )
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertIn("[REMOVE] DSH.md (dsh no longer selected)", upd.stdout)
+            for gone in ("DSH.md", ".codex", ".github/agents"):
+                self.assertFalse((target / gone).exists(), f"{gone} should be pruned")
+            self.assertTrue((target / ".github" / "workflows").is_dir())
+            backup = next((target / ".sdlc" / ".backup").iterdir())
+            self.assertTrue((backup / "DSH.md").is_file())
+            self.assertTrue((backup / ".codex" / "agents" / "verifier.toml").is_file())
+            manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["tools"], ["antigravity", "claude"])
+            self.assertIn("agent-surfaces: consistent", upd.stdout)
+
+            # A customized DSH.md is kept (manual) unless --force
+            target2 = Path(tmpdir) / "prune-custom"
+            _run(["bash", str(BOOTSTRAP_ROOT), str(target2), "--stack=python", "--tools=dsh"], Path(tmpdir))
+            (target2 / "DSH.md").write_text("# Team DSH notes\nSee AGENTS.md.\n", encoding="utf-8")
+            upd2 = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target2), "--update", "--tools=antigravity,claude"],
+                Path(tmpdir),
+            )
+            self.assertEqual(upd2.returncode, 0, upd2.stdout + upd2.stderr)
+            self.assertIn("[MANUAL MIGRATION] DSH.md", upd2.stdout)
+            self.assertTrue((target2 / "DSH.md").is_file())
+            frc = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target2), "--update", "--tools=antigravity,claude", "--force"],
+                Path(tmpdir),
+            )
+            self.assertEqual(frc.returncode, 0, frc.stdout + frc.stderr)
+            self.assertFalse((target2 / "DSH.md").exists())
+
     def test_update_survives_non_utf8_living_doc_and_no_tty_skips_wizard(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             target = Path(tmpdir) / "bad-bytes"
