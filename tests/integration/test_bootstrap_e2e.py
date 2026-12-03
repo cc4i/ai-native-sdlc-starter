@@ -29,6 +29,8 @@ def _run(
     env = os.environ.copy()
     env.pop("SDLC_PROMPT_INPUT", None)
     env.pop("SDLC_PLUGIN_PATH", None)
+    # CI runners export CI=true, which disables the setup wizard; tests opt in to CI explicitly
+    env.pop("CI", None)
     if env_extra:
         env.update(env_extra)
     # Ensure git commits inside temp dirs succeed on CI runners without global git user config
