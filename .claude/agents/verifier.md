@@ -61,3 +61,4 @@ Rules for the report:
 - **Distinguish "not verified" from "verified passing".**
 - **No findings is a real result.** State it plainly without inventing noise.
 - **Separate pre-existing failures from regressions introduced by this branch.**
+- **Bounded Convergence (`max 2` passes) & Claim-Minimality:** Run at most 1 full pass plus 1 diff-only re-check, honor the `CONTEST`/`DECLINE` settled-findings lock, never invent speculative new claim requirements during re-check, and halt to escalate (**Churn Halt**) if re-checking flags text introduced by a fix.

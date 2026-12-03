@@ -9,9 +9,41 @@ import sys
 from pathlib import Path
 
 from src.agent.review_agent import ReviewAgent
-from src.models.review import Severity, Verdict
+from src.models.review import ReviewReport, Severity, Verdict
 from src.tools.diff_parser import DiffParser
 from src.tools.github_publisher import GitHubReviewPublisher
+
+
+def merge_semantic_report(
+    report: ReviewReport,
+    semantic_report: ReviewReport | None,
+    *,
+    strict_semantic_consider: bool = False,
+) -> ReviewReport:
+    """Merge Pass 2 semantic findings into Pass 1 report without blocking on Consider by default."""
+    if not semantic_report or not semantic_report.findings:
+        return report
+
+    report.findings.extend(semantic_report.findings)
+    if any(f.severity == Severity.BLOCKER for f in semantic_report.findings):
+        report.verdict = Verdict.BLOCKED
+        if report.summary.startswith("Review PASSED"):
+            report.summary = "Review BLOCKED: Pass 2 semantic reviewer flagged blocker issue(s)."
+        return report
+
+    advisory_count = sum(1 for f in semantic_report.findings if f.severity == Severity.IMPORTANT)
+    if advisory_count and report.verdict == Verdict.PASS:
+        if strict_semantic_consider:
+            report.verdict = Verdict.CHANGES_REQUESTED
+            report.summary = (
+                f"Changes Requested: Strict semantic Consider gate flagged {advisory_count} "
+                "advisory finding(s)."
+            )
+        else:
+            report.summary = (
+                f"{report.summary} ({advisory_count} non-blocking advisory suggestion(s) from Pass 2)."
+            )
+    return report
 
 
 def get_git_diff_files(base_ref: str = "origin/main") -> list[str]:
@@ -84,6 +116,11 @@ def main():
         "--semantic",
         action="store_true",
         help="Enable semantic review with configured LLM provider",
+    )
+    review_pr_parser.add_argument(
+        "--strict-semantic-consider",
+        action="store_true",
+        help="Escalate semantic 'Consider' findings to blocking CHANGES_REQUESTED (advisory by default)",
     )
     review_pr_parser.add_argument("--model", help="LLM model name (optional)", default=None)
 
@@ -173,16 +210,11 @@ def main():
                     review_policy=review_policy,
                     spec_content=spec_content,
                 )
-                if semantic_report and semantic_report.findings:
-                    report.findings.extend(semantic_report.findings)
-                    # Recompute verdict if semantic reviewer found blockers
-                    if any(f.severity == Severity.BLOCKER for f in semantic_report.findings):
-                        report.verdict = Verdict.BLOCKED
-                    elif (
-                        any(f.severity == Severity.IMPORTANT for f in semantic_report.findings)
-                        and report.verdict == Verdict.PASS
-                    ):
-                        report.verdict = Verdict.CHANGES_REQUESTED
+                report = merge_semantic_report(
+                    report,
+                    semantic_report,
+                    strict_semantic_consider=getattr(args, "strict_semantic_consider", False),
+                )
 
         # If --inline-json requested, format and write GitHub PR Review payload
         if args.inline_json:

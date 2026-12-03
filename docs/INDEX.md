@@ -7,6 +7,14 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 
 ---
 
+## bounded-validation-loops
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-03-bounded-validation-loops-intent.md](intent/2026-12-03-bounded-validation-loops-intent.md) | intent | accepted | - |
+| [2026-12-03-bounded-validation-loops-design.md](specs/2026-12-03-bounded-validation-loops-design.md) | spec | approved | - |
+| [2026-12-03-bounded-validation-loops-plan.md](plans/2026-12-03-bounded-validation-loops-plan.md) | plan | in-progress | - |
+
 ## egm-sdlc-integration
 
 | Artifact | Kind | Status | Shipped |

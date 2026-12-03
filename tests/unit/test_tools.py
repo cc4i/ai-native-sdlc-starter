@@ -108,6 +108,48 @@ Then redirect to dashboard
         # Should flag missing or unverified scenario aspects
         self.assertIsInstance(findings, list)
 
+    def test_spec_matcher_ignores_out_of_scope_and_alternatives(self):
+        spec_text = """
+## 1. Overview & Scope
+- **Summary**: Pure tax calculator
+- **Out of Scope**: Returning HTTP 404 responses or JWT Bearer auth handling.
+
+## 2. User Stories & Acceptance Criteria
+### Story 1: Tax Calculation
+```gherkin
+Given subtotal 100 and rate 0.1
+When calculate_tax runs
+Then return 10.0
+```
+
+## 4. Alternatives Considered & Trade-Offs
+1. Reject Bearer auth endpoint and 404 handler in CLI-only phase.
+"""
+        findings = self.matcher.scan(
+            "def calculate_tax(amount: float, rate: float) -> float:\n    return amount * rate\n",
+            spec_text,
+            "src/tax.py",
+        )
+        self.assertEqual(findings, [])
+
+    def test_spec_matcher_flags_missing_gherkin_scenarios(self):
+        spec_text = """
+## 2. User Stories & Acceptance Criteria
+```gherkin
+Given an authenticated user with Bearer JWT
+When requesting a missing claim
+Then return 404 Not Found
+```
+"""
+        findings = self.matcher.scan(
+            "def get_claim(claim_id: str) -> dict:\n    return {'id': claim_id}\n",
+            spec_text,
+            "src/claims.py",
+        )
+        rule_ids = {f.rule_id for f in findings}
+        self.assertIn("SPEC-001", rule_ids)
+        self.assertIn("SPEC-002", rule_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -170,3 +170,9 @@ Pair this with network-layer transport mocks (`httpx.MockTransport` or injected 
 2. **Stage 1**: Run `/egm:egm-brainstorm` on a sample change idea, then scaffold `make new-intent TITLE="Sample Idea"` and capture accepted constraints in `docs/intent/`.
 3. **Stage 2 & 3**: Draft a spec (`docs/templates/spec.template.md` with Mermaid diagrams, `Alternatives Considered`, and `Risks, Failure Modes & Mitigations`), run `/egm:egm-review` choosing `"Feature spec only"`, triage output with `/egm:egm-resolve`, confirm design (`status: approved`), write a plan (`docs/templates/plan.template.md` with `Create | Modify | Delete` File Change Map), and run `/egm:egm-review` choosing `"Implementation plan only"`.
 4. **Stage 6**: Run `/egm:egm-drift-report` (or the native `drift-report` skill / `/drift-report` slash command when `egm` is absent) to audit `docs/specs/` against current `src/` and `scripts/`.
+
+### Bounded EGM Convergence Rules
+
+- **Caller Re-Audit Cap (`max 1 re-audit`)**: Inside `project-start`, enforce `egm-review`'s `max 1 re-audit` stage cap (`max 2` total passes) over `egm-review-loop`'s 5-round / 2-consecutive-clean-round default, scoping the re-audit strictly to the diff of applied edits.
+- **Settled Lock & Claim-Minimality**: Lock `CONTEST` (backed by `file:line` counter-evidence) and `DECLINE` items so fresh Goldfish reviewers do not reopen them; narrow ambiguous text instead of adding new claims, and halt to escalate on churn.
+- **Advisory Drift Only**: Treat `/egm:egm-drift-report` as read-only hygiene feedback; never inflate spec prose just to mirror internal helper details.

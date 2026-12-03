@@ -618,6 +618,94 @@ class TestAgentGuard(unittest.TestCase):
         self.assertEqual(empty_res["decision"], "deny")
         self.assertIn("File Change Map", empty_res["reason"])
 
+    def test_v5_branch_shipped_plan_allows_followup_fixes_and_denies_historical(self):
+        # 1. Seed main with a historical shipped plan -> new branch off main must stay DENIED
+        (self.repo / "docs" / "intent").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "plans").mkdir(parents=True, exist_ok=True)
+        (self.repo / "src" / "billing").mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "checkout", "main"], cwd=self.repo, check=True, capture_output=True)
+        main_sha = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        hist_spec = "docs/specs/" + "2026-11-30-hist-design.md"
+        (self.repo / hist_spec).write_text(
+            "---\nslug: hist\nkind: spec\nstatus: approved\n---\n# Hist\n", encoding="utf-8"
+        )
+        hist_plan = self.repo / "docs" / "plans" / "2026-11-30-hist-plan.md"
+        hist_plan.write_text(
+            f"---\nslug: hist\nkind: plan\nstatus: shipped\nparent: {hist_spec}\n"
+            f"shipped: {main_sha}\n---\n- [x] Done\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "add", "--", "docs"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-m", "historical shipped on main"], cwd=self.repo, check=True, capture_output=True)
+
+        subprocess.run(["git", "checkout", "-b", "feat/followup"], cwd=self.repo, check=True, capture_output=True)
+        src_write = {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(self.repo / "src" / "billing" / "invoice.py"), "Content": "x = 1\n"},
+            }
+        }
+        self.assertEqual(
+            evaluate_pre_tool_use(src_write, repo_root=self.repo)["decision"],
+            "deny",
+            "Historical shipped plan inherited from main must not allow code edits",
+        )
+
+        # 2. Ship a new plan ON feat/followup -> follow-up PR fix edits to code_prefixes must be ALLOWED
+        branch_spec = "docs/specs/" + "2026-12-03-followup-design.md"
+        (self.repo / branch_spec).write_text(
+            "---\nslug: followup\nkind: spec\nstatus: approved\n---\n# Followup\n", encoding="utf-8"
+        )
+        (self.repo / "src" / "billing" / "invoice.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "--", branch_spec, "src/billing/invoice.py"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-m", "implement followup"], cwd=self.repo, check=True, capture_output=True)
+        impl_sha = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        branch_plan = self.repo / "docs" / "plans" / "2026-12-03-followup-plan.md"
+        branch_plan.write_text(
+            f"---\nslug: followup\nkind: plan\nstatus: shipped\nparent: {branch_spec}\n"
+            f"shipped: {impl_sha}\n---\n"
+            "# Plan\n\n## 2. File Change Map\n\n"
+            "| Path | Change Type | Purpose |\n"
+            "| :--- | :--- | :--- |\n"
+            "| `src/billing/invoice.py` | Modify | Fix bug |\n\n"
+            "- [x] Implemented\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "add", "--", str(branch_plan.relative_to(self.repo))], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-m", "stamp branch plan shipped"], cwd=self.repo, check=True, capture_output=True)
+
+        self.assertEqual(
+            evaluate_pre_tool_use(src_write, repo_root=self.repo)["decision"],
+            "allow",
+            "Branch-shipped plan must allow follow-up PR fix edits",
+        )
+
+        # 3. With enforce_plan_file_boundary: true, listed file allows & unlisted file denies
+        (self.repo / "sdlc-guard.json").write_text(
+            json.dumps({"enforce_plan_file_boundary": True}), encoding="utf-8"
+        )
+        self.assertEqual(evaluate_pre_tool_use(src_write, repo_root=self.repo)["decision"], "allow")
+        outside_write = {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(self.repo / "src" / "other.py"), "Content": "y = 2\n"},
+            }
+        }
+        self.assertEqual(evaluate_pre_tool_use(outside_write, repo_root=self.repo)["decision"], "deny")
+
 
 if __name__ == "__main__":
     unittest.main()

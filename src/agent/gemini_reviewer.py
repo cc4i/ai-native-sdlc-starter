@@ -24,6 +24,7 @@ Severity Ladder:
 - Nit: Style, naming, minor phrasing (MAX 5 Nits total, then stop).
 
 Do NOT review formatting, import ordering, line length, or type annotations already handled by linters.
+Claim-Minimality: Report ONLY concrete correctness, security, or plan defects introduced in this diff. Never request speculative defensive prose, redundant documentation, or stylistic rewrites of settled choices.
 If a direct fix is clear, provide the exact code replacement in the `suggestion` field.
 
 Output valid JSON matching this schema:

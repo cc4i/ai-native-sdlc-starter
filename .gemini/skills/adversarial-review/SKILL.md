@@ -28,4 +28,9 @@ Triage every reported finding explicitly using one of four dispositions:
 - **`ESCALATE`**: Valid ambiguity or trade-off requiring an explicit human product/architecture choice.
 - **`DECLINE`**: Intentional non-goal or acceptable trade-off documented with rationale.
 
+## 🔁 Bounded Convergence & Claim-Minimality
+- **Hard Cap (`max 2` passes)**: Execute 1 full audit pass (`Pass 1`) plus at most 1 diff-only re-check (`Pass 2`) scoped strictly to applied fixes. Never launch a third pass.
+- **Settled-Findings Lock**: Record every `CONTEST` (with `file:line` counter-evidence) and `DECLINE` finding as settled; fresh stateless rounds MUST NOT reopen settled findings.
+- **Forward Claim-Minimality & Churn Halt**: Fixes must narrow or delete ambiguous claims rather than adding speculative guarantees, counts, or redundant caveats. If `Pass 2` flags text newly added by a `Pass 1` fix, trigger **Churn Halt**: stop immediately and escalate to the human.
+
 Format audit reports adhering strictly to `docs/templates/review.template.md` (`Blocker`, `Important`, `Nit`).

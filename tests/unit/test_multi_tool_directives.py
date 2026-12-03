@@ -229,6 +229,37 @@ class TestMultiToolDirectives(unittest.TestCase):
             self.assertIn("drift-report", content, f"{doc_rel} should surface drift-report")
             self.assertIn("/egm:egm-review", content, f"{doc_rel} should surface active EGM testing workflow")
 
+    def test_v2_bounded_convergence_and_clean_native_reviewer_references(self):
+        """Verifies V2 max-2-pass convergence controls, caller EGM bounds, and zero stale validator names."""
+        for rel in (
+            ".gemini/skills/adversarial-review/SKILL.md",
+            ".agents/skills/adversarial-review/SKILL.md",
+            ".gemini/agents/auditor.md",
+            ".claude/agents/verifier.md",
+        ):
+            txt = (self.root_dir / rel).read_text(encoding="utf-8")
+            self.assertIn("max 2", txt.lower(), f"{rel} missing max 2 passes cap")
+            self.assertIn("settled", txt.lower(), f"{rel} missing settled-findings lock")
+            self.assertIn("claim-minimality", txt.lower(), f"{rel} missing claim-minimality rule")
+            self.assertIn("churn halt", txt.lower(), f"{rel} missing Churn Halt rule")
+
+        recipes = (self.root_dir / "docs" / "references" / "operational-recipes.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("max 1 re-audit", recipes.lower())
+        self.assertIn("advisory", recipes.lower())
+
+        stale = ("spec-validator", "plan-validator", "implementation-validator")
+        for doc_rel in (
+            "docs/specs/README.md",
+            "docs/plans/README.md",
+            "docs/templates/spec.template.md",
+            "REVIEW.md",
+        ):
+            txt = (self.root_dir / doc_rel).read_text(encoding="utf-8")
+            for name in stale:
+                self.assertNotIn(name, txt, f"{doc_rel} still references removed global {name}")
+
 
 if __name__ == "__main__":
     unittest.main()

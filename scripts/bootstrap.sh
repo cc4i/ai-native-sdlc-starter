@@ -709,7 +709,7 @@ sequenceDiagram
 
 ## 7. Adversarial Review & Sign-Off
 
-- **Spec Gate Verdict**: [ ] PASSED by `spec-validator` (stateless Goldfish review; 2-of-3 skeptic majority)
+- **Spec Gate Verdict**: [ ] PASSED by `adversarial-review` (stateless Goldfish review; bounded max 2 passes)
 - **Sign-off**: [ ] Tech Lead / Architect approval on YYYY-MM-DD
 - **Ready for Stage 3 (Build)**: `docs/plans/YYYY-MM-DD-[feature-slug]-phase-1.md`
 SDLC_EMBED_EOF
@@ -919,7 +919,7 @@ This directory houses all Stage 3 implementation plans and release roadmaps.
 5. **Spec-Amendment-on-Removal**: Removing, renaming, or retiring an existing user-facing feature, CLI command, API endpoint, or invariant requires amending the parent spec first (marking the retired behavior with `status: superseded` or explicit removal criteria) before executing the deletion plan.
 6. **Dropped-Task Idiom**: When a planned task is intentionally skipped after approval, never silently delete it or leave it unchecked on a `shipped` plan. Mark it `- [x] <Task> - DROPPED: <reason>` so `check_docs_chain.py` sees the accounting trail.
 7. **Feature-Map Accounting**: Once `docs/FEATURE-MAP.md` exists, every new `shipped` plan must account for it explicitly (either updating `docs/FEATURE-MAP.md` or noting `- [x] Update docs/FEATURE-MAP.md - N/A (<reason>)`).
-8. **Adversarial Plan Validation**: Run the `plan-validator` subagent to catch ordering bugs and false codebase assumptions.
+8. **Adversarial Plan Validation**: Run `.gemini/skills/adversarial-review/SKILL.md` or `.gemini/agents/auditor.md` (bounded `max 2` passes) to catch ordering bugs and false codebase assumptions.
 9. **Living Document**: Check off tasks as you complete them and stamp `status: shipped` + `shipped: <short-sha>` once the implementation commit lands.
 10. **File Change Map Scope & Zero-Decision Rule**: Declare every target file under `## 2. File Change Map` with `Create | Modify | Delete` change types and leave zero unresolved design decisions in the plan. When `enforce_plan_file_boundary: true` is set in `@GUARD_CFG_REL@`, `@SDLC_SCRIPTS_REL@/agent_guard.py` enforces this map as an explicit `code_prefixes` write allowlist.
 
@@ -1126,6 +1126,12 @@ Pair this with network-layer transport mocks (`httpx.MockTransport` or injected 
 2. **Stage 1**: Run `/egm:egm-brainstorm` on your feature idea, then run `make new-intent TITLE="My Feature"` and capture accepted constraints in `docs/intent/`.
 3. **Stage 2 & 3**: Draft a spec (`docs/templates/spec.template.md` with Mermaid diagrams, `Alternatives Considered`, and `Risks, Failure Modes & Mitigations`), run `/egm:egm-review` (`"Feature spec only"`), triage findings with `/egm:egm-resolve`, confirm design (`status: approved`), write a plan (`docs/templates/plan.template.md`), and run `/egm:egm-review` (`"Implementation plan only"`).
 4. **Stage 6**: Run `/egm:egm-drift-report` (or the native `drift-report` skill / `/drift-report` slash command) to audit `docs/specs/` against current implementation files.
+
+### Bounded EGM Convergence Rules
+
+- **Caller Re-Audit Cap (`max 1 re-audit`)**: Enforce `egm-review`'s `max 1 re-audit` stage cap (`max 2` total passes) over `egm-review-loop`'s 5-round / 2-consecutive-clean-round default, scoping the re-audit strictly to the diff of applied edits.
+- **Settled Lock & Claim-Minimality**: Lock `CONTEST` (backed by `file:line` counter-evidence) and `DECLINE` items so fresh Goldfish reviewers do not reopen them; narrow ambiguous text instead of adding new claims, and halt to escalate on churn.
+- **Advisory Drift Only**: Treat `/egm:egm-drift-report` as read-only hygiene feedback; never inflate spec prose just to mirror internal helper details.
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > docs/references/companion-plugins.md
@@ -1202,7 +1208,7 @@ This directory houses all Stage 2 technical design and requirements specificatio
 3. **Gherkin Acceptance Criteria**: Every capability must define unambiguous `Given / When / Then` testable scenarios.
 4. **Mermaid Architecture & Sequence Diagrams**: Every new design spec must include a Mermaid architecture diagram (`flowchart`) in Section 3.1 and a Mermaid `sequenceDiagram` in Section 3.2 for complicated multi-step, async, cross-service, or branching flows (or state explicit `N/A` in Section 3.2 for trivial single-hop CRUD). `@SDLC_SCRIPTS_REL@/check_docs_chain.py` enforces this gate via `require_spec_mermaid` and `spec_mermaid_since` in `@GUARD_CFG_REL@`.
 5. **Institutional Skill Application**: Specs must apply corporate security, brand, and UX skills during generation.
-6. **Adversarial Spec Validation**: Run the `spec-validator` subagent (3-skeptic majority review) to detect ambiguities and holes before writing plans.
+6. **Adversarial Spec Validation**: Run `.gemini/skills/adversarial-review/SKILL.md` (stateless Goldfish review; bounded `max 2` passes with settled-findings lock and claim-minimality) before writing plans.
 7. **Optional Companion Plugins Convention**: Any future spec integrating an external plugin or optional CLI companion MUST register it in `docs/references/companion-plugins.md` (with install commands per agent and SDLC stage mapping), remain strictly non-blocking when absent, and surface install reminders via the standard `bootstrap.sh` completion banner and scaffolded `README.md` section rather than vendoring plugin code.
 8. **Alternatives Considered & Risk Accountability**: Every new design spec MUST document non-trivial rejected options in `## 4. Alternatives Considered & Trade-Offs` and failure mitigations in `## 5. Risks, Failure Modes & Mitigations`. `@SDLC_SCRIPTS_REL@/check_docs_chain.py` enforces non-empty `Alternatives Considered` sections via `require_spec_alternatives` and `spec_alternatives_since` in `@GUARD_CFG_REL@`.
 
@@ -1411,6 +1417,7 @@ Rules for the report:
 - **Distinguish "not verified" from "verified passing".**
 - **No findings is a real result.** State it plainly without inventing noise.
 - **Separate pre-existing failures from regressions introduced by this branch.**
+- **Bounded Convergence (`max 2` passes) & Claim-Minimality:** Run at most 1 full pass plus 1 diff-only re-check, honor the `CONTEST`/`DECLINE` settled-findings lock, never invent speculative new claim requirements during re-check, and halt to escalate (**Churn Halt**) if re-checking flags text introduced by a fix.
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .claude/settings.json
 {
@@ -1471,6 +1478,7 @@ cat << 'SDLC_EMBED_EOF' > .gemini/agents/auditor.md
   2. **Adjacent neighbours**: Check callers, shared schemas, and configs that interact with modified paths.
   3. **Comment & doc claims**: Verify quantitative or invariant claims against actual code and test runs.
   4. **Non-goals**: Verify capabilities declared out-of-scope suffered zero regressions.
+- Enforce **Bounded Convergence (`max 2` passes)** & **Claim-Minimality**: run 1 full audit plus at most 1 diff-only re-check of applied fixes, lock `CONTEST`/`DECLINE` settled findings across rounds, narrow rather than expand claims, and halt to escalate (**Churn Halt**) if a re-check attacks text introduced by a fix.
 - Never write "should work" or "looks correct". Explicitly separate `Ran` checks from `Not run` checks (any timed-out or skipped reviewer MUST be reported under `not run`, never counted as `0 findings`), and format findings adhering to `docs/templates/review.template.md` (`VERDICT: pass | pass with findings | fail`).
 SDLC_EMBED_EOF
 
@@ -1570,6 +1578,11 @@ Triage every reported finding explicitly using one of four dispositions:
 - **`CONTEST`**: Finding is factually incorrect; cite exact `file:line` counter-evidence.
 - **`ESCALATE`**: Valid ambiguity or trade-off requiring an explicit human product/architecture choice.
 - **`DECLINE`**: Intentional non-goal or acceptable trade-off documented with rationale.
+
+## 🔁 Bounded Convergence & Claim-Minimality
+- **Hard Cap (`max 2` passes)**: Execute 1 full audit pass (`Pass 1`) plus at most 1 diff-only re-check (`Pass 2`) scoped strictly to applied fixes. Never launch a third pass.
+- **Settled-Findings Lock**: Record every `CONTEST` (with `file:line` counter-evidence) and `DECLINE` finding as settled; fresh stateless rounds MUST NOT reopen settled findings.
+- **Forward Claim-Minimality & Churn Halt**: Fixes must narrow or delete ambiguous claims rather than adding speculative guarantees, counts, or redundant caveats. If `Pass 2` flags text newly added by a `Pass 1` fix, trigger **Churn Halt**: stop immediately and escalate to the human.
 
 Format audit reports adhering strictly to `docs/templates/review.template.md` (`Blocker`, `Important`, `Nit`).
 SDLC_EMBED_EOF
@@ -1845,6 +1858,10 @@ cat << 'SDLC_EMBED_EOF' > "${REVIEW_REL}"
 
 ### 💡 Tier 3: Nit / Suggestion (Optional, non-blocking)
 - Minor naming or readability improvements.
+
+## 🔁 Bounded Review Convergence
+- **Non-Blocking Advisory `Consider` (Default)**: Semantic Pass 2 `"Consider"` findings publish as advisory PR feedback unless strict blocking is opted in; deterministic Blockers/Importants remain blocking.
+- **Max 2 Passes & Settled Lock**: Review loops execute at most 1 full pass plus 1 diff-only re-check of applied fixes, honoring settled `CONTEST` / `DECLINE` records and halting on churn.
 SDLC_EMBED_EOF
 
 # ------------------------------------------------------------------------------
@@ -1942,6 +1959,8 @@ _GIT_PUSH_MAIN_REFSPEC = re.compile(
     r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*push\b[^\n|;&]*\s(?:[^\s:]+:)?main(?:\s|[;&|)]|$)"
 )
 _STATUS_SHIPPED_LINE = re.compile(r"^\s*status\s*:\s*shipped\s*(?:#.*)?$", re.MULTILINE)
+_SHIPPED_SHA = re.compile(r"[0-9a-f]{7,40}")
+_BASE_CANDIDATES = ("origin/main", "main")
 _FILE_MAP_SECTION = re.compile(
     r"^#{2,4}\s+(?:\d+\.\s+)?file\s+change\s+map\b[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
@@ -2088,6 +2107,92 @@ def _path_matches_boundary(rel: str, patterns: list[str]) -> bool:
     return False
 
 
+def _git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run(
+            ["git", *args],
+            capture_output=True,
+            text=True,
+            cwd=repo_root,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _branch_shipped_plan_valid(
+    plan_rel: str,
+    fields: dict[str, str],
+    repo_root: Path,
+    cfg: dict[str, Any],
+) -> tuple[bool, str | None]:
+    parent = (fields.get("parent") or "").strip()
+    if cfg.get("require_design_confirm", True) and parent and parent != "none":
+        parent_path = repo_root / parent
+        if not parent_path.is_file():
+            return False, (
+                f"SDLC Policy Violation: plan `{plan_rel}` references missing parent spec `{parent}`."
+            )
+        parent_text = parent_path.read_text(encoding="utf-8", errors="ignore")
+        if _front_matter_status(parent_text) != "approved":
+            return False, (
+                f"SDLC Policy Violation: plan `{plan_rel}` references `{parent}` which is not "
+                "`status: approved` (hard confirm for design)."
+            )
+
+    if _current_branch(repo_root) in (None, "main", "master"):
+        return False, None
+
+    shipped_sha = (fields.get("shipped") or "").strip()
+    if not _SHIPPED_SHA.fullmatch(shipped_sha):
+        return False, None
+
+    head_res = _git(repo_root, "rev-parse", "--verify", "--quiet", "HEAD")
+    if head_res is None or head_res.returncode != 0:
+        return False, None
+
+    sha_res = _git(repo_root, "cat-file", "-e", f"{shipped_sha}^{{commit}}")
+    if sha_res is None or sha_res.returncode != 0:
+        return False, None
+
+    merge_base = ""
+    for base in _BASE_CANDIDATES:
+        has_base = _git(repo_root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
+        if has_base is not None and has_base.returncode == 0:
+            mb_res = _git(repo_root, "merge-base", base, "HEAD")
+            if mb_res is not None and mb_res.returncode == 0 and mb_res.stdout.strip():
+                merge_base = mb_res.stdout.strip()
+            break
+    if not merge_base:
+        return False, None
+
+    reachable_res = _git(repo_root, "merge-base", "--is-ancestor", shipped_sha, "HEAD")
+    if reachable_res is None or reachable_res.returncode != 0:
+        return False, None
+
+    hist_res = _git(repo_root, "merge-base", "--is-ancestor", shipped_sha, merge_base)
+    if hist_res is None or hist_res.returncode == 0:
+        return False, None
+
+    diff_res = _git(repo_root, "diff", "--name-only", f"{merge_base}..HEAD")
+    status_res = _git(repo_root, "status", "--porcelain")
+    changed: set[str] = set()
+    if diff_res is not None and diff_res.returncode == 0:
+        changed.update(line.strip() for line in diff_res.stdout.splitlines() if line.strip())
+    if status_res is not None and status_res.returncode == 0:
+        for line in status_res.stdout.splitlines():
+            if len(line) >= 4:
+                path = line[3:].strip()
+                if " -> " in path:
+                    path = path.split(" -> ", 1)[1].strip()
+                if path:
+                    changed.add(path)
+    if plan_rel not in changed:
+        return False, None
+
+    return True, None
+
+
 def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> str | None:
     if cfg.get("require_design_confirm", True):
         drafts = _draft_specs(repo_root)
@@ -2111,6 +2216,7 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
     active_valid_plan = False
     active_parent_error: str | None = None
     active_plan_texts: list[str] = []
+    shipped_candidates: list[tuple[str, str, dict[str, str]]] = []
     for plan_path in sorted(plans_dir.glob("*.md")):
         if plan_path.name in ("README.md", "00-ROADMAP.md"):
             continue
@@ -2148,6 +2254,17 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
                     continue
             active_valid_plan = True
             active_plan_texts.append(plan_text)
+        elif status == "shipped" and fields is not None:
+            shipped_candidates.append((f"docs/plans/{plan_path.name}", plan_text, fields))
+
+    if not active_valid_plan:
+        for plan_rel, plan_text, fields in shipped_candidates:
+            ok, err = _branch_shipped_plan_valid(plan_rel, fields, repo_root, cfg)
+            if ok:
+                active_valid_plan = True
+                active_plan_texts.append(plan_text)
+            elif err and active_parent_error is None:
+                active_parent_error = err
 
     if not active_valid_plan:
         if active_parent_error is not None:
@@ -2847,6 +2964,12 @@ _ALT_SECTION = re.compile(
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _BRACKET_PLACEHOLDER = re.compile(r"\[[^\]]+\]")
 _NA_MARKER = re.compile(r"\bN/A\b", re.IGNORECASE)
+_CITATION_SKIP = re.compile(
+    r"(?:^|/)(?:tests?|__tests__)/"
+    r"|(?:^|/)test_[^/]+\.py$"
+    r"|\.(?:test|spec)\.(?:ts|tsx|js|jsx|mts|cts)$"
+    r"|^docs/reviews/"
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -3027,15 +3150,12 @@ def _resolve_base(repo: pathlib.Path, explicit: str | None) -> str | None:
     return None
 
 
-def _changed_files(
-    repo: pathlib.Path, *, staged: bool, base: str | None
-) -> tuple[set[str], str | None]:
+def _branch_context(
+    repo: pathlib.Path, base: str | None
+) -> tuple[set[str], str | None, str | None]:
     if _git(repo, "rev-parse", "--git-dir").returncode != 0:
-        return set(), None
-    if staged:
-        out = _git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACMR").stdout
-        return {line.strip() for line in out.splitlines() if line.strip()}, None
-
+        return set(), None, None
+    branch = _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip() or None
     resolved_base = _resolve_base(repo, base)
     merge_base = ""
     changed: set[str] = set()
@@ -3054,7 +3174,20 @@ def _changed_files(
                 path = path.split(" -> ", 1)[1].strip()
             if path:
                 changed.add(path)
-    return changed, (merge_base or None)
+    return changed, (merge_base or None), branch
+
+
+def _changed_files(
+    repo: pathlib.Path, *, staged: bool, base: str | None
+) -> tuple[set[str], str | None]:
+    if _git(repo, "rev-parse", "--git-dir").returncode != 0:
+        return set(), None
+    if staged:
+        out = _git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACMR").stdout
+        return {line.strip() for line in out.splitlines() if line.strip()}, None
+
+    changed, merge_base, _ = _branch_context(repo, base)
+    return changed, merge_base
 
 
 def check_code_changes_have_plan(
@@ -3085,18 +3218,24 @@ def check_code_changes_have_plan(
     if active_plans:
         return len(changed_code)
 
-    # Allow a branch PR whose plan was stamped `shipped` ON THIS BRANCH (not inherited from main)
-    if not staged:
+    # Allow a branch PR (both branch diff and staged follow-up commits) whose plan was
+    # stamped `shipped` ON THIS BRANCH (not inherited from main).
+    branch_changed, branch_merge_base, current_branch = _branch_context(repo, base)
+    eff_merge_base = merge_base or branch_merge_base
+    if current_branch not in (None, "main", "master") and eff_merge_base:
+        has_head = _git(repo, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
         branch_shipped: list[Artifact] = []
         for art in artifacts:
-            if art.kind != "plan" or art.status != "shipped" or art.rel not in changed:
+            if art.kind != "plan" or art.status != "shipped" or art.rel not in branch_changed:
                 continue
-            if not art.shipped:
+            if not art.shipped or not _SHA.fullmatch(art.shipped):
                 continue
-            if merge_base:
-                is_old = _git(repo, "merge-base", "--is-ancestor", art.shipped, merge_base)
-                if is_old.returncode == 0:
-                    continue
+            if not has_head or _git(repo, "cat-file", "-e", f"{art.shipped}^{{commit}}").returncode != 0:
+                continue
+            if _git(repo, "merge-base", "--is-ancestor", art.shipped, "HEAD").returncode != 0:
+                continue
+            if _git(repo, "merge-base", "--is-ancestor", art.shipped, eff_merge_base).returncode == 0:
+                continue
             branch_shipped.append(art)
         if branch_shipped:
             return len(changed_code)
@@ -3153,7 +3292,7 @@ def check_citations(repo: pathlib.Path, problems: list[str]) -> int:
         return 0
     checked = 0
     for name in ls.stdout.split("\0"):
-        if not name:
+        if not name or _CITATION_SKIP.search(name):
             continue
         path = repo / name
         try:

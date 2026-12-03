@@ -12,4 +12,5 @@
   2. **Adjacent neighbours**: Check callers, shared schemas, and configs that interact with modified paths.
   3. **Comment & doc claims**: Verify quantitative or invariant claims against actual code and test runs.
   4. **Non-goals**: Verify capabilities declared out-of-scope suffered zero regressions.
+- Enforce **Bounded Convergence (`max 2` passes)** & **Claim-Minimality**: run 1 full audit plus at most 1 diff-only re-check of applied fixes, lock `CONTEST`/`DECLINE` settled findings across rounds, narrow rather than expand claims, and halt to escalate (**Churn Halt**) if a re-check attacks text introduced by a fix.
 - Never write "should work" or "looks correct". Explicitly separate `Ran` checks from `Not run` checks (any timed-out or skipped reviewer MUST be reported under `not run`, never counted as `0 findings`), and format findings adhering to `docs/templates/review.template.md` (`VERDICT: pass | pass with findings | fail`).

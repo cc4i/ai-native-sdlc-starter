@@ -115,6 +115,12 @@ _ALT_SECTION = re.compile(
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _BRACKET_PLACEHOLDER = re.compile(r"\[[^\]]+\]")
 _NA_MARKER = re.compile(r"\bN/A\b", re.IGNORECASE)
+_CITATION_SKIP = re.compile(
+    r"(?:^|/)(?:tests?|__tests__)/"
+    r"|(?:^|/)test_[^/]+\.py$"
+    r"|\.(?:test|spec)\.(?:ts|tsx|js|jsx|mts|cts)$"
+    r"|^docs/reviews/"
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -295,15 +301,12 @@ def _resolve_base(repo: pathlib.Path, explicit: str | None) -> str | None:
     return None
 
 
-def _changed_files(
-    repo: pathlib.Path, *, staged: bool, base: str | None
-) -> tuple[set[str], str | None]:
+def _branch_context(
+    repo: pathlib.Path, base: str | None
+) -> tuple[set[str], str | None, str | None]:
     if _git(repo, "rev-parse", "--git-dir").returncode != 0:
-        return set(), None
-    if staged:
-        out = _git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACMR").stdout
-        return {line.strip() for line in out.splitlines() if line.strip()}, None
-
+        return set(), None, None
+    branch = _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip() or None
     resolved_base = _resolve_base(repo, base)
     merge_base = ""
     changed: set[str] = set()
@@ -322,7 +325,20 @@ def _changed_files(
                 path = path.split(" -> ", 1)[1].strip()
             if path:
                 changed.add(path)
-    return changed, (merge_base or None)
+    return changed, (merge_base or None), branch
+
+
+def _changed_files(
+    repo: pathlib.Path, *, staged: bool, base: str | None
+) -> tuple[set[str], str | None]:
+    if _git(repo, "rev-parse", "--git-dir").returncode != 0:
+        return set(), None
+    if staged:
+        out = _git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACMR").stdout
+        return {line.strip() for line in out.splitlines() if line.strip()}, None
+
+    changed, merge_base, _ = _branch_context(repo, base)
+    return changed, merge_base
 
 
 def check_code_changes_have_plan(
@@ -353,18 +369,24 @@ def check_code_changes_have_plan(
     if active_plans:
         return len(changed_code)
 
-    # Allow a branch PR whose plan was stamped `shipped` ON THIS BRANCH (not inherited from main)
-    if not staged:
+    # Allow a branch PR (both branch diff and staged follow-up commits) whose plan was
+    # stamped `shipped` ON THIS BRANCH (not inherited from main).
+    branch_changed, branch_merge_base, current_branch = _branch_context(repo, base)
+    eff_merge_base = merge_base or branch_merge_base
+    if current_branch not in (None, "main", "master") and eff_merge_base:
+        has_head = _git(repo, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
         branch_shipped: list[Artifact] = []
         for art in artifacts:
-            if art.kind != "plan" or art.status != "shipped" or art.rel not in changed:
+            if art.kind != "plan" or art.status != "shipped" or art.rel not in branch_changed:
                 continue
-            if not art.shipped:
+            if not art.shipped or not _SHA.fullmatch(art.shipped):
                 continue
-            if merge_base:
-                is_old = _git(repo, "merge-base", "--is-ancestor", art.shipped, merge_base)
-                if is_old.returncode == 0:
-                    continue
+            if not has_head or _git(repo, "cat-file", "-e", f"{art.shipped}^{{commit}}").returncode != 0:
+                continue
+            if _git(repo, "merge-base", "--is-ancestor", art.shipped, "HEAD").returncode != 0:
+                continue
+            if _git(repo, "merge-base", "--is-ancestor", art.shipped, eff_merge_base).returncode == 0:
+                continue
             branch_shipped.append(art)
         if branch_shipped:
             return len(changed_code)
@@ -421,7 +443,7 @@ def check_citations(repo: pathlib.Path, problems: list[str]) -> int:
         return 0
     checked = 0
     for name in ls.stdout.split("\0"):
-        if not name:
+        if not name or _CITATION_SKIP.search(name):
             continue
         path = repo / name
         try:
