@@ -41,6 +41,9 @@ Options:
   --interactive         Prompt [y/N/d] on locally modified managed files
   --force               Force overwrite modified managed files after backup (never overwrites user-owned)
   --tools=<csv|all>     Override optional directive tools (codex,dsh,cursor,copilot,all)
+  --install-plugins=<csv|all>  Install companion plugins (egm,superpowers,modern-web-guidance,chrome-devtools,all)
+  --yes, -y             Skip the setup wizard and accept defaults
+  --keep-layout         Keep a legacy root layout instead of migrating to .sdlc/
   -h, --help            Show this help message
 
 Environment:
@@ -66,7 +69,7 @@ while [ $# -gt 0 ]; do
             SOURCE_ARG="$2"
             shift
             ;;
-        --dry-run|--interactive|--force|--tools=*)
+        --dry-run|--interactive|--force|--tools=*|--install-plugins=*|--yes|-y|--keep-layout)
             PASS_ARGS+=("$1")
             ;;
         *)

@@ -73,9 +73,9 @@ Every stage produces a version-controlled, human-readable, and machine-actionabl
 
 | Stage | Traditional SDLC | AI-Native SDLC (Multi-Agent) | Primary Artifact |
 | :--- | :--- | :--- | :--- |
-| **1. Plan** | Requirements gathered across weeks by committee | Originator brainstorms with AI via `/grill-me` into a structured proto-spec | [`docs/intent/NNN-title.md`](docs/intent) |
+| **1. Plan** | Requirements gathered across weeks by committee | Originator brainstorms with AI via `/intent-capture` into a structured proto-spec | [`docs/intent/NNN-title.md`](docs/intent) |
 | **2. Design** | Analyst specs handed off to designers and architects | Requirements + Architecture compressed into one session with brand, UX & security skills | [`docs/specs/NNN-title.md`](docs/specs) |
-| **3. Build** | Developer starts coding blindly from tickets; tribal knowledge | Plan-first mode (`plan.md`), TDD execution, shared rules in `CLAUDE.md` / `GEMINI.md` / `AGENTS.md` | [`docs/plans/NNN-title.md`](docs/plans) + Code |
+| **3. Build** | Developer starts coding blindly from tickets; tribal knowledge | Plan-first mode (`plan.md`), TDD execution, one shared rulebook in `AGENTS.md` | [`docs/plans/NNN-title.md`](docs/plans) + Code |
 | **4. Test** | QA testing at release boundaries | Tight inner feedback loop (`make verify`), test-first bug reproduction, continuous CI evals | Test suites + [`evals/`](evals) |
 | **5. Deploy** | Humans manually review every line of agent diffs | Automated PR review in CI (`make review-pr`), policy in `REVIEW.md`, human release gate | [`REVIEW.md`](REVIEW.md) + [`docs/reviews/`](docs/reviews) |
 | **6. Maintain** | Reactive 3 AM on-call triage and stale postmortems | Statistical control bands (`bands.yaml`), metric anomaly detector triggers Stage 1 intent | [`bands.yaml`](bands.yaml) + `docs/intent/incident-NNN.md` |
@@ -86,14 +86,18 @@ Every stage produces a version-controlled, human-readable, and machine-actionabl
 
 This repository works natively across all leading AI engineering assistants and terminal agents:
 
-| Coding Tool / Agent | Directives File | Slash Commands & Workflow | Configuration & Launch |
-| :--- | :--- | :--- | :--- |
-| **DeepSeek Harness (DSH)** | `DSH.md` & `AGENTS.md` | `.agents/skills/` (`skill` tool, `subagent`, `workflow`, `ralph`) | Open project in DSH Web GUI or CLI |
-| **Anthropic Claude Code** | `CLAUDE.md` | `.claude/commands/` (`/grill-me`, `/spec-architect`, `/verify`, `/review-pr`, `/drift-report`) | Run `claude` in project root |
-| **Google Antigravity** | `GEMINI.md` | `.gemini/skills/`, `.gemini/agents/`, `.gemini/hooks.json` | Open project in Antigravity |
-| **OpenAI Codex / CLI** | `CODEX.md` & `AGENTS.md` | Standard prompt workflows adhering to `AGENTS.md` | Launch Codex CLI or OpenAI Agent |
-| **Cursor IDE** | `.cursorrules` & `.cursor/rules/sdlc.mdc` | Composer / Agent Mode prompts | Open repository in Cursor |
-| **GitHub Copilot** | `.github/copilot-instructions.md` | Copilot Workspace & Copilot Chat | Open in VS Code or GitHub |
+One rulebook (`AGENTS.md`), one skill set (`.agents/skills/`, 9 skills), and one subagent set (`.agents/agents/`: `product-owner`, `architect`, `engineer`, `verifier`) serve every tool. `python3 scripts/agent_surfaces.py check` (part of `make verify`) fails when any tool's view drifts.
+
+| Coding Tool / Agent | Rules | Skills | Subagents | Safety Guard |
+| :--- | :--- | :--- | :--- | :--- |
+| **Anthropic Claude Code** | `CLAUDE.md` → `@AGENTS.md` | `.claude/skills` symlink (`/intent-capture`, `/spec-architect`, `/plan-author`, `/verifier-loop`, `/pr-review`, `/drift-report`) | `.claude/agents` symlink | `.claude/settings.json` |
+| **Google Antigravity** | `AGENTS.md` | `.agents/skills/` | `.agents/agents/` bodies | `.agents/hooks.json` |
+| **OpenAI Codex** | `AGENTS.md` | `.agents/skills/` | `.codex/agents/` (generated) | git hooks + CI |
+| **Cursor IDE** | `AGENTS.md` | `.agents/skills/` | `.claude/agents` | git hooks + CI |
+| **GitHub Copilot** | `AGENTS.md` | `.agents/skills/` | `.github/agents/` (generated) | git hooks + CI |
+| **DeepSeek Harness (DSH)** | `DSH.md` → `AGENTS.md` | `.agents/skills/` (`skill` tool) | `subagent` tool | git hooks + CI |
+
+See the **SDLC Trigger Matrix** in [`AGENTS.md`](AGENTS.md) for exactly which skill, subagent, rule, and gate fires at each stage.
 
 All coding tools share the exact same SDLC contracts:
 1. **Unbroken Chain**: `intent.md ➔ spec.md ➔ plan.md` required before modifying `src/`.
@@ -112,7 +116,7 @@ Detailed operational guides, scalability patterns, and complete file anatomy:
 - 🧠 **[Codebase Intelligence & Scalability Guide](docs/architecture/SCALING_AND_CODEGRAPH.md)**: Integrating CodeGraph (`colbymchenry/codegraph`) to eliminate context bloat on large codebases.
 - 🗺️ **[Living Feature Map](docs/FEATURE-MAP.md)** & **[Generated Artifact Index](docs/INDEX.md)**: Surface-diff tracking (`scripts/check_feature_map.py`) and zero-conflict YAML initiative index (`scripts/generate_docs_index.py`).
 - 🧭 **[Lessons](docs/references/lessons.md)** & **[Operational Recipes](docs/references/operational-recipes.md)**: Post-mortems, `.env.example` parity tests, concurrent test-DB `flock` locking, offline CI credentials, and **Recipe 4 (EGM Companion Workflow, active in this repo)**.
-- 🧩 **[Optional Companion Plugins](docs/references/companion-plugins.md)**: Active EGM test-drive setup (`/egm:egm-brainstorm`, `/egm:egm-review`, `/egm:egm-resolve`, `/egm:egm-drift-report`) plus CodeGraph (`codegraph init`).
+- 🧩 **[Optional Companion Plugins](docs/references/companion-plugins.md)**: Active EGM test-drive setup (`/egm:egm-brainstorm`, `/egm:egm-review`, `/egm:egm-resolve`, `/egm:egm-drift-report`), CodeGraph (`codegraph init`), Superpowers, Modern Web Guidance, and Chrome DevTools (opt-in install via `bootstrap.sh --install-plugins`).
 - 🚀 **[Release Management & Governance](docs/RELEASES.md)**: Semantic versioning, verification checklists, and release automation.
 - 🛡️ **[Code Review Policy (REVIEW.md)](REVIEW.md)**: PR review severity ladder (Blocker/Important/Nit) and human governance rules.
 
@@ -123,24 +127,24 @@ Detailed operational guides, scalability patterns, and complete file anatomy:
 ### 1. Stage 1: Planning (`intent.md`)
 * **Goal**: Capture what is wanted, why, and under which constraints in the originator's own words.
 * **How to run**:
-  1. Use slash command `/grill-me` or invoke the `product-owner` subagent in chat.
+  1. Use `/intent-capture` (Claude Code, Cursor) or ask any agent to capture the intent; or invoke the `product-owner` subagent.
   2. Or run `make new-intent TITLE="My Feature Name"` (or `./scripts/new-intent.sh`).
-  3. Brainstorm with Antigravity until scope, constraints, and success metrics are sharp.
+  3. Brainstorm with your agent until scope, constraints, and success metrics are sharp.
   4. Save to `docs/intent/00X-feature-name.md` and commit to Git on a feature branch.
   5. Product Owner reviews and signs off.
 
 ### 2. Stage 2: Design (`spec.md`)
 * **Goal**: Expand `intent.md` into an unambiguous, testable technical spec with Gherkin acceptance criteria.
 * **How to run**:
-  1. Ask Antigravity: *"Read `docs/intent/00X-feature-name.md` and generate `docs/specs/00X-feature-name.md` using our spec-architect and secure-api-design skills."*
-  2. Optional: Run adversarial validation via `spec-validator` subagent to catch ambiguities and untestable requirements before planning.
+  1. Ask your agent: *"Read `docs/intent/00X-feature-name.md` and generate `docs/specs/00X-feature-name.md` using our spec-architect and secure-api-design skills."*
+  2. Run the `adversarial-review` skill (or the `verifier` subagent) to catch ambiguities and untestable requirements before planning.
   3. Product Owner and Tech Lead approve `spec.md`.
 
 ### 3. Stage 3: Build (`plan.md` + Code)
 * **Goal**: Plan before touching code. Write micro-stepped, test-driven tasks with safety harnesses.
 * **How to run**:
-  1. Use slash command `/plan` or invoke the `architect` subagent: *"Read `docs/specs/00X-feature-name.md` and create `docs/plans/00X-feature-name.md`."*
-  2. Run `plan-validator` to ensure all codebase assumptions and file paths are valid.
+  1. Use `/plan-author` or invoke the `architect` subagent: *"Read `docs/specs/00X-feature-name.md` and create `docs/plans/00X-feature-name.md`."*
+  2. Run the `adversarial-review` skill (plan pass) to ensure all codebase assumptions and file paths are valid.
   3. Approve the plan and update `docs/plans/00-ROADMAP.md`.
   4. Dispatch the `engineer` subagent to implement using **Strict TDD** (Red -> Green -> Refactor).
   5. Update checkboxes in `docs/plans/00X-feature-name.md` as each step is completed.
@@ -148,8 +152,8 @@ Detailed operational guides, scalability patterns, and complete file anatomy:
 ### 4. Stage 4: Test (Feedback Loop & Continuous Evals)
 * **Goal**: Give the agent a deterministic way to verify its own work before a human reviews it.
 * **How to run**:
-  1. Run `make verify` (or `./scripts/verify.sh`). Runs YAML docs-chain checks (`scripts/check_docs_chain.py`), index freshness (`scripts/generate_docs_index.py`), directive drift checks (`scripts/check_agents_md.py`), Python layer boundaries (`scripts/check_boundaries.py`), feature-map checks (`scripts/check_feature_map.py`), `ruff`, and the full test suite.
-  2. For bug fixes: write the failing test first, commit it, then instruct the agent to make it pass without modifying the test (see `.gemini/skills/tdd/SKILL.md`).
+  1. Run `make verify` (or `./scripts/verify.sh`). Runs YAML docs-chain checks (`scripts/check_docs_chain.py`), index freshness (`scripts/generate_docs_index.py`), directive drift checks (`scripts/check_agents_md.py`), agent surface consistency (`scripts/agent_surfaces.py`), Python layer boundaries (`scripts/check_boundaries.py`), feature-map checks (`scripts/check_feature_map.py`), `ruff`, and the full test suite.
+  2. For bug fixes: write the failing test first, commit it, then instruct the agent to make it pass without modifying the test (see `.agents/skills/tdd/SKILL.md`).
   3. Run continuous evals via `make eval` (automatically enforces SHA-256 dataset locks via `scripts/audit_eval_integrity.py` and planted-mutant grader validation via `scripts/validate_eval_graders.py` when `evals/manifest.json` is present).
   4. Optional Tier 3 live verification gate: configure `live-suites.json` from `docs/templates/live-suites.template.json` and run `scripts/verify_live_receipt.py` alongside `enable_live_receipt_gate` in `sdlc-guard.json`.
 
@@ -210,6 +214,13 @@ cd /path/to/my-new-project
 
 # 3. Verify baseline health:
 make verify && make eval
+```
+
+**Setup wizard**: in a terminal, `bootstrap.sh` (and `make update-sdlc`) first shows every option in a numbered table with its default and source (`default`, `detected`, `flag`). Press **Enter** to accept all, type a **row number** to change just that setting, **`c`** to walk every setting, or **`n`** to abort without writing anything. It then prints the equivalent one-line command with `--yes`. Runs with `--yes`/`-y`, `CI` set, or no terminal skip the prompts and use the defaults.
+
+```bash
+# Accept defaults without prompts and install companion plugins for agent CLIs found on PATH:
+curl -fsSL https://raw.githubusercontent.com/cc4i/ai-native-sdlc-starter/main/bootstrap.sh | bash -s -- /path/to/my-web-app --stack=typescript --tools=codex,copilot --install-plugins=superpowers,modern-web-guidance,chrome-devtools --yes
 ```
 
 ### Option B: Cloning this Template

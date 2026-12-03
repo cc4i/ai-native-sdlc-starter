@@ -50,7 +50,7 @@ def run_eval_case(eval_case: dict, root_dir: Path) -> tuple[bool, list[str]]:
     elif "plan" in eval_id:
         target_file = templates_dir / "plan.template.md"
     else:
-        target_file = root_dir / "GEMINI.md"
+        target_file = root_dir / "AGENTS.md"
 
     if not target_file.exists():
         errors.append(f"Target file {target_file} not found")

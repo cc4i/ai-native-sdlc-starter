@@ -9,6 +9,7 @@ Checks:
    (prevents macOS case-insensitivity bugs from breaking Linux CI).
 4. Each primary directive stays below `WORD_CEILING` so deep knowledge lives in
    skills and post-mortems live in `docs/references/lessons.md`.
+5. Thin harness adapters (`CLAUDE.md`, `DSH.md`) reference `AGENTS.md`, the single rulebook.
 
 Exit codes: 0 clean, 1 claims no longer hold.
 """
@@ -33,7 +34,9 @@ def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
 REPO = _resolve_repo_root(__file__)
 DEFAULT_WORD_CEILING = 2500
 
-PRIMARY_DIRECTIVES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "DSH.md", "CODEX.md")
+PRIMARY_DIRECTIVES = ("AGENTS.md", "CLAUDE.md", "DSH.md")
+# Thin harness adapters must defer to AGENTS.md, the single rulebook.
+ADAPTER_DIRECTIVES = ("CLAUDE.md", "DSH.md")
 
 _PATH = re.compile(
     r"`([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+/?"
@@ -200,7 +203,13 @@ def main(argv: list[str] | None = None) -> int:
                     "Move deep invariants to skills and post-mortems to docs/references/lessons.md."
                 )
 
-    # 4. Exact case tracking in git
+        # 4. Thin adapters defer to AGENTS.md instead of duplicating rules
+        if name in ADAPTER_DIRECTIVES and (repo / "AGENTS.md").is_file() and "AGENTS.md" not in text:
+            problems.append(
+                f"{name}: must reference AGENTS.md (single rulebook); keep only harness-specific notes here"
+            )
+
+    # 5. Exact case tracking in git
     problems.extend(check_case_tracked_directives(repo, PRIMARY_DIRECTIVES))
 
     if problems:

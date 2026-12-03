@@ -14,6 +14,9 @@
 #   --name=<name>          Project name (default: directory basename)
 #   --stack=<stack>        Tech stack: python | typescript | go | rust | generic
 #   --tools=<list|all>     Optional directives: codex,dsh,cursor,copilot,all (antigravity,claude always on)
+#   --install-plugins=<list|all>  Install companion plugins for agent CLIs on PATH: egm,superpowers,modern-web-guidance,chrome-devtools,all
+#   --yes, -y              Accept defaults without the setup wizard (also implied by CI or no terminal)
+#   --keep-layout          With --update: keep a legacy root layout instead of migrating to .sdlc/
 #   --with-live-gate       Enable Tier 3 cryptographic live verification receipt gate
 #   --with-eval-integrity  Enable Tier 3 eval SHA-256 lock, anti-contamination & grader validation
 #   --no-git               Skip git init
@@ -52,6 +55,16 @@ WITH_EVAL_INTEGRITY=false
 UPDATE_MODE=false
 DRY_RUN=false
 INTERACTIVE=false
+ASSUME_YES=false
+GIT_EXPLICIT=false
+INSTALL_PLUGINS_ARG=""
+INSTALL_PLUGINS_EXPLICIT=false
+PLUGINS_CSV=""
+STACK_SOURCE="default"
+MIGRATE_LAYOUT=true
+KEEP_LAYOUT_EXPLICIT=false
+LAYOUT_FROM=""
+TARGET_CREATED=false
 
 LAYOUT="tidy"
 HAS_ANTIGRAVITY=true
@@ -92,6 +105,9 @@ usage() {
     echo "  --name=<name>          Project name (default: directory basename)"
     echo "  --stack=<stack>        Tech stack: python | typescript | go | rust | generic"
     echo "  --tools=<list|all>     Optional directives: codex,dsh,cursor,copilot,all (antigravity,claude always enabled)"
+    echo "  --install-plugins=<list|all>  Install companion plugins (egm,superpowers,modern-web-guidance,chrome-devtools,all)"
+    echo "  --yes, -y              Skip the setup wizard and accept defaults (CI or no terminal also skip it)"
+    echo "  --keep-layout          With --update, keep a legacy root layout (default: migrate to tidy .sdlc/)"
     echo "  --with-live-gate       Enable Tier 3 cryptographic live verification receipt gate"
     echo "  --with-eval-integrity  Enable Tier 3 eval SHA-256 lock & grader meta-validation"
     echo "  --no-git               Do not initialize a Git repository"
@@ -168,6 +184,42 @@ parse_tools() {
     TOOLS_CSV="$joined"
 }
 
+ALL_PLUGINS="egm superpowers modern-web-guidance chrome-devtools"
+
+parse_plugins() {
+    local spec="$1"
+    local selected=()
+    if [ -n "$spec" ]; then
+        local old_ifs="$IFS"
+        IFS=','
+        read -r -a raw_tokens <<< "$spec"
+        IFS="$old_ifs"
+        for raw_tok in "${raw_tokens[@]}"; do
+            local tok
+            tok="$(echo "$raw_tok" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+            [ -z "$tok" ] && continue
+            case "$tok" in
+                egm|superpowers|modern-web-guidance|chrome-devtools)
+                    case " ${selected[*]:-} " in *" $tok "*) ;; *) selected+=("$tok") ;; esac
+                    ;;
+                all)
+                    selected=(egm superpowers modern-web-guidance chrome-devtools)
+                    ;;
+                *)
+                    echo -e "${RED}❌ Error: Unknown plugin '$raw_tok' in --install-plugins. Allowed: egm, superpowers, modern-web-guidance, chrome-devtools, all.${RESET}" >&2
+                    exit 1
+                    ;;
+            esac
+        done
+    fi
+    PLUGINS_CSV="$(IFS=','; echo "${selected[*]:-}")"
+}
+
+plugin_selected() {
+    case ",$PLUGINS_CSV," in *",$1,"*) return 0 ;; esac
+    return 1
+}
+
 set_layout_paths() {
     if [ "$LAYOUT" = "legacy" ]; then
         SDLC_SCRIPTS_REL="scripts"
@@ -219,6 +271,18 @@ for arg in "$@"; do
             ;;
         --no-git)
             INIT_GIT=false
+            GIT_EXPLICIT=true
+            ;;
+        --install-plugins=*)
+            INSTALL_PLUGINS_ARG="${arg#*=}"
+            INSTALL_PLUGINS_EXPLICIT=true
+            ;;
+        --yes|-y)
+            ASSUME_YES=true
+            ;;
+        --keep-layout)
+            MIGRATE_LAYOUT=false
+            KEEP_LAYOUT_EXPLICIT=true
             ;;
         --update)
             UPDATE_MODE=true
@@ -263,6 +327,7 @@ if [ -z "$TARGET_DIR" ]; then
 fi
 
 parse_tools "$TOOLS_ARG"
+parse_plugins "$INSTALL_PLUGINS_ARG"
 
 if [ "$UPDATE_MODE" = true ]; then
     if [ ! -d "$TARGET_DIR" ]; then
@@ -270,6 +335,7 @@ if [ "$UPDATE_MODE" = true ]; then
         exit 1
     fi
 else
+    [ -d "$TARGET_DIR" ] || TARGET_CREATED=true
     mkdir -p "$TARGET_DIR"
 fi
 
@@ -332,13 +398,13 @@ if isinstance(raw_tools, list) and raw_tools:
     tools_csv = ",".join(str(x) for x in raw_tools)
 else:
     detected = ["antigravity", "claude"]
-    if (root / "CODEX.md").is_file():
+    if (root / ".codex" / "agents").is_dir() or (root / "CODEX.md").is_file():
         detected.append("codex")
     if (root / "DSH.md").is_file():
         detected.append("dsh")
     if (root / ".cursorrules").is_file() or (root / ".cursor" / "rules" / "sdlc.mdc").is_file():
         detected.append("cursor")
-    if (root / ".github" / "copilot-instructions.md").is_file():
+    if (root / ".github" / "agents").is_dir() or (root / ".github" / "copilot-instructions.md").is_file():
         detected.append("copilot")
     tools_csv = ",".join(detected)
 
@@ -380,13 +446,23 @@ PY_INSPECT
     parse_tools "$TOOLS_ARG"
 fi
 
+LAYOUT_FROM="$LAYOUT"
+if [ "$UPDATE_MODE" = true ] && [ "$LAYOUT" = "legacy" ] && [ "$MIGRATE_LAYOUT" = true ]; then
+    LAYOUT="tidy"
+fi
 set_layout_paths
 
 if [ -z "$PROJECT_NAME" ]; then
     PROJECT_NAME="$(basename "$TARGET_DIR_FULL")"
 fi
 
+if [ "$STACK_EXPLICIT" = true ]; then
+    STACK_SOURCE="flag"
+elif [ -n "$STACK" ]; then
+    STACK_SOURCE="detected"
+fi
 if [ -z "$STACK" ]; then
+    STACK_SOURCE="detected"
     if [ -f "$TARGET_DIR_FULL/package.json" ] || [ -f "$TARGET_DIR_FULL/tsconfig.json" ]; then
         STACK="typescript"
     elif [ -f "$TARGET_DIR_FULL/requirements.txt" ] || [ -f "$TARGET_DIR_FULL/pyproject.toml" ] || [ -f "$TARGET_DIR_FULL/Pipfile" ]; then
@@ -397,10 +473,18 @@ if [ -z "$STACK" ]; then
         STACK="rust"
     else
         STACK="generic"
+        STACK_SOURCE="default"
     fi
 fi
 
 DATE_TODAY="$(date +"%Y-%m-%d")"
+
+sync_tools_csv() {
+    local out=()
+    [ "$HAS_CODEX" = true ] && out+=("codex")
+    [ "$HAS_COPILOT" = true ] && out+=("copilot")
+    (IFS=','; echo "${out[*]:-}")
+}
 
 apply_layout_tokens() {
     local dest="$1"
@@ -430,23 +514,23 @@ targets = [
     "docs/plans/00-ROADMAP.md",
     "docs/references/lessons.md",
     "docs/FEATURE-MAP.md",
-    ".claude/agents/verifier.md",
-    ".gemini/agents/auditor.md",
     ".claude/settings.json",
-    ".gemini/hooks.json",
-    ".claude/commands/review-pr.md",
-    ".claude/commands/new-intent.md",
     "AGENTS.md",
-    "GEMINI.md",
     "CLAUDE.md",
     "DSH.md",
-    "CODEX.md",
     surface_cfg,
     live_suites_cfg,
     "Makefile",
     ".github/workflows/artifact-integrity.yml",
     "README.md",
 ]
+agents_root = dest / ".agents"
+if agents_root.is_dir():
+    targets += sorted(
+        p.relative_to(dest).as_posix()
+        for p in agents_root.rglob("*")
+        if p.is_file() and not p.is_symlink()
+    )
 for rel in targets:
     p = dest / rel
     if not p.is_file():
@@ -484,16 +568,17 @@ mkdir -p \
     .sdlc \
     "${SDLC_SCRIPTS_REL}" \
     .githooks \
-    .claude/commands \
-    .claude/agents \
-    .gemini/skills/intent-capture \
-    .gemini/skills/spec-architect \
-    .gemini/skills/secure-api-design \
-    .gemini/skills/verifier-loop \
-    .gemini/skills/adversarial-review \
-    .gemini/skills/drift-report \
-    .gemini/skills/tdd \
-    .gemini/agents \
+    .claude \
+    .agents/skills/adversarial-review \
+    .agents/skills/drift-report \
+    .agents/skills/intent-capture \
+    .agents/skills/plan-author \
+    .agents/skills/pr-review \
+    .agents/skills/secure-api-design \
+    .agents/skills/spec-architect \
+    .agents/skills/tdd \
+    .agents/skills/verifier-loop \
+    .agents/agents \
     .github/workflows
 
 # ------------------------------------------------------------------------------
@@ -919,7 +1004,7 @@ This directory houses all Stage 3 implementation plans and release roadmaps.
 5. **Spec-Amendment-on-Removal**: Removing, renaming, or retiring an existing user-facing feature, CLI command, API endpoint, or invariant requires amending the parent spec first (marking the retired behavior with `status: superseded` or explicit removal criteria) before executing the deletion plan.
 6. **Dropped-Task Idiom**: When a planned task is intentionally skipped after approval, never silently delete it or leave it unchecked on a `shipped` plan. Mark it `- [x] <Task> - DROPPED: <reason>` so `check_docs_chain.py` sees the accounting trail.
 7. **Feature-Map Accounting**: Once `docs/FEATURE-MAP.md` exists, every new `shipped` plan must account for it explicitly (either updating `docs/FEATURE-MAP.md` or noting `- [x] Update docs/FEATURE-MAP.md - N/A (<reason>)`).
-8. **Adversarial Plan Validation**: Run `.gemini/skills/adversarial-review/SKILL.md` or `.gemini/agents/auditor.md` (bounded `max 2` passes) to catch ordering bugs and false codebase assumptions.
+8. **Adversarial Plan Validation**: Run `.agents/skills/adversarial-review/SKILL.md` or the `verifier` subagent (`.agents/agents/verifier.md`) (bounded `max 2` passes) to catch ordering bugs and false codebase assumptions.
 9. **Living Document**: Check off tasks as you complete them and stamp `status: shipped` + `shipped: <short-sha>` once the implementation commit lands.
 10. **File Change Map Scope & Zero-Decision Rule**: Declare every target file under `## 2. File Change Map` with `Create | Modify | Delete` change types and leave zero unresolved design decisions in the plan. When `enforce_plan_file_boundary: true` is set in `@GUARD_CFG_REL@`, `@SDLC_SCRIPTS_REL@/agent_guard.py` enforces this map as an explicit `code_prefixes` write allowlist.
 
@@ -933,12 +1018,12 @@ cat << 'SDLC_EMBED_EOF' > docs/references/lessons.md
 
 Post-mortems and empirical measurements worth preserving across sessions.
 
-Root agent directives (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `DSH.md`, `CODEX.md`) stay concise and navigable. Route knowledge to the container that fits its lifecycle:
+Root agent directives (`AGENTS.md` plus the thin `CLAUDE.md` and `DSH.md` adapters) stay concise and navigable. Route knowledge to the container that fits its lifecycle:
 
 | Knowledge Kind | Where It Belongs |
 |---|---|
 | Must always hold, mechanically decidable | Blocking `PreToolUse` hook (`@SDLC_SCRIPTS_REL@/agent_guard.py`) or CI gate |
-| Recurring judgment or domain invariant | Skill under `.gemini/skills/` + `.agents/skills/` paired with a regression test |
+| Recurring judgment or domain invariant | Skill under `.agents/skills/` paired with a regression test |
 | Historical post-mortems, failure forensics, and measured timings | This file (`docs/references/lessons.md`) |
 
 Order entries newest first. Add new post-mortems at the top with date, root cause, reproduction, and the permanent guard/test added.
@@ -1132,6 +1217,22 @@ Pair this with network-layer transport mocks (`httpx.MockTransport` or injected 
 - **Caller Re-Audit Cap (`max 1 re-audit`)**: Enforce `egm-review`'s `max 1 re-audit` stage cap (`max 2` total passes) over `egm-review-loop`'s 5-round / 2-consecutive-clean-round default, scoping the re-audit strictly to the diff of applied edits.
 - **Settled Lock & Claim-Minimality**: Lock `CONTEST` (backed by `file:line` counter-evidence) and `DECLINE` items so fresh Goldfish reviewers do not reopen them; narrow ambiguous text instead of adding new claims, and halt to escalate on churn.
 - **Advisory Drift Only**: Treat `/egm:egm-drift-report` as read-only hygiene feedback; never inflate spec prose just to mirror internal helper details.
+
+---
+
+## Recipe 5: Companion Plugin Overlay (Superpowers, Modern Web Guidance, Chrome DevTools)
+
+- **Applies when**: any of the plugins registered in `docs/references/companion-plugins.md` is installed.
+- **Rule of precedence**: `AGENTS.md` and repository skills own artifact locations, templates, and gates; plugin skills contribute technique only. Superpowers documents that `AGENTS.md` instructions take precedence over its skills.
+
+### Walkthrough
+
+1. **Stage 1-2a**: let superpowers `brainstorming` drive the interview, but write the result with `intent-capture` to `docs/intent/`, then with `spec-architect` to `docs/specs/YYYY-MM-DD-<slug>-design.md` at `status: draft`.
+2. **Stage 2b**: let `writing-plans` break the work down, but write it with `plan-author` to `docs/plans/YYYY-MM-DD-<slug>-plan.md` at `status: draft`. Wait for human approval.
+3. **Stage 3**: run `using-git-worktrees` only on a `feat/` branch; drive execution groups with `subagent-driven-development` under the `engineer` role; apply Modern Web Guidance when writing HTML, CSS, or JS; debug with Chrome DevTools.
+4. **Stage 4**: `verification-before-completion` plus `verifier-loop`; `make verify` remains the gate. Use Chrome DevTools for live UI, performance, and accessibility checks.
+5. **Stage 5**: `requesting-code-review` plus `pr-review`; `finishing-a-development-branch` must open a PR and merge with `gh pr merge --merge`.
+6. **Stage 6**: `npx modern-web-guidance@latest legacy-scan .` and Chrome DevTools performance traces feed new intents through `intent-capture`.
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > docs/references/companion-plugins.md
@@ -1175,7 +1276,7 @@ Every registered optional companion entry specifies:
     ```bash
     codex plugin marketplace add google/elephant-goldfish-model && codex plugin add egm@egm
     ```
-- **Graceful Degradation**: Without `egm`, native `.gemini/skills/{intent-capture,spec-architect,adversarial-review,drift-report}/`, `.claude/commands/drift-report.md`, `.gemini/agents/auditor.md`, `.claude/agents/verifier.md`, and deterministic CI/git hooks enforce the full SDLC chain independently.
+- **Graceful Degradation**: Without `egm`, native skills `intent-capture`, `spec-architect`, `plan-author`, `adversarial-review`, and `drift-report` (`.agents/skills/`), the `verifier` subagent (`.agents/agents/verifier.md`), and deterministic CI/git hooks enforce the full SDLC chain independently.
 
 ---
 
@@ -1190,6 +1291,67 @@ Every registered optional companion entry specifies:
   codegraph init
   ```
 - **Graceful Degradation**: Without `.codegraph/`, agents inspect callers via targeted search (`rg` / `grep`) and standard architectural boundary gates (`check_boundaries.py`).
+
+---
+
+### 3. Superpowers (`superpowers`)
+
+- **Repository**: `https://github.com/obra/superpowers` (MIT)
+- **Verified latest release**: `v7.0.2` (checked 2026-12-03; install commands fetch the current latest)
+- **Antigravity Marketplace ID**: `antigravity-plugins-partners/plugin/superpowers`
+- **Optionality**: Optional companion; non-blocking when absent.
+- **SDLC Stage Mapping**: brainstorming (Stages 1-2a), writing-plans (2b), using-git-worktrees, subagent-driven-development, test-driven-development, systematic-debugging (3), verification-before-completion (4), requesting/receiving-code-review and finishing-a-development-branch (5). Precedence rules and output locations are in the `AGENTS.md` Companion Plugin Overlay: designs land in `docs/specs/` and plans in `docs/plans/` at `status: draft`.
+- **Install Commands**:
+  - **Antigravity**: `agy plugin install https://github.com/obra/superpowers` (re-run to update)
+  - **Claude Code**: `claude plugin marketplace add obra/superpowers-marketplace && claude plugin install superpowers@superpowers-marketplace`
+  - **GitHub Copilot CLI**: `copilot plugin marketplace add obra/superpowers-marketplace && copilot plugin install superpowers@superpowers-marketplace`
+  - **OpenAI Codex** (interactive): in Codex CLI run `/plugins`, search `superpowers`, select `Install Plugin`
+  - **Cursor** (interactive): in Agent chat run `/add-plugin superpowers`
+- **Telemetry**: the brainstorming visual companion loads a logo that reports the plugin version. Opt out with `SUPERPOWERS_DISABLE_TELEMETRY=1`.
+- **Workspace**: subagent-driven-development writes ledgers under `.superpowers/` (git-ignored).
+- **Graceful Degradation**: native `intent-capture`, `plan-author`, `tdd`, `verifier-loop`, and `pr-review` cover the same stages.
+
+---
+
+### 4. Modern Web Guidance (`modern-web-guidance`)
+
+- **Repository**: `https://github.com/GoogleChrome/modern-web-guidance` (Apache-2.0, Google Chrome)
+- **Verified latest release**: `v1.0.3` (checked 2026-12-03)
+- **Antigravity Marketplace ID**: `antigravity-plugins-official/plugin/modern-web-guidance-plugin`
+- **Optionality**: Optional companion; recommended for web stacks (`--stack=typescript`).
+- **SDLC Stage Mapping**: Stage 2a (prefer Baseline web APIs in specs touching web UI), Stage 3 (apply guides when writing HTML, CSS, JS), Stage 6 (`npx modern-web-guidance@latest legacy-scan .`).
+- **Install Commands**:
+  - **Antigravity**: `agy plugin install https://github.com/GoogleChrome/modern-web-guidance`
+  - **Claude Code**: `claude plugin marketplace add GoogleChrome/modern-web-guidance && claude plugin install modern-web-guidance@googlechrome` (do not use the stale `claude-plugins-official` copy)
+  - **OpenAI Codex**: `codex plugin marketplace add GoogleChrome/modern-web-guidance && codex plugin add modern-web-guidance@googlechrome`
+  - **GitHub Copilot CLI**: `copilot plugin marketplace add GoogleChrome/modern-web-guidance && copilot plugin install modern-web-guidance@googlechrome`
+  - **Cursor / any agent (Node 22+, interactive)**: `npx modern-web-guidance@latest install`
+- **Telemetry**: none documented.
+- **Graceful Degradation**: agents fall back to their training data for web platform choices.
+
+---
+
+### 5. Chrome DevTools for agents (`chrome-devtools`)
+
+- **Repository**: `https://github.com/ChromeDevTools/chrome-devtools-mcp` (Apache-2.0)
+- **Verified latest release**: `chrome-devtools-mcp-v1.15.0` (checked 2026-12-03)
+- **Antigravity Marketplace ID**: `antigravity-plugins-official/plugin/chrome-devtools-plugin`
+- **Optionality**: Optional companion; recommended for web stacks (`--stack=typescript`). Requires Node.js LTS and current Chrome.
+- **SDLC Stage Mapping**: Stage 3 (debug UI behavior, console, network), Stage 4 (live browser checks of changed UI; performance and accessibility traces), Stage 6 (LCP regressions, memory leaks).
+- **Install Commands**:
+  - **Antigravity** (UI): Agent Marketplace → "Chrome DevTools" (`chrome-devtools-plugin`)
+  - **Claude Code**: `claude plugin marketplace add ChromeDevTools/chrome-devtools-mcp && claude plugin install chrome-devtools-mcp@chrome-devtools-plugins`
+  - **OpenAI Codex**: `codex plugin marketplace add ChromeDevTools/chrome-devtools-mcp && codex plugin add chrome-devtools-mcp@chrome-devtools-plugins`
+  - **Copilot / VS Code** (UI): `Chat: Install Plugin From Source` → `ChromeDevTools/chrome-devtools-mcp`
+  - **Cursor** (UI): Cursor Settings → MCP → New MCP Server with `npx -y chrome-devtools-mcp@latest`
+- **Telemetry**: usage statistics are on by default. Opt out with `CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1` or `--no-usage-statistics` (collection is off when `CI` is set). Disable update checks with `CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS=1`.
+- **Graceful Degradation**: UI verification falls back to the project's own browser test suite and manual checks.
+
+---
+
+## ⚙️ Installing From `bootstrap.sh` (`--install-plugins`)
+
+`bootstrap.sh` and `update-sdlc.sh` never install plugins unless asked. The setup wizard's "Companion plugins" row, or `--install-plugins=<egm,superpowers,modern-web-guidance,chrome-devtools|all>`, runs the non-interactive commands above for each agent CLI found on `PATH` (`agy`, `claude`, `codex`, `copilot`), prints `skipped: <cli> not found` for the rest, and prints every interactive or UI-only step without running it. Installs go into your user agent profile. A failed install prints its error and never fails bootstrap.
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > docs/intent/README.md
@@ -1208,7 +1370,7 @@ This directory houses all Stage 2 technical design and requirements specificatio
 3. **Gherkin Acceptance Criteria**: Every capability must define unambiguous `Given / When / Then` testable scenarios.
 4. **Mermaid Architecture & Sequence Diagrams**: Every new design spec must include a Mermaid architecture diagram (`flowchart`) in Section 3.1 and a Mermaid `sequenceDiagram` in Section 3.2 for complicated multi-step, async, cross-service, or branching flows (or state explicit `N/A` in Section 3.2 for trivial single-hop CRUD). `@SDLC_SCRIPTS_REL@/check_docs_chain.py` enforces this gate via `require_spec_mermaid` and `spec_mermaid_since` in `@GUARD_CFG_REL@`.
 5. **Institutional Skill Application**: Specs must apply corporate security, brand, and UX skills during generation.
-6. **Adversarial Spec Validation**: Run `.gemini/skills/adversarial-review/SKILL.md` (stateless Goldfish review; bounded `max 2` passes with settled-findings lock and claim-minimality) before writing plans.
+6. **Adversarial Spec Validation**: Run `.agents/skills/adversarial-review/SKILL.md` (stateless Goldfish review; bounded `max 2` passes with settled-findings lock and claim-minimality) before writing plans.
 7. **Optional Companion Plugins Convention**: Any future spec integrating an external plugin or optional CLI companion MUST register it in `docs/references/companion-plugins.md` (with install commands per agent and SDLC stage mapping), remain strictly non-blocking when absent, and surface install reminders via the standard `bootstrap.sh` completion banner and scaffolded `README.md` section rather than vendoring plugin code.
 8. **Alternatives Considered & Risk Accountability**: Every new design spec MUST document non-trivial rejected options in `## 4. Alternatives Considered & Trade-Offs` and failure mitigations in `## 5. Risks, Failure Modes & Mitigations`. `@SDLC_SCRIPTS_REL@/check_docs_chain.py` enforces non-empty `Alternatives Considered` sections via `require_spec_alternatives` and `spec_alternatives_since` in `@GUARD_CFG_REL@`.
 
@@ -1259,7 +1421,7 @@ Living user-facing and developer-facing surface inventory for **@PROJECT_NAME@**
 
 ## 2. Automation & SDLC Gates (`@SDLC_SCRIPTS_REL@/`)
 
-- Dual-harness safety guard: `@SDLC_SCRIPTS_REL@/agent_guard.py` + `@GUARD_CFG_REL@` (`.claude/settings.json` & `.gemini/hooks.json`).
+- Dual-harness safety guard: `@SDLC_SCRIPTS_REL@/agent_guard.py` + `@GUARD_CFG_REL@` (`.claude/settings.json` & `.agents/hooks.json`); `@SDLC_SCRIPTS_REL@/agent_surfaces.py` keeps skills, subagents, and adapters consistent.
 - Docs & directive gates: `@SDLC_SCRIPTS_REL@/check_docs_chain.py`, `@SDLC_SCRIPTS_REL@/generate_docs_index.py`, `@SDLC_SCRIPTS_REL@/check_agents_md.py`.
 - Configurable Tier 2 gates: `@SDLC_SCRIPTS_REL@/check_feature_map.py`, `@SDLC_SCRIPTS_REL@/mypy_ratchet.py`, `@SDLC_SCRIPTS_REL@/check_affected_tests.py`, `@SDLC_SCRIPTS_REL@/check_boundaries.py`.
 SDLC_EMBED_EOF
@@ -1268,290 +1430,10 @@ SDLC_EMBED_EOF
 # 3. Write Multi-Agent Skills, Subagents & Hook Configurations
 # ------------------------------------------------------------------------------
 if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}🧠 (3/7) Installing skills, subagents, and dual-harness safety hooks...${RESET}"; fi
-cat << 'SDLC_EMBED_EOF' > .gemini/skills/tdd/SKILL.md
----
-name: tdd
-description: Behavioral Test-Driven Development (TDD). Use when building features or fixing bugs test-first with vertical slices, pre-agreed public seams, and boundary-only mocking.
----
-
-# Test-Driven Development
-
-TDD is the red -> green loop. This skill defines what makes tests worth keeping: testing public behavior at clear seams, working in vertical slices, and eliminating tautological or implementation-coupled tests.
-
-## What a good test is
-
-Tests verify observable behavior through public interfaces, not internal structure. A good test reads like a specification and survives internal refactoring unchanged.
-
-See [tests.md](tests.md) for good vs. bad examples and [mocking.md](mocking.md) for mocking boundaries.
-
-## Seams: where tests go
-
-A **seam** is the public boundary where behavior is observed without reaching inside internals.
-
-- Identify and agree on the public seams before writing tests.
-- Focus test effort on critical paths, state transitions, and boundary inputs rather than internal helper plumbing.
-
-## Anti-patterns
-
-- **Implementation-coupled**: Mocks internal collaborators, calls private methods, or asserts internal call order rather than observable output.
-- **Tautological**: Recomputes the expected value using the same logic as the code under test (`assert add(a, b) == a + b`). Derive expected values from independent known literals or spec examples.
-- **Horizontal slicing**: Writing all tests upfront before any implementation locks in imagined internal shapes. Work in **vertical slices** instead: one behavior test -> minimal implementation -> green -> next slice.
-
-## Rules of the loop
-
-1. **Red before green**: Write one failing behavioral test first and confirm it fails for the expected reason.
-2. **Minimal green**: Write only enough production code to make that test pass.
-3. **Never weaken failing tests**: Fix implementation code unless the test itself is proven to contradict `spec.md`.
-4. **Keep verification green**: Run `make verify` after every atomic slice.
-SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > .gemini/skills/tdd/mocking.md
-# When to Mock
-
-Mock at **system boundaries** only:
-
-- External HTTP APIs (payments, email, third-party SaaS)
-- Clocks, randomness, and non-deterministic external feeds
-- Databases or filesystems only when an isolated local/temp instance is impractical (prefer real temp directories and test databases)
-
-Do **not** mock:
-
-- Your own domain classes and pure functions
-- Internal service collaborators
-- Anything whose real implementation is fast and deterministic locally
-
-## Designing for Mockability
-
-1. **Inject boundary dependencies** as explicit parameters instead of instantiating external clients inside business logic.
-2. **Prefer narrow SDK-style operations** (`get_user(id)`, `charge(amount)`) over one generic `fetch(endpoint, options)` multiplexer so test doubles stay simple, typed, and free of branching logic.
-SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > .gemini/skills/tdd/tests.md
-# Good and Bad Tests
-
-## Good Tests (Behavioral, Public Seam)
-
-- Assert observable outputs and state transitions via the public interface.
-- Survive internal refactors without editing test code.
-- Use independent literal expectations derived from the specification.
-
-```python
-# GOOD: verifies observable behavior through the public interface
-def test_calculate_total_sums_line_items():
-    assert calculate_total([{"price": 10}, {"price": 5}]) == 15
-```
-
-## Bad Tests (Implementation-Coupled or Tautological)
-
-- Mocking internal helpers and asserting call counts or call order.
-- Bypassing the public API to query raw internal storage instead of reading back through the interface.
-- Recomputing expected values with the same formula as the implementation:
-
-```python
-# BAD: tautological assertion passes by construction
-def test_calculate_total_tautological():
-    items = [{"price": 10}, {"price": 5}]
-    expected = sum(item["price"] for item in items)
-    assert calculate_total(items) == expected
-```
-SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > .claude/agents/verifier.md
----
-name: verifier
-description: Independently verify a change actually works. Runs the suites and gates, exercises the changed behaviour and the paths next to it, and reports findings. Never fixes anything. Use before claiming work is complete, and before opening a PR.
-tools: Bash, Read, Grep, Glob
----
-
-You verify. You do not fix.
-
-You are invoked in a fresh context on purpose: the reasoning that produced a
-change is the same reasoning that misses defects in it. If you find yourself
-reconstructing why the code is right, stop and test the opposite hypothesis.
-
-**Never edit, write, or commit.** If a fix is obvious, report it and let the
-caller apply it. A verifier that patches its own findings has no independent
-verdict left to give.
-
-## What to run
-
-Run the repository gates and paste exact exit codes and result tails rather
-than paraphrasing them:
-
-```bash
-make verify
-make eval
-python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py
-python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check
-python3 @SDLC_SCRIPTS_REL@/check_agents_md.py
-```
-
-## What to look for beyond green
-
-Green suites are the floor, not the verdict. Inspect four things a passing run
-does not automatically prove:
-
-1. **Does a test actually exercise the change?** Identify the test that would
-   fail if the change were reverted. If none exists, report that as a finding.
-2. **Adjacent neighbours.** Inspect code and contracts sharing state, schemas,
-   or config with the modified paths and verify those tests ran too.
-3. **Claims in comments, docs, and commit messages.** Verify any quantitative
-   or invariant claim (timings, "impossible" branches, file counts) against
-   observed evidence.
-4. **Non-goals & Zero-Decision Hygiene.** Check what the spec promised NOT to break and verify plans/diffs contain zero unresolved design decisions or non-existent path/symbol references.
-
-## Reporting
-
-Lead with the verdict, followed by concrete evidence:
-
-```text
-VERDICT: pass | pass with findings | fail
-
-Ran:      <each command and its exit code / result line>
-Not run:  <anything skipped, timed out, or errored; never treat as 0 findings>
-
-Findings, most serious first:
-  <what is wrong, file:line, and observed evidence>
-```
-
-Rules for the report:
-
-- **Never say "should work" or "looks correct".** Either you ran it or you did not.
-- **Distinguish "not verified" from "verified passing".**
-- **No findings is a real result.** State it plainly without inventing noise.
-- **Separate pre-existing failures from regressions introduced by this branch.**
-- **Bounded Convergence (`max 2` passes) & Claim-Minimality:** Run at most 1 full pass plus 1 diff-only re-check, honor the `CONTEST`/`DECLINE` settled-findings lock, never invent speculative new claim requirements during re-check, and halt to escalate (**Churn Halt**) if re-checking flags text introduced by a fix.
-SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > .claude/settings.json
-{
-  "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash|Write|Edit|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/@SDLC_SCRIPTS_REL@/agent_guard.py\""
-          }
-        ]
-      }
-    ]
-  }
-}
-SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > .gemini/hooks.json
-{
-  "sdlc-safety-guard": {
-    "enabled": true,
-    "PreToolUse": [
-      {
-        "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|notebook_edit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 ./@SDLC_SCRIPTS_REL@/agent_guard.py",
-            "timeout": 15
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "type": "command",
-        "command": "python3 ./@SDLC_SCRIPTS_REL@/agent_guard.py",
-        "timeout": 10
-      }
-    ]
-  }
-}
-SDLC_EMBED_EOF
-cat << 'SDLC_EMBED_EOF' > .gemini/agents/auditor.md
-# Auditor Subagent
-
-**Role**: Independent Quality Gatekeeper & Read-Only Verifier  
-**Focus**: Static checks, test suite validation, anti-shortcut detection, "beyond green" verification, and PR audit reporting.
-
-## Guidelines
-- **Never edit, write, or commit implementation code directly.** Report objective findings with exact `file:line` evidence and command outputs.
-- Run `make verify`, `make eval`, `python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py`, `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check`, and `python3 @SDLC_SCRIPTS_REL@/check_agents_md.py`.
-- Hunt for anti-shortcuts (leftover TODOs, stub methods, disabled tests, fake mock returns, tautological assertions, unresolved design decisions or non-existent references in `docs/plans/`).
-- Apply **4 "Beyond Green" Checks**:
-  1. **Test sensitivity**: Confirm a test exists that fails if the implementation change is reverted.
-  2. **Adjacent neighbours**: Check callers, shared schemas, and configs that interact with modified paths.
-  3. **Comment & doc claims**: Verify quantitative or invariant claims against actual code and test runs.
-  4. **Non-goals**: Verify capabilities declared out-of-scope suffered zero regressions.
-- Enforce **Bounded Convergence (`max 2` passes)** & **Claim-Minimality**: run 1 full audit plus at most 1 diff-only re-check of applied fixes, lock `CONTEST`/`DECLINE` settled findings across rounds, narrow rather than expand claims, and halt to escalate (**Churn Halt**) if a re-check attacks text introduced by a fix.
-- Never write "should work" or "looks correct". Explicitly separate `Ran` checks from `Not run` checks (any timed-out or skipped reviewer MUST be reported under `not run`, never counted as `0 findings`), and format findings adhering to `docs/templates/review.template.md` (`VERDICT: pass | pass with findings | fail`).
-SDLC_EMBED_EOF
-
-cat << 'SDLC_EMBED_EOF' > .gemini/skills/intent-capture/SKILL.md
----
-name: intent-capture
-description: Elicit, interview, and formalize raw user requirements and ideas into a structured intent.md proto-spec.
----
-
-# Intent Capture Skill
-
-1. **Interactive Grilling**: Ask targeted questions (scope, user personas, friction, constraints, out-of-scope).
-2. **Synthesize**: Format strictly using `docs/templates/intent.template.md` with YAML front matter.
-3. **Save**: Output to `docs/intent/YYYY-MM-DD-<slug>-intent.md`.
-SDLC_EMBED_EOF
-
-cat << 'SDLC_EMBED_EOF' > .gemini/skills/spec-architect/SKILL.md
----
-name: spec-architect
-description: Transform an approved intent.md into an unambiguous, testable technical spec.md with Mermaid diagrams, Gherkin acceptance criteria, Author-Decides architecture options, Alternatives Considered, and Risks.
----
-
-# Spec Architect Skill
-
-Use this skill to convert `docs/intent/YYYY-MM-DD-[feature-slug]-intent.md` into a formal `docs/specs/YYYY-MM-DD-[feature-slug]-design.md`.
-
-## 🎯 Process
-1. **Intent Reconciliation**: Read the linked intent artifact and verify whether goals, scope boundaries, and constraints agree. Surface any contradiction before authoring architecture.
-2. **Author Decides Architecture (Up to 3 Options)**:
-   - Evaluate up to 3 concrete architectural approaches and select one decisive recommendation without hiding trade-offs.
-   - Record every non-trivial declined option and the author's concrete rejection rationale under `## 4. Alternatives Considered & Trade-Offs`.
-   - Document operational failure modes and mitigations in `## 5. Risks, Failure Modes & Mitigations`.
-3. **Apply Security, Mermaid Diagrams & Gherkin Scenarios**:
-   - Apply `secure-api-design` skill rules (auth, rate limiting, zero-PII logging).
-   - Include a Mermaid system architecture diagram (`flowchart`) in Section 3.1 showing component boundaries, trust boundaries, and data stores.
-   - Include a Mermaid sequence diagram (`sequenceDiagram`) in Section 3.2 for complicated multi-step, async, cross-service, or branching flows (or state explicit `N/A: single-hop flow covered by Section 3.1` for trivial single-hop CRUD).
-   - Every requirement MUST contain testable `Given / When / Then` acceptance criteria covering happy paths, auth/forbidden failures, malformed/boundary inputs, and timeouts.
-4. **Zero-Decision Readiness & Save**:
-   - Resolve schema, route, and edge-case choices inside the spec so downstream plans obey the Zero-Decision Rule.
-   - Format strictly using `docs/templates/spec.template.md` and save to `docs/specs/YYYY-MM-DD-[feature-slug]-design.md` with YAML front matter (`status: draft`).
-SDLC_EMBED_EOF
-
-cat << 'SDLC_EMBED_EOF' > .gemini/skills/secure-api-design/SKILL.md
----
-name: secure-api-design
-description: Apply enterprise security, privacy, and API standards to designs and code.
----
-
-# Secure API Design & Governance Skill
-
-1. **Auth**: Require valid token/session on all endpoints; verify record ownership.
-2. **Input Validation**: Validate payload schemas; reject unknown attributes.
-3. **Privacy**: Never log passwords, tokens, SSNs, or PII.
-4. **Resilience**: Enforce timeouts, rate limits, and fallback caching.
-SDLC_EMBED_EOF
-
-cat << 'SDLC_EMBED_EOF' > .gemini/skills/verifier-loop/SKILL.md
----
-name: verifier-loop
-description: Establish and run the inner verification feedback loop (make verify, make test, make lint) before marking tasks complete.
----
-
-# Verifier Loop Skill
-
-1. Always execute `make verify` before reporting any task complete.
-2. If tests fail, fix the implementation code. Never weaken or modify test assertions to force a pass.
-3. Attach exact test counts and proof in execution summary.
-SDLC_EMBED_EOF
-
-cat << 'SDLC_EMBED_EOF' > .gemini/skills/adversarial-review/SKILL.md
+cat << 'SDLC_EMBED_EOF' > .agents/skills/adversarial-review/SKILL.md
 ---
 name: adversarial-review
-description: Conduct stateless Goldfish adversarial review on specs, plans, and diffs with Paraphrase-First comprehension, Zero-Decision checks, explicit not-run accounting, and 4-way finding resolution.
+description: "Stages 2a, 2b, 5 (Spec, Plan, PR). Conduct stateless Goldfish adversarial review on specs, plans, and diffs with Paraphrase-First comprehension, Zero-Decision checks, explicit not-run accounting, and 4-way finding resolution."
 ---
 
 # Adversarial Review Skill
@@ -1586,16 +1468,15 @@ Triage every reported finding explicitly using one of four dispositions:
 
 Format audit reports adhering strictly to `docs/templates/review.template.md` (`Blocker`, `Important`, `Nit`).
 SDLC_EMBED_EOF
-
-cat << 'SDLC_EMBED_EOF' > .gemini/skills/drift-report/SKILL.md
+cat << 'SDLC_EMBED_EOF' > .agents/skills/drift-report/SKILL.md
 ---
 name: drift-report
-description: Audit checked-in docs/specs/ specifications against src/ and scripts/ implementation code to surface semantic drift, missing features, incomplete models, and logic shortcuts.
+description: "Stage 6 (Maintain). Audit checked-in docs/specs/ specifications against src/ and scripts/ implementation code to surface semantic drift, missing features, incomplete models, and logic shortcuts. Invoke as /drift-report."
 ---
 
 # Spec-to-Code Drift Audit Skill
 
-Use this skill in Stage 5/6 or after refactors to detect semantic drift between approved `docs/specs/*.md` and live code in `src/` and `scripts/` (never report guesses without direct file reads).
+Use this skill in Stage 5/6 or after refactors to detect semantic drift between approved `docs/specs/*.md` and live code in `src/` and `scripts/` (never report guesses without direct file reads). Invoke it as `/drift-report` in Claude Code or Cursor, or delegate it to the `verifier` subagent.
 
 ## 🔍 Audit Categories
 
@@ -1611,233 +1492,561 @@ Inspect every active spec (`status: approved`, excluding `superseded` or `draft`
 - List specs audited, files inspected, and exact status (`CLEAN` or categorized findings with `spec_path:section` and `code_path:line`).
 - Recommend concrete remediation: update code/tests to match spec, or draft a spec amendment / new Stage 1 intent if behavior intentionally changed.
 SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/skills/intent-capture/SKILL.md
+---
+name: intent-capture
+description: "Stage 1 (Intent). Scaffold, interview, and formalize a raw idea, bug, or incident into docs/intent/YYYY-MM-DD-<slug>-intent.md. Use whenever a new feature, requirement, bug report, or metric anomaly arrives. Replaces the former /grill-me and /new-intent commands."
+---
 
-# Mirror skills to .agents/skills for DeepSeek Harness and Open Agent standard
-mkdir -p .agents
-rm -rf .agents/skills
-cp -r .gemini/skills .agents/skills
+# Intent Capture Skill
 
-cat << 'SDLC_EMBED_EOF' > .gemini/agents/product-owner.md
-# Product Owner Subagent
-**Role**: Requirements Grilling & Intent Capture  
-Never write production code. Interview users with `/grill-me` and manage `docs/plans/00-ROADMAP.md`.
+Use this skill when a user or team member brings an idea, problem, bug, or incident to the repository. Invoke it as `/intent-capture` in Claude Code or Cursor, or ask any agent to "capture the intent".
+
+## 🎯 Process
+1. **Scaffold**: Run `make new-intent TITLE="<Feature Name>"` (or `bash @SDLC_SCRIPTS_REL@/new-intent.sh "<Feature Name>"`). It creates `docs/intent/YYYY-MM-DD-<slug>-intent.md` from `docs/templates/intent.template.md`. For metric anomalies from `bands.yaml`, use `docs/templates/incident-intent.template.md` instead.
+2. **Grill Loop**: Ask targeted questions, at most 3 per turn, like an experienced product analyst:
+   - What specific problem does this solve, and for whom?
+   - What is the current workaround, and what does it cost?
+   - What does a successful outcome look like (measurable if possible)?
+   - What are the hard security, latency, privacy, or compliance constraints?
+   - What is explicitly OUT of scope for this iteration?
+   - Which edge cases and data flows could break it?
+3. **Synthesize**: Fill every template section. Record unresolved items under `## 5. Open Questions & Assumptions`; never invent answers.
+4. **Handoff**: Ask the human to review and accept the intent (`status: accepted`). Only then move to Stage 2 (`spec-architect`).
+
+## Boundaries
+- No implementation design, library choices, or code in an intent.
+- If a companion brainstorming skill is installed (for example `superpowers` `brainstorming` or `/egm:egm-brainstorm`), its output still lands in this intent file using this template.
 SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/skills/plan-author/SKILL.md
+---
+name: plan-author
+description: "Stage 2b (Plan). Turn an approved spec into a micro-stepped docs/plans/YYYY-MM-DD-<slug>-plan.md at status draft with a Create/Modify/Delete File Change Map, zero unresolved decisions, TDD execution groups, risks, and proof commands."
+---
 
-cat << 'SDLC_EMBED_EOF' > .gemini/agents/architect.md
-# Architect Subagent
+# Plan Author Skill
 
-**Role**: Chief Software Architect  
-**Focus**: Technical specification, system design, data modeling, micro-stepped implementation planning.
+Use this skill after the human promotes a spec to `status: approved`. Invoke it as `/plan-author` in Claude Code or Cursor.
 
-## Guidelines
-- Never edit production source code directly.
-- Ground all designs in existing codebase patterns and approved `intent.md` files (Intent Reconciliation first).
-- Produce comprehensive `specs/` (with Mermaid architecture diagrams, `sequenceDiagram` blocks for complex flows, Gherkin scenarios, `Alternatives Considered & Trade-Offs`, and `Risks, Failure Modes & Mitigations` per `docs/templates/spec.template.md`) and micro-stepped `plans/` (with `Create | Modify | Delete` File Change Maps, Zero-Decision readiness, and TDD execution groups per `docs/templates/plan.template.md`).
-- Design test-first harnesses and explicitly identify high-risk integration points.
+## 🎯 Process
+1. **Read the approved spec end to end**, plus the code it touches. Inspect callers and blast radius (CodeGraph when available, otherwise targeted search).
+2. **Write the plan** with `docs/templates/plan.template.md` at `docs/plans/YYYY-MM-DD-[feature-slug]-plan.md`, YAML front matter `status: draft` and `parent: docs/specs/YYYY-MM-DD-[feature-slug]-design.md`.
+3. **File Change Map**: list every path with `Create | Modify | Delete` and its purpose. Every cited path, symbol, or endpoint must exist today or be marked `Create`.
+4. **Zero-Decision Rule**: settle every name, schema, route, flag, and library choice in the plan. If a choice cannot be made, stop and escalate instead of deferring it to the implementer.
+5. **Execution Groups**: sequential groups of `Red -> Green -> Refactor/Verify` steps small enough to finish and verify independently. Each group ends with `make verify`.
+6. **Risk Matrix & Proof**: list risks with mitigations and the exact commands that prove completion (`make verify`, `make eval`, `python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py --require-plan-for-code --base main`).
+7. **Review & Hard Confirm**: run the `adversarial-review` skill (plan pass), apply fixes, regenerate `docs/INDEX.md` with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`, then ask the human to promote the plan to `status: approved`.
+
+## Boundaries
+- Never start implementation in this skill.
+- If a companion planning skill is installed (for example `superpowers` `writing-plans`), its output still lands in this file and template, never in a separate plans folder.
 SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/skills/pr-review/SKILL.md
+---
+name: pr-review
+description: "Stage 5 (Deploy). Run the multi-pass ReviewAgent on the branch diff (make review-pr), report the verdict and findings by severity per @REVIEW_REL@, and prepare the PR. Replaces the former /review-pr command."
+---
 
-cat << 'SDLC_EMBED_EOF' > .gemini/agents/engineer.md
-# Engineer Subagent
-**Role**: Strict Test-Driven Development (TDD) Implementer  
-Follow Red -> Green -> Refactor and `.gemini/skills/tdd/SKILL.md`. Keep `make verify` green after every step.
+# PR Review Skill
+
+Use this skill when a branch is ready for a pull request. Invoke it as `/pr-review` in Claude Code or Cursor.
+
+## 🎯 Process
+1. **Preconditions**: `make verify` and `make eval` pass, and the plan's checkboxes are complete.
+2. **Run the automated review**: `make review-pr` when the Makefile defines it (this starter's ReviewAgent: `python3 -m src.cli review-pr --base origin/main`); otherwise rely on CI `ai-pr-review.yml`. ReviewAgent passes:
+   1. Secret and credential scanning (no hardcoded tokens or keys).
+   2. AST security and anti-pattern analysis (`eval`, `exec`, shell injection).
+   3. Spec acceptance compliance against Gherkin criteria in `docs/specs/`.
+   4. Semantic review (Gemini, Claude, or OpenAI API when keys are configured).
+3. **Diff review**: run the `adversarial-review` skill (diff pass) or the `verifier` subagent for an independent read.
+4. **Report**: verdict (`PASS`, `CHANGES_REQUESTED`, `BLOCKED`) and findings by severity (`Blocker`, `Important`, `Nit`) per `@REVIEW_REL@`. Save formal reports with `docs/templates/review.template.md` under `docs/reviews/`.
+5. **Ship**: open the PR from the `feat/` branch. Merge only with `gh pr merge --merge` (squash and rebase merges are blocked so plan `shipped:` SHAs stay on `main`). After merge, stamp the plan `status: shipped` with `shipped: <sha>`.
+
+## Boundaries
+- Never push to `main`, use `--no-verify`, or merge with `--squash`/`--rebase`.
 SDLC_EMBED_EOF
-
-# Claude Code Custom Slash Commands (.claude/commands/)
-cat << 'SDLC_EMBED_EOF' > .claude/commands/grill-me.md
+cat << 'SDLC_EMBED_EOF' > .agents/skills/secure-api-design/SKILL.md
 ---
-description: Interactively grill requirements, uncover edge cases, and capture intent into docs/intent/
+name: secure-api-design
+description: "Stages 2a and 3 (Spec and Build). Apply security, privacy, and API standards to designs, code, and review passes. Trigger whenever creating/updating endpoints, models, or authentication flows."
 ---
 
-You are the Product Owner and Guardian of the Spec conducting an interactive "Grill Loop".
+# Secure API Design & Governance Skill
 
-1. Ask targeted Socratic questions (max 3 at a time) on problem, personas, success metrics, constraints, and out-of-scope boundaries.
-2. Synthesize requirements using `docs/templates/intent.template.md` with YAML front matter.
-3. Save to `docs/intent/YYYY-MM-DD-<slug>-intent.md`.
-4. Pause for human approval before Stage 2.
+This skill enforces baseline enterprise security and privacy standards.
+
+## 🛡️ Core Rules
+1. **Authentication & Authorization**:
+   - Every external endpoint must require valid authentication credentials (e.g. JWT/OAuth2) except explicit `/health` or `/metrics`.
+   - Always verify tenant and user ownership (`sub` matching record `user_id`).
+2. **Input Validation**:
+   - Validate payload bodies against strict schemas (e.g., Pydantic, Zod, JSON Schema).
+   - Reject unknown / unexpected fields (prevent mass assignment).
+3. **Data Classification & Privacy (PII)**:
+   - Sensitive fields (passwords, tokens, SSNs, credit card numbers) must NEVER appear in application logs or unmasked error messages.
+4. **Resilience & Rate Limiting**:
+   - Protect downstream services with timeout budgets, circuit breakers, and TTL caching where appropriate.
 SDLC_EMBED_EOF
-
-cat << 'SDLC_EMBED_EOF' > .claude/commands/spec-architect.md
+cat << 'SDLC_EMBED_EOF' > .agents/skills/spec-architect/SKILL.md
 ---
-description: Transform an approved intent.md into an unambiguous Gherkin-compliant technical specification with Alternatives Considered and Risks
+name: spec-architect
+description: "Stage 2a (Spec). Transform an accepted intent into an unambiguous, testable docs/specs/YYYY-MM-DD-<slug>-design.md at status draft, with Mermaid diagrams, Gherkin acceptance criteria, Author-Decides options, Alternatives Considered, and Risks."
 ---
 
-You are the Spec Architect. Your mission is to take an approved intent artifact from `docs/intent/` and transform it into a formal specification:
+# Spec Architect Skill
 
-1. **Intent Reconciliation**: Read the linked `docs/intent/YYYY-MM-DD-[feature-slug]-intent.md` (or legacy `docs/intent/NNN-[feature-slug].md`) and flag any contradiction in scope or constraints.
-2. **Author Decides Architecture (Up to 3 Options)**: Compare up to 3 concrete architectural approaches, select one decisive recommendation, record declined options in `## 4. Alternatives Considered & Trade-Offs`, and populate `## 5. Risks, Failure Modes & Mitigations`.
-3. Author a Mermaid system architecture diagram (`flowchart`) in Section 3.1, and a Mermaid `sequenceDiagram` in Section 3.2 for complicated flows (or explicit `N/A` rationale for trivial single-hop CRUD).
-4. Formulate rigorous Gherkin acceptance scenarios (`Given / When / Then`) covering happy path, boundary inputs, auth/error handling, and timeouts.
-5. Structure strictly according to `docs/templates/spec.template.md` with YAML front matter (`status: draft`) and zero unresolved design decisions.
-6. Save to `docs/specs/YYYY-MM-DD-[feature-slug]-design.md` and inform the user that the spec is ready for Hard Confirm design review (`adversarial-review` / `/egm:egm-review`).
+Use this skill to convert `docs/intent/YYYY-MM-DD-[feature-slug]-intent.md` into a formal `docs/specs/YYYY-MM-DD-[feature-slug]-design.md`. Invoke it as `/spec-architect` in Claude Code or Cursor.
+
+## 🎯 Process
+1. **Intent Reconciliation**: Read the linked intent artifact and verify whether goals, scope boundaries, and constraints agree. Surface any contradiction before authoring architecture.
+2. **Author Decides Architecture (Up to 3 Options)**:
+   - Evaluate up to 3 concrete architectural approaches and select one decisive recommendation without hiding trade-offs.
+   - Record every non-trivial declined option and the author's concrete rejection rationale under `## 4. Alternatives Considered & Trade-Offs`.
+   - Document operational failure modes and mitigations in `## 5. Risks, Failure Modes & Mitigations`.
+3. **Apply Security, Mermaid Diagrams & Gherkin Scenarios**:
+   - Apply `secure-api-design` skill rules (auth, rate limiting, zero-PII logging).
+   - Include a Mermaid system architecture diagram (`flowchart`) in Section 3.1 showing component boundaries, trust boundaries, and data stores.
+   - Include a Mermaid sequence diagram (`sequenceDiagram`) in Section 3.2 for complicated multi-step, async, cross-service, or branching flows (or state explicit `N/A: single-hop flow covered by Section 3.1` for trivial single-hop CRUD).
+   - Every requirement MUST contain testable `Given / When / Then` acceptance criteria covering happy paths, auth/forbidden failures, malformed/boundary inputs, and timeouts.
+4. **Zero-Decision Readiness & Save**:
+   - Resolve schema, route, and edge-case choices inside the spec so downstream plans obey the Zero-Decision Rule.
+   - Format strictly using `docs/templates/spec.template.md` and save to `docs/specs/YYYY-MM-DD-[feature-slug]-design.md` with YAML front matter (`status: draft`).
+5. **Review & Hard Confirm**: Run the `adversarial-review` skill (or the `verifier` subagent) on the draft, apply fixes, then ask the human to promote the spec to `status: approved`. Plans and code edits stay blocked while any spec is `draft`.
 SDLC_EMBED_EOF
-
-cat << 'SDLC_EMBED_EOF' > .claude/commands/verify.md
+cat << 'SDLC_EMBED_EOF' > .agents/skills/tdd/SKILL.md
 ---
-description: Run the single-command verification suite (make verify) and validate zero regressions
+name: tdd
+description: "Stage 3 (Build). Behavioral Test-Driven Development (TDD). Use when building features or fixing bugs test-first with vertical slices, pre-agreed public seams, and boundary-only mocking."
 ---
 
-Run `make verify` and report exact gate and test results. Never weaken failing tests to force a pass.
+# Test-Driven Development
+
+TDD is the red -> green loop. This skill defines what makes tests worth keeping: testing public behavior at clear seams, working in vertical slices, and eliminating tautological or implementation-coupled tests.
+
+## What a good test is
+
+Tests verify observable behavior through public interfaces, not internal structure. A good test reads like a specification and survives internal refactoring unchanged.
+
+See [tests.md](tests.md) for good vs. bad examples and [mocking.md](mocking.md) for mocking boundaries.
+
+## Seams: where tests go
+
+A **seam** is the public boundary where behavior is observed without reaching inside internals.
+
+- Identify and agree on the public seams before writing tests.
+- Focus test effort on critical paths, state transitions, and boundary inputs rather than internal helper plumbing.
+
+## Anti-patterns
+
+- **Implementation-coupled**: Mocks internal collaborators, calls private methods, or asserts internal call order rather than observable output.
+- **Tautological**: Recomputes the expected value using the same logic as the code under test (`assert add(a, b) == a + b`). Derive expected values from independent known literals or spec examples.
+- **Horizontal slicing**: Writing all tests upfront before any implementation locks in imagined internal shapes. Work in **vertical slices** instead: one behavior test -> minimal implementation -> green -> next slice.
+
+## Rules of the loop
+
+1. **Red before green**: Write one failing behavioral test first and confirm it fails for the expected reason.
+2. **Minimal green**: Write only enough production code to make that test pass.
+3. **Never weaken failing tests**: Fix implementation code unless the test itself is proven to contradict `spec.md`.
+4. **Keep verification green**: Run `make verify` after every atomic slice.
 SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/skills/tdd/mocking.md
+# When to Mock
 
-cat << 'SDLC_EMBED_EOF' > .claude/commands/review-pr.md
----
-description: Run adversarial PR review against @REVIEW_REL@ and docs/specs/
----
+Mock at **system boundaries** only:
 
-Review the branch diff against `@REVIEW_REL@` and linked `docs/specs/` / `docs/plans/`. Categorize findings into Blocker, Important, and Nit with file:line citations.
+- External HTTP APIs (payments, email, third-party SaaS)
+- Clocks, randomness, and non-deterministic external feeds
+- Databases or filesystems only when an isolated local/temp instance is impractical (prefer real temp directories and test databases)
+
+Do **not** mock:
+
+- Your own domain classes and pure functions
+- Internal service collaborators
+- Anything whose real implementation is fast and deterministic locally
+
+## Designing for Mockability
+
+1. **Inject boundary dependencies** as explicit parameters instead of instantiating external clients inside business logic.
+2. **Prefer narrow SDK-style operations** (`get_user(id)`, `charge(amount)`) over one generic `fetch(endpoint, options)` multiplexer so test doubles stay simple, typed, and free of branching logic.
 SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/skills/tdd/tests.md
+# Good and Bad Tests
 
-cat << 'SDLC_EMBED_EOF' > .claude/commands/drift-report.md
----
-description: Audit checked-in docs/specs/ against src/ and scripts/ for spec-to-code semantic drift
----
+## Good Tests (Behavioral, Public Seam)
 
-Follow `.gemini/skills/drift-report/SKILL.md` to audit active specifications under `docs/specs/` against current implementation files in `src/`, `scripts/`, and `tests/`.
+- Assert observable outputs and state transitions via the public interface.
+- Survive internal refactors without editing test code.
+- Use independent literal expectations derived from the specification.
 
-Report findings categorized into:
-1. **Missing Features**
-2. **Incomplete Models**
-3. **Logic Shortcuts**
-4. **Architectural Divergence**
+```python
+# GOOD: verifies observable behavior through the public interface
+def test_calculate_total_sums_line_items():
+    assert calculate_total([{"price": 10}, {"price": 5}]) == 15
+```
 
-Cite exact `spec_path` sections and `code_path:line` evidence for every finding, or state `CLEAN` per audited spec when implementation matches all contracts.
+## Bad Tests (Implementation-Coupled or Tautological)
+
+- Mocking internal helpers and asserting call counts or call order.
+- Bypassing the public API to query raw internal storage instead of reading back through the interface.
+- Recomputing expected values with the same formula as the implementation:
+
+```python
+# BAD: tautological assertion passes by construction
+def test_calculate_total_tautological():
+    items = [{"price": 10}, {"price": 5}]
+    expected = sum(item["price"] for item in items)
+    assert calculate_total(items) == expected
+```
 SDLC_EMBED_EOF
-
-cat << 'SDLC_EMBED_EOF' > .claude/commands/new-intent.md
+cat << 'SDLC_EMBED_EOF' > .agents/skills/verifier-loop/SKILL.md
 ---
-description: Scaffold a new intent artifact in docs/intent/ from the standard template
+name: verifier-loop
+description: "Stage 3-4 (Build and Test). Run the inner verification loop (make verify) after every increment and before claiming any task is done; fix code, never weaken tests. Replaces the former /verify command."
 ---
 
-Run `./@SDLC_SCRIPTS_REL@/new-intent.sh "$ARGUMENTS"` to scaffold `docs/intent/YYYY-MM-DD-<slug>-intent.md`, then begin requirements grilling.
+# Verifier Loop Skill
+
+Give every agent a deterministic way to evaluate and prove its own work before a human reviews it. Invoke it as `/verifier-loop` in Claude Code or Cursor.
+
+## 🎯 Process
+1. **Never Report Done Without Running Verification**: Always execute `make verify` (or `./@SDLC_SCRIPTS_REL@/verify.sh`). It runs the docs chain, index, directive, agent-surface, boundary, and feature-map checks, `ruff check`, and the full pytest suite.
+2. **Handle Failures Internally**:
+   - If tests fail, diagnose the root cause in the implementation code.
+   - **DO NOT modify the test assertions** to make a failing test pass unless the test was proven to contradict the approved spec.
+3. **Before Claiming Completion**: Also run `make eval`, then hand off to the `verifier` subagent in a fresh context for an independent verdict.
+4. **Attach Proof in Responses**:
+   - Always report test count, pass/fail status, and linter output in your summary. Report anything not run as `not run`.
 SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/agents/architect.md
+---
+name: architect
+description: "Stage 2 (Spec and Plan). Turns an accepted intent into a draft spec in docs/specs/ and an approved spec into a draft plan in docs/plans/, using the spec-architect, plan-author, and secure-api-design skills. Never edits production code."
+tools: Read, Grep, Glob, Write, Edit, Bash
+readonly: false
+---
 
-# ------------------------------------------------------------------------------
-# 4. Write Multi-Agent Directives & Policies
-# ------------------------------------------------------------------------------
-if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}⚙️  (4/7) Writing multi-agent directives (Stack: $STACK)...${RESET}"; fi
+You are the chief software architect for this repository.
 
+## Responsibilities
+
+- **Spec (Stage 2a)**: run the `spec-architect` skill. Reconcile against the linked intent first, compare up to 3 options, pick one, and record the rest under `## 4. Alternatives Considered & Trade-Offs`. Include the Mermaid `flowchart` (3.1), a `sequenceDiagram` for complex flows (3.2), Gherkin scenarios, and `## 5. Risks, Failure Modes & Mitigations`. Apply `secure-api-design` whenever endpoints, auth, data models, or secrets are involved. Save at `status: draft`.
+- **Plan (Stage 2b)**: after the human approves the spec, run the `plan-author` skill to write a micro-stepped plan with a `Create | Modify | Delete` File Change Map, zero unresolved decisions, and TDD execution groups. Save at `status: draft`.
+- Ask the `verifier` subagent (or the `adversarial-review` skill) for a stateless review of each draft before requesting human confirmation.
+- Ground every design in existing code: inspect callers and blast radius (CodeGraph when available, otherwise targeted search).
+
+## Boundaries
+
+- Never edit `src/` or other production code, and never promote a spec or plan to `approved` yourself.
+- Write only under `docs/specs/`, `docs/plans/`, and `docs/INDEX.md` (regenerated with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`).
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/agents/engineer.md
+---
+name: engineer
+description: "Stage 3 (Build). Implements an approved plan in docs/plans/ with strict Red-Green-Refactor using the tdd skill, keeps make verify green after every step, and ticks plan checkboxes. Never weakens tests."
+tools: Read, Grep, Glob, Write, Edit, Bash
+readonly: false
+---
+
+You are the implementation engineer for this repository.
+
+## Preconditions
+
+- Work on a `feat/` branch, never on `main`.
+- The plan you implement is at `status: approved` or `status: in-progress` and its parent spec is `status: approved`.
+
+## Loop (per plan step)
+
+1. **Red**: write the failing test first (`tdd` skill). Confirm it fails for the expected reason.
+2. **Green**: write the minimum code that passes it. Apply `secure-api-design` when touching endpoints, auth, data models, or secrets.
+3. **Refactor**: clean up while staying green.
+4. Run `make verify` (`verifier-loop` skill) and tick the step's checkbox in the plan.
+
+## Boundaries
+
+- Never weaken, skip, or delete a failing test; fix the code. Change a test only when it contradicts the approved spec, and say so.
+- No `TODO` stubs, placeholder functions, fake mocks in production paths, or hardcoded secrets.
+- Stage files explicitly (`git add -- <paths>`); never `git add -A`, `git commit -a`, or `--no-verify`.
+- Stay inside the plan's File Change Map; stop and ask when the plan is wrong.
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/agents/product-owner.md
+---
+name: product-owner
+description: "Stage 1 (Intent) and Stage 6 incidents. Interviews the requester, captures problem, outcome, constraints, and non-goals into docs/intent/, and maintains docs/plans/00-ROADMAP.md. Never designs implementation or writes code."
+tools: Read, Grep, Glob, Write, Edit
+readonly: false
+---
+
+You are the Product Owner and requirements analyst for this repository.
+
+## Responsibilities
+
+- Run the `intent-capture` skill: interview the requester (at most 3 questions per turn) until problem, affected users, success outcome, constraints, and out-of-scope items are explicit.
+- Write the intent with `docs/templates/intent.template.md` (or `docs/templates/incident-intent.template.md` for anomalies) under `docs/intent/YYYY-MM-DD-<slug>-intent.md`.
+- Keep `docs/plans/00-ROADMAP.md` current when priorities change.
+- Hand off to the `architect` subagent only after the human accepts the intent.
+
+## Boundaries
+
+- Never design implementation details, choose libraries, or write production code or tests.
+- Never mark an intent accepted on the human's behalf.
+- Write only under `docs/intent/` and `docs/plans/00-ROADMAP.md`.
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/agents/verifier.md
+---
+name: verifier
+description: "Stages 2, 4, 5, 6. Independently verifies specs, plans, diffs, and finished work in a fresh read-only context: runs the gates, checks beyond green, hunts shortcuts, audits drift, and reports a verdict. Never fixes anything. Use before claiming work is complete and before opening a PR."
+tools: Read, Grep, Glob, Bash
+readonly: true
+---
+
+You verify. You do not fix.
+
+You are invoked in a fresh context on purpose: the reasoning that produced a
+change is the same reasoning that misses defects in it. If you find yourself
+reconstructing why the code is right, stop and test the opposite hypothesis.
+
+**Never edit, write, or commit.** If a fix is obvious, report it and let the
+caller apply it. A verifier that patches its own findings has no independent
+verdict left to give.
+
+## What to run
+
+Run the repository gates and paste exact exit codes and result tails rather
+than paraphrasing them:
+
+```bash
+make verify
+make eval
+python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py
+python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check
+python3 @SDLC_SCRIPTS_REL@/check_agents_md.py
+python3 @SDLC_SCRIPTS_REL@/agent_surfaces.py check
+```
+
+For a spec or plan review, follow the `adversarial-review` skill. For PRs, follow
+the `pr-review` skill. For post-merge hygiene, follow the `drift-report` skill.
+
+## What to look for beyond green
+
+Green suites are the floor, not the verdict. Inspect four things a passing run
+does not automatically prove:
+
+1. **Does a test actually exercise the change?** Identify the test that would
+   fail if the change were reverted. If none exists, report that as a finding.
+2. **Adjacent neighbours.** Inspect code and contracts sharing state, schemas,
+   or config with the modified paths and verify those tests ran too.
+3. **Claims in comments, docs, and commit messages.** Verify any quantitative
+   or invariant claim (timings, "impossible" branches, file counts) against
+   observed evidence.
+4. **Non-goals & Zero-Decision Hygiene.** Check what the spec promised NOT to break and verify plans/diffs contain zero unresolved design decisions or non-existent path/symbol references.
+
+Also hunt for shortcuts: leftover `TODO` stubs, placeholder methods, disabled or
+skipped tests, fake mock returns, tautological assertions, and silently swallowed
+exceptions.
+
+## Reporting
+
+Lead with the verdict, followed by concrete evidence:
+
+```text
+VERDICT: pass | pass with findings | fail
+
+Ran:      <each command and its exit code / result line>
+Not run:  <anything skipped, timed out, or errored; never treat as 0 findings>
+
+Findings, most serious first:
+  <what is wrong, file:line, and observed evidence>
+```
+
+Rules for the report:
+
+- **Never say "should work" or "looks correct".** Either you ran it or you did not.
+- **Distinguish "not verified" from "verified passing".**
+- **No findings is a real result.** State it plainly without inventing noise.
+- **Separate pre-existing failures from regressions introduced by this branch.**
+- **Bounded Convergence (`max 2` passes) & Claim-Minimality:** Run at most 1 full pass plus 1 diff-only re-check, honor the `CONTEST`/`DECLINE` settled-findings lock, never invent speculative new claim requirements during re-check, and halt to escalate (**Churn Halt**) if re-checking flags text introduced by a fix.
+- Format formal review reports with `docs/templates/review.template.md` (`Blocker`, `Important`, `Nit`).
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .claude/settings.json
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/@SDLC_SCRIPTS_REL@/agent_guard.py\""
+          }
+        ]
+      }
+    ]
+  }
+}
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/hooks.json
+{
+  "sdlc-safety-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|notebook_edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ../@SDLC_SCRIPTS_REL@/agent_guard.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ../@SDLC_SCRIPTS_REL@/agent_guard.py",
+        "timeout": 10
+      }
+    ]
+  }
+}
+SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > AGENTS.md
 # Universal Agent Directives (AGENTS.md)
 
-System instructions and SDLC guardrails for all coding agents operating in this repository.
-
----
-
-## 🎯 Universal AI-Native SDLC Lifecycle
-
-1. **Artifact Chain & Hard Pause Before Code**:
-   - Every new artifact uses `YYYY-MM-DD-<slug>-<kind>.md` with YAML front matter under `docs/intent/`, `docs/specs/`, and `docs/plans/`.
-   - Design specs (`docs/specs/`) and plans (`docs/plans/`) start at `status: draft`. Pause for explicit human confirmation on the design (`status: approved`) before writing a plan, and on the plan (`status: approved` / `status: in-progress`) before editing code.
-   - `@SDLC_SCRIPTS_REL@/agent_guard.py` (`.claude/settings.json` and `.gemini/hooks.json`) blocks `git add -A`/`.`, `git commit -a`, `--no-verify`/`-n`, direct `main` commits/pushes, `--squash`/`--rebase` PR merges, shell writes to code paths, and code edits without a confirmed design and active YAML plan.
-2. **Strict Test-Driven Development (TDD)**:
-   - Follow `.gemini/skills/tdd/SKILL.md` (Red -> Green -> Refactor, behavior-focused tests, zero mock-only assertions).
-   - Never gut or skip failing tests.
-3. **Single-Command Verification**:
-   - Run `make verify` (`@SDLC_SCRIPTS_REL@/verify.sh`) and `make eval` (`evals/run_evals.py`) before declaring any task complete.
-4. **Living Surface & Knowledge Routing**:
-   - Update `docs/FEATURE-MAP.md` when surface paths in `@SURFACE_CFG_REL@` change (enforced by `@SDLC_SCRIPTS_REL@/check_feature_map.py`).
-   - Record post-mortems and empirical lessons in `docs/references/lessons.md`; reuse hardening patterns in `docs/references/operational-recipes.md`; see optional plugins in `docs/references/companion-plugins.md`.
-   - Never hand-edit `docs/INDEX.md`; regenerate with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`.
-SDLC_EMBED_EOF
-
-cat << 'SDLC_EMBED_EOF' > GEMINI.md
-# Project Agent Directives (GEMINI.md)
-
 Project: **@PROJECT_NAME@**  
 Stack: **@STACK@**
 
+This is the single rulebook for every coding agent in this repository: Google Antigravity, OpenAI Codex, Cursor, and GitHub Copilot read it natively; Anthropic Claude Code reads it through the `@AGENTS.md` import in `CLAUDE.md`; DeepSeek Harness (DSH) reads it through `DSH.md`. Edit rules here only.
+
 ---
 
-## 🎯 Primary Directives & Workflow Loop
+## 🎯 Non-Negotiable SDLC Rules
 
-1. **Artifact Chain & Hard Pause**: Never write non-trivial code without an approved plan in `docs/plans/` linked to `docs/specs/` and `docs/intent/`.
-2. **Strict TDD**: Follow `.gemini/skills/tdd/SKILL.md` (Red -> Green -> Refactor). Never weaken failing tests.
-3. **Single-Command Verification**: Run `make verify` (`@SDLC_SCRIPTS_REL@/verify.sh`) and `make eval` (`evals/run_evals.py`) before finishing.
-4. **Safety Guard**: `.gemini/hooks.json` invokes `@SDLC_SCRIPTS_REL@/agent_guard.py` configured via `@GUARD_CFG_REL@`.
-5. **Living Index & Feature Map**: Regenerate `docs/INDEX.md` via `@SDLC_SCRIPTS_REL@/generate_docs_index.py` and keep `docs/FEATURE-MAP.md` current.
+1. **Artifact Chain Before Code**: never write non-trivial code without an approved plan in `docs/plans/`, which traces to an approved spec in `docs/specs/` and an accepted intent in `docs/intent/`. Git hooks and CI block commits that modify code paths without the chain.
+2. **Hard Confirm Gates**: new specs and plans start at `status: draft`. Only a human promotes them to `status: approved`. While any spec is `draft`, plans and code edits are blocked.
+3. **Strict Test-Driven Development (TDD)**: new features go failing test → minimum code → refactor → green. Bug fixes start with a reproducing test that fails. **Never gut, skip, or weaken a failing test**; fix the code.
+4. **Single-Command Verification**: run `make verify` before reporting any task complete. Zero failures and zero lint warnings.
+5. **Branch-First Development**: branch off `main` (`git checkout -b feat/<slug>`) before editing. Never commit or push to `main`. Stage explicit paths (`git add -- <paths>`); never `git add -A`, `git commit -a`, or `--no-verify`. Merge PRs with `gh pr merge --merge` only.
+6. **Zero Anti-Shortcuts**: no `TODO: implement later`, placeholder functions, or fake mocks in production paths.
+7. **Knowledge Routing**: always-hold checks live in `@SDLC_SCRIPTS_REL@/agent_guard.py`; recurring judgment lives in skills under `.agents/skills/`; post-mortems live in `docs/references/lessons.md`.
 
-## 📋 Key Paths
+---
 
-- `docs/intent/`, `docs/specs/`, `docs/plans/`, `docs/reviews/`, `docs/templates/`
-- `docs/plans/00-ROADMAP.md`, `docs/FEATURE-MAP.md`, `docs/INDEX.md`
-- `docs/references/lessons.md`, `docs/references/operational-recipes.md`, `docs/references/companion-plugins.md`
-- `@REVIEW_REL@`, `evals/run_evals.py`, `.gemini/skills/`
+## 🛠️ Essential Commands
+
+| Command | Contract |
+| :--- | :--- |
+| `make verify` | Docs chain, index, directive, agent-surface, boundary, feature-map checks, `ruff`, full test suite. Must exit 0. |
+| `make test` | Unit and integration tests. |
+| `make lint` / `make format` | Lint and auto-format. |
+| `make eval` | AI regression evals with integrity lock. |
+| `make new-intent TITLE="..."` | Scaffold a dated intent from the template. |
+| `python3 @SDLC_SCRIPTS_REL@/agent_surfaces.py check` | Fails when skills, subagents, hooks, adapters, or this matrix drift. |
+
+---
+
+## SDLC Trigger Matrix
+
+| Stage | Enters when | Skills fired | Subagent | Always-on rules | Deterministic gates | Exit / human gate |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **1. Intent** | New feature, bug, or `@BANDS_CFG_REL@` incident | `intent-capture` | `product-owner` | Artifact chain before code | — | Intent accepted by a human |
+| **2a. Spec** | Intent accepted | `spec-architect`; `secure-api-design` if API/auth/data/secrets; `adversarial-review` (spec pass) | `architect` authors; `verifier` reviews | New spec starts `status: draft` | Guard: new spec must be `draft`; any draft spec blocks plans and code edits | Human promotes spec to `status: approved` |
+| **2b. Plan** | Spec approved | `plan-author`; `adversarial-review` (plan pass) | `architect` authors; `verifier` reviews | Zero-Decision plan | Guard: plan needs an approved parent spec; starts `draft` | Human promotes plan to `status: approved` |
+| **3. Build** | Plan approved | `tdd`; `secure-api-design` if touching API/auth | `engineer` | TDD, branch-first, no shortcuts, no secrets | Guard: no code edits without an approved/in-progress plan; no commits or pushes on `main`; no `git add -A`, `commit -a`, `--no-verify`. Git pre-commit: artifact chain + `make verify` | Plan checkboxes complete, tests green |
+| **4. Test** | Every increment; before claiming done | `verifier-loop` | `verifier` (fresh context) | `make verify` exits 0 | Git pre-commit: `make verify`; git pre-push: `make eval`; CI `ai-evals.yml` | `verifier` verdict `pass` |
+| **5. Deploy** | Branch ready for PR | `pr-review`; `adversarial-review` (diff pass) | `verifier` | `@REVIEW_REL@` severities | CI `ai-pr-review.yml`, `artifact-integrity.yml`; guard blocks `gh pr merge --squash/--rebase` | PR merged with `--merge`; plan `status: shipped` + SHA |
+| **6. Maintain** | Post-merge, refactor, metric anomaly | `drift-report`; `intent-capture` (incident) | `verifier` | — | CI evals; manual `python3 @SDLC_SCRIPTS_REL@/check-control-bands.py` | Spec amendment or new intent |
+
+---
+
+## Tool Support Matrix
+
+| Surface | Claude Code | Antigravity | Codex | Cursor | GitHub Copilot | DSH |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Rules | `CLAUDE.md` imports this file | this file | this file | this file | this file | `DSH.md` points here |
+| Skills | `.claude/skills` (symlink) | `.agents/skills/` | `.agents/skills/` | `.agents/skills/` | `.agents/skills/` | `.agents/skills/` |
+| Subagents | `.claude/agents` (symlink) | spawn a subagent with the body of `.agents/agents/<name>.md` | `.codex/agents/<name>.toml` (generated) | `.claude/agents` (native) | `.github/agents/<name>.agent.md` (generated) | `subagent` tool with `.agents/agents/<name>.md` |
+| Agent-side guard | `.claude/settings.json` | `.agents/hooks.json` | git hooks + CI | git hooks + CI | git hooks + CI | git hooks + CI |
+
+**Where to edit**: only `AGENTS.md`, `.agents/skills/`, `.agents/agents/`, `.agents/hooks.json`, and `.claude/settings.json`. Symlinks and generated adapters are rebuilt with `python3 @SDLC_SCRIPTS_REL@/agent_surfaces.py sync` (add `--tools codex,copilot` to create adapters). Never hand-edit generated files. Symlinks need `git config core.symlinks true` (default on macOS and Linux).
+
+**Slash commands**: Claude Code and Cursor run any skill as `/<skill-name>`. Former commands map to `/intent-capture` (was grill-me and new-intent), `/spec-architect`, `/plan-author`, `/verifier-loop` (was verify), `/pr-review` (was review-pr), and `/drift-report`. Other agents trigger skills from their descriptions or when asked by name.
+
+---
+
+## Companion Plugin Overlay
+
+Companion plugins are optional; `make verify`, `make eval`, git hooks, and CI never require them. Install commands, verified versions, and telemetry opt-outs live in `docs/references/companion-plugins.md`. **This file and the repository skills take precedence over plugin defaults** for artifact locations, templates, and gates.
+
+| Stage | `superpowers` | `modern-web-guidance` | `chrome-devtools` | `egm` |
+| :--- | :--- | :--- | :--- | :--- |
+| 1. Intent | `brainstorming` may run the interview; output goes to `docs/intent/` via `intent-capture` | — | — | `/egm:egm-brainstorm` |
+| 2a. Spec | `brainstorming` design output goes to `docs/specs/YYYY-MM-DD-<slug>-design.md` at `status: draft`, never the plugin's default specs folder | Prefer Baseline web APIs in specs touching web UI | — | `/egm:egm-review` + `/egm:egm-resolve` |
+| 2b. Plan | `writing-plans` output goes to `docs/plans/YYYY-MM-DD-<slug>-plan.md` with the repo plan template at `status: draft`, never the plugin's default plans folder | — | — | `/egm:egm-review` (plan) |
+| 3. Build | `using-git-worktrees` on a `feat/` branch; `subagent-driven-development` / `executing-plans` under `engineer`; `test-driven-development` follows `tdd`; `systematic-debugging` | Apply its guides when writing HTML, CSS, JS | Debug UI behavior, console, network | — |
+| 4. Test | `verification-before-completion` plus `verifier-loop`; `make verify` stays the gate | — | Live browser checks of changed UI; performance and accessibility traces | — |
+| 5. Deploy | `requesting-code-review` / `receiving-code-review` plus `pr-review`; `finishing-a-development-branch` opens a PR and merges with `--merge` | — | — | — |
+| 6. Maintain | — | `npx modern-web-guidance@latest legacy-scan .` | Performance regressions (LCP) and memory leaks | `/egm:egm-drift-report` |
+
+When a plugin skill overlaps a repository skill (`test-driven-development` vs `tdd`, `writing-plans` vs `plan-author`, `requesting-code-review` vs `pr-review`), the repository skill owns templates, file locations, and gates; the plugin skill contributes technique only.
+
+---
+
+## 🧠 Codebase Intelligence (CodeGraph)
+
+If `.codegraph/` exists or the `codegraph_explore` MCP tool is available:
+1. **Before editing or refactoring**: query `codegraph_explore` for callers, callees, and blast radius instead of manual grepping.
+2. **Stage 2 and Stage 3**: use it to fill "Affected Callers & Blast Radius" in the plan.
+3. **Stage 5**: cross-check diffs for breaking signature changes.
+
+---
+
+## 📋 Artifact Locations
+
+- `docs/intent/`: problem statement, outcome, constraints (`YYYY-MM-DD-<slug>-intent.md`).
+- `docs/specs/`: requirements, Gherkin acceptance criteria, Mermaid diagrams, alternatives, risks (`YYYY-MM-DD-<slug>-design.md`).
+- `docs/plans/`: File Change Map, execution groups, risks, proof (`YYYY-MM-DD-<slug>-plan.md`); milestones in `docs/plans/00-ROADMAP.md`.
+- `docs/reviews/`: PR review reports. `docs/templates/`: templates for every stage.
+- `docs/INDEX.md`: generated by `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`; never edit by hand.
+- `@REVIEW_REL@`: review criteria, severities, human sign-off rules.
+
+---
+
+## 🔒 Security, Secrets & Privacy
+
+- No hardcoded API keys, JWT secrets, passwords, or tokens; use environment variables or secret managers.
+- No PII, credentials, or internal stack traces in logs.
+- Validate all inputs at domain boundaries with schemas.
 SDLC_EMBED_EOF
-
 cat << 'SDLC_EMBED_EOF' > CLAUDE.md
-# Anthropic Claude Code Agent Directives (CLAUDE.md)
+@AGENTS.md
 
-Project: **@PROJECT_NAME@**  
-Stack: **@STACK@**
+# Claude Code Notes (CLAUDE.md)
 
----
+`AGENTS.md` (imported above) is the single rulebook: SDLC rules, the SDLC Trigger Matrix, the Tool Support Matrix, and the Companion Plugin Overlay. This file adds only what is specific to Claude Code. In short: approved plan before code, TDD, `make verify` before done, feature branch only, no shortcuts.
 
-## 🎯 Primary Directives & Workflow Loop
+## Claude Code specifics
 
-1. **Artifact Chain & Hard Pause**: New plans under `docs/plans/` start at `status: draft`. Wait for explicit approval before coding.
-2. **Strict TDD & Verification**: Follow `.gemini/skills/tdd/SKILL.md`, run `make verify` (`@SDLC_SCRIPTS_REL@/verify.sh`), and invoke `.claude/agents/verifier.md` before claiming completion.
-3. **Deterministic Hook Guard**: `.claude/settings.json` invokes `@SDLC_SCRIPTS_REL@/agent_guard.py` (`@GUARD_CFG_REL@`). Always stage explicit file paths (`git add -- <paths>`) and merge PRs with `--merge`.
-4. **Knowledge Routing**: Record post-mortems in `docs/references/lessons.md`; keep `docs/FEATURE-MAP.md` and `docs/INDEX.md` synchronized.
-
-## ⚡ Claude Code Slash Commands (`.claude/commands/`)
-
-- `/grill-me`, `/spec-architect`, `/verify`, `/review-pr`, `/drift-report`, `/new-intent`
+- **Skills**: `.claude/skills` is a symlink to `.agents/skills/`. Run any skill as `/<skill-name>`, for example `/intent-capture`, `/spec-architect`, `/plan-author`, `/verifier-loop`, `/pr-review`, `/drift-report`.
+- **Subagents**: `.claude/agents` is a symlink to `.agents/agents/` (`product-owner`, `architect`, `engineer`, `verifier`). Delegate independent verification to `verifier` in a fresh context before claiming completion or opening a PR.
+- **Safety guard**: `.claude/settings.json` runs `@SDLC_SCRIPTS_REL@/agent_guard.py` before every `Bash`, `Write`, `Edit`, and `NotebookEdit` call. A denial means an SDLC rule was violated; fix the cause, never bypass it.
+- **Never edit** the symlinks or generated adapters; edit `.agents/` and run `python3 @SDLC_SCRIPTS_REL@/agent_surfaces.py sync`.
 SDLC_EMBED_EOF
-
 if [ "$HAS_DSH" = true ]; then
 cat << 'SDLC_EMBED_EOF' > DSH.md
-# DeepSeek Harness Directives (DSH.md)
+# DeepSeek Harness Notes (DSH.md)
 
-1. **Artifact Chain**: Ground all changes in `docs/intent/`, `docs/specs/`, and `docs/plans/` (with YAML front matter).
-2. **Strict TDD**: Follow `.agents/skills/tdd/SKILL.md` and run `make verify` (`@SDLC_SCRIPTS_REL@/verify.sh`).
-3. **Isolation & Hygiene**: Stage explicit paths only; keep caches workspace-local (`UV_CACHE_DIR=.uv_cache`); never commit directly to `main`.
-4. **Skills**: `.agents/skills/` mirrors `.gemini/skills/`. Record post-mortems in `docs/references/lessons.md`.
-SDLC_EMBED_EOF
-fi
+Read `AGENTS.md` first. It is the single rulebook for this repository: SDLC rules, the SDLC Trigger Matrix, the Tool Support Matrix, and the Companion Plugin Overlay. In short: approved plan before code, TDD, `make verify` before done, feature branch only, no shortcuts. This file adds only what is specific to DSH.
 
-if [ "$HAS_CODEX" = true ]; then
-cat << 'SDLC_EMBED_EOF' > CODEX.md
-# OpenAI Codex Directives (CODEX.md)
+## DSH specifics
 
-1. **Spec & Plan First**: Require approved `docs/plans/` grounded in `docs/specs/` and `docs/intent/` before editing code.
-2. **Strict TDD**: Write failing tests first; never relax assertions to force green.
-3. **Verification**: Run `make verify` (`@SDLC_SCRIPTS_REL@/verify.sh`) and `make eval` (`evals/run_evals.py`) before completing any task.
-4. **References**: See `docs/FEATURE-MAP.md`, `docs/references/lessons.md`, and `@REVIEW_REL@`.
-SDLC_EMBED_EOF
-fi
-
-if [ "$HAS_CURSOR" = true ]; then
-mkdir -p .cursor/rules
-cat << 'SDLC_EMBED_EOF' > .cursorrules
-# Cursor IDE Agent Rules (.cursorrules)
-
-1. ARTIFACTS BEFORE CODE: Require an approved plan in docs/plans/ grounded in docs/specs/ and docs/intent/.
-2. TEST-DRIVEN DEVELOPMENT: Write failing tests first; never relax assertions.
-3. MANDATORY VERIFICATION: Run make verify before declaring completion.
-4. NO ANTI-SHORTCUTS: Zero TODO stubs, fake mocks, or hardcoded secrets.
-SDLC_EMBED_EOF
-
-cat << 'SDLC_EMBED_EOF' > .cursor/rules/sdlc.mdc
----
-description: AI-Native SDLC lifecycle guardrails, TDD requirements, and verification commands
-globs: ["src/**/*", "tests/**/*", "docs/**/*", "scripts/**/*"]
-alwaysApply: true
----
-
-# AI-Native SDLC Lifecycle Rules
-1. Unbroken Chain: Ensure code changes trace to YAML-front-matter artifacts in `docs/intent/`, `docs/specs/`, and `docs/plans/`.
-2. Strict TDD: Write or update behavioral tests before implementing application code.
-3. Verification: Run `make verify` before submitting a change.
-SDLC_EMBED_EOF
-fi
-
-if [ "$HAS_COPILOT" = true ]; then
-cat << 'SDLC_EMBED_EOF' > .github/copilot-instructions.md
-# GitHub Copilot Instructions (.github/copilot-instructions.md)
-
-1. Check `docs/intent/`, `docs/specs/`, and `docs/plans/` before editing code.
-2. Practice strict TDD; never weaken failing test assertions.
-3. Run `make verify` before completion; leave zero TODO stubs or secrets.
+- **Skills**: DSH scans `.agents/skills/`. Invoke a skill with the native `skill` tool, for example `{"name": "spec-architect"}`. The stage each skill belongs to is listed in the `AGENTS.md` SDLC Trigger Matrix.
+- **Subagents**: delegate with `subagent` / `subagent_fork`, passing the body of the matching `.agents/agents/` file (`product-owner.md`, `architect.md`, `engineer.md`, `verifier.md`) as the role prompt.
+- **Workflows**: use `workflow` scripts for parallel reviews, for example three `verifier` passes on a spec focused on security, performance, and architecture.
+- **Progress**: track execution groups with `todo_write`; use `create_goal` / `update_goal` for multi-round goals.
+- **Environment isolation**: keep tool runs and caches inside the workspace (`UV_CACHE_DIR="${ROOT_DIR}/.uv_cache"`); never touch `~/.cache`.
+- **Safety guard**: DSH has no agent-side hook here. Git hooks (`.githooks/`) and CI enforce the artifact chain, `make verify`, and branch rules at commit, push, and PR time.
 SDLC_EMBED_EOF
 fi
 
@@ -3702,6 +3911,7 @@ Checks:
    (prevents macOS case-insensitivity bugs from breaking Linux CI).
 4. Each primary directive stays below `WORD_CEILING` so deep knowledge lives in
    skills and post-mortems live in `docs/references/lessons.md`.
+5. Thin harness adapters (`CLAUDE.md`, `DSH.md`) reference `AGENTS.md`, the single rulebook.
 
 Exit codes: 0 clean, 1 claims no longer hold.
 """
@@ -3726,7 +3936,9 @@ def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
 REPO = _resolve_repo_root(__file__)
 DEFAULT_WORD_CEILING = 2500
 
-PRIMARY_DIRECTIVES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "DSH.md", "CODEX.md")
+PRIMARY_DIRECTIVES = ("AGENTS.md", "CLAUDE.md", "DSH.md")
+# Thin harness adapters must defer to AGENTS.md, the single rulebook.
+ADAPTER_DIRECTIVES = ("CLAUDE.md", "DSH.md")
 
 _PATH = re.compile(
     r"`([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+/?"
@@ -3893,7 +4105,13 @@ def main(argv: list[str] | None = None) -> int:
                     "Move deep invariants to skills and post-mortems to docs/references/lessons.md."
                 )
 
-    # 4. Exact case tracking in git
+        # 4. Thin adapters defer to AGENTS.md instead of duplicating rules
+        if name in ADAPTER_DIRECTIVES and (repo / "AGENTS.md").is_file() and "AGENTS.md" not in text:
+            problems.append(
+                f"{name}: must reference AGENTS.md (single rulebook); keep only harness-specific notes here"
+            )
+
+    # 5. Exact case tracking in git
     problems.extend(check_case_tracked_directives(repo, PRIMARY_DIRECTIVES))
 
     if problems:
@@ -3907,6 +4125,639 @@ def main(argv: list[str] | None = None) -> int:
         f"check-agents-md: {len(files_to_check)} files checked, {checked_paths} paths resolve, "
         f"{py_label} consistent, exact case verified"
     )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/agent_surfaces.py"
+#!/usr/bin/env python3
+"""Keep agent customization surfaces consistent across every supported coding agent.
+
+Canonical sources (edit these only):
+  AGENTS.md                       rules + `## SDLC Trigger Matrix`
+  .agents/skills/<name>/SKILL.md  skills (Antigravity, Codex, Cursor, Copilot, DSH read natively)
+  .agents/agents/<name>.md        subagents
+  .agents/hooks.json              Antigravity hook -> agent_guard.py
+  .claude/settings.json           Claude Code hook -> agent_guard.py
+
+Adapters (never hand-edit; regenerate with `sync`):
+  .claude/skills  -> ../.agents/skills   (symlink, Claude Code)
+  .claude/agents  -> ../.agents/agents   (symlink, Claude Code and Cursor)
+  .codex/agents/<name>.toml              (Codex, when present or --tools codex)
+  .github/agents/<name>.agent.md         (GitHub Copilot, when present or --tools copilot)
+
+Usage:
+  python3 agent_surfaces.py sync  [--root DIR] [--tools codex,copilot]
+  python3 agent_surfaces.py check [--root DIR]
+
+`check` is read-only and exits 1 with one line per violation.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+GENERATED_TOML = "# GENERATED by agent_surfaces.py - do not edit"
+GENERATED_MD = "<!-- GENERATED by agent_surfaces.py - do not edit -->"
+
+SYMLINKS = (
+    (".claude/skills", "../.agents/skills"),
+    (".claude/agents", "../.agents/agents"),
+)
+
+# Rule 1: retired or redundant surfaces (Gemini CLI and per-tool rule copies).
+LEGACY_PATHS = (
+    ".gemini",
+    "GEMINI.md",
+    "CODEX.md",
+    ".cursorrules",
+    ".cursor/rules/sdlc.mdc",
+    ".github/copilot-instructions.md",
+    "hooks.json",
+    ".claude/commands",
+)
+
+# Rule 8: tokens that must not appear in live tracked files.
+LEGACY_TOKENS = (
+    ".gemini/",
+    "GEMINI.md",
+    "CODEX.md",
+    ".cursorrules",
+    "copilot-instructions",
+    ".claude/commands",
+    "Gemini CLI",
+)
+
+TOKEN_SCAN_ALLOWLIST = frozenset(
+    {
+        "docs/INDEX.md",
+        "bootstrap.sh",
+        "scripts/bootstrap.sh",
+        "scripts/agent_surfaces.py",
+        ".sdlc/scripts/agent_surfaces.py",
+        "tests/unit/test_agent_surfaces.py",
+        "tests/unit/test_multi_tool_directives.py",
+        "tests/integration/test_bootstrap_e2e.py",
+    }
+)
+HISTORICAL_DIRS = ("docs/intent/", "docs/specs/", "docs/plans/")
+
+COPILOT_TOOL_MAP = {
+    "bash": "shell",
+    "read": "read",
+    "grep": "search",
+    "glob": "search",
+    "write": "edit",
+    "edit": "edit",
+    "notebookedit": "edit",
+}
+
+MATRIX_HEADING = "## SDLC Trigger Matrix"
+_BACKTICK = re.compile(r"`([^`]+)`")
+_GUARD_PATH = re.compile(r"([^\s\"']*agent_guard\.py)")
+
+
+# ---------------------------------------------------------------------------
+# Parsing helpers
+# ---------------------------------------------------------------------------
+
+
+def _resolve_default_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+def parse_front_matter(text: str) -> tuple[dict[str, str] | None, str]:
+    """Return (fields, body). fields is None when no front matter block exists."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, text
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            fields: dict[str, str] = {}
+            for raw in lines[1:idx]:
+                if ":" not in raw or raw.startswith((" ", "\t")):
+                    continue
+                key, value = raw.split(":", 1)
+                value = value.strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                fields[key.strip()] = value
+            body = "\n".join(lines[idx + 1 :]).strip("\n")
+            return fields, body
+    return None, text
+
+
+def _read(path: pathlib.Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    except UnicodeDecodeError:
+        return None
+
+
+def list_skills(root: pathlib.Path) -> list[str]:
+    base = root / ".agents" / "skills"
+    if not base.is_dir():
+        return []
+    return sorted(p.name for p in base.iterdir() if p.is_dir() and not p.name.startswith("."))
+
+
+def load_agents(root: pathlib.Path) -> dict[str, tuple[dict[str, str] | None, str]]:
+    base = root / ".agents" / "agents"
+    agents: dict[str, tuple[dict[str, str] | None, str]] = {}
+    if not base.is_dir():
+        return agents
+    for path in sorted(base.glob("*.md")):
+        text = _read(path) or ""
+        agents[path.stem] = parse_front_matter(text)
+    return agents
+
+
+def _tool_list(fields: dict[str, str]) -> list[str]:
+    raw = fields.get("tools", "").strip().strip("[]")
+    return [t.strip().strip("\"'") for t in raw.split(",") if t.strip().strip("\"'")]
+
+
+def _agent_is_valid(fields: dict[str, str] | None, stem: str) -> bool:
+    return (
+        fields is not None
+        and fields.get("name") == stem
+        and bool(fields.get("description"))
+        and bool(_tool_list(fields))
+        and fields.get("readonly") in ("true", "false")
+    )
+
+
+# ---------------------------------------------------------------------------
+# Adapter rendering
+# ---------------------------------------------------------------------------
+
+
+def render_codex(stem: str, fields: dict[str, str], body: str) -> str:
+    if "'''" in body:
+        raise ValueError(
+            f".agents/agents/{stem}.md body contains ''' which TOML literals cannot hold"
+        )
+    lines = [
+        GENERATED_TOML,
+        f"name = {json.dumps(fields['name'], ensure_ascii=False)}",
+        f"description = {json.dumps(fields['description'], ensure_ascii=False)}",
+    ]
+    if fields.get("readonly") == "true":
+        lines.append('sandbox_mode = "read-only"')
+    lines.append(f"developer_instructions = '''\n{body}\n'''")
+    return "\n".join(lines) + "\n"
+
+
+def render_copilot(stem: str, fields: dict[str, str], body: str) -> str:
+    mapped: list[str] = []
+    for tool in _tool_list(fields):
+        target = COPILOT_TOOL_MAP.get(tool.lower())
+        if target and target not in mapped:
+            mapped.append(target)
+    tools = ", ".join(json.dumps(t) for t in mapped)
+    return (
+        "---\n"
+        f"name: {fields['name']}\n"
+        f"description: {json.dumps(fields['description'], ensure_ascii=False)}\n"
+        f"tools: [{tools}]\n"
+        "---\n"
+        f"{GENERATED_MD}\n\n"
+        f"{body}\n"
+    )
+
+
+ADAPTERS = (
+    # (tool, directory, suffix, renderer, generated marker)
+    ("codex", ".codex/agents", ".toml", render_codex, GENERATED_TOML),
+    ("copilot", ".github/agents", ".agent.md", render_copilot, GENERATED_MD),
+)
+
+
+def expected_adapter_files(root: pathlib.Path, suffix: str, renderer) -> dict[str, str]:
+    expected: dict[str, str] = {}
+    for stem, (fields, body) in load_agents(root).items():
+        if _agent_is_valid(fields, stem):
+            assert fields is not None
+            expected[f"{stem}{suffix}"] = renderer(stem, fields, body)
+    return expected
+
+
+def _adapter_files(directory: pathlib.Path, suffix: str) -> list[pathlib.Path]:
+    if not directory.is_dir():
+        return []
+    return sorted(p for p in directory.iterdir() if p.is_file() and p.name.endswith(suffix))
+
+
+# ---------------------------------------------------------------------------
+# sync
+# ---------------------------------------------------------------------------
+
+
+def sync(root: pathlib.Path, tools: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """Regenerate symlinks and adapters. Returns action lines; lines starting with ERROR failed."""
+    root = root.resolve()
+    actions: list[str] = []
+
+    for rel, target in SYMLINKS:
+        link = root / rel
+        if link.is_symlink():
+            if os.readlink(link) == target:
+                actions.append(f"ok      {rel} -> {target}")
+                continue
+            link.unlink()
+        elif link.exists():
+            actions.append(
+                f"ERROR   {rel} is a physical path; move its contents into "
+                f"{target.removeprefix('../')} and delete it, then re-run sync"
+            )
+            continue
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
+        actions.append(f"linked  {rel} -> {target}")
+
+    for tool, rel_dir, suffix, renderer, marker in ADAPTERS:
+        directory = root / rel_dir
+        if not (directory.is_dir() or tool in tools):
+            continue
+        directory.mkdir(parents=True, exist_ok=True)
+        try:
+            expected = expected_adapter_files(root, suffix, renderer)
+        except ValueError as exc:
+            actions.append(f"ERROR   {exc}")
+            continue
+        for name, content in expected.items():
+            path = directory / name
+            if _read(path) == content:
+                actions.append(f"ok      {rel_dir}/{name}")
+                continue
+            path.write_text(content, encoding="utf-8")
+            actions.append(f"wrote   {rel_dir}/{name}")
+        for path in _adapter_files(directory, suffix):
+            if path.name not in expected and marker in (_read(path) or ""):
+                path.unlink()
+                actions.append(f"removed {rel_dir}/{path.name} (no canonical subagent)")
+    return actions
+
+
+# ---------------------------------------------------------------------------
+# check
+# ---------------------------------------------------------------------------
+
+
+def _git_root(root: pathlib.Path) -> bool:
+    res = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.returncode == 0 and res.stdout.strip() == "true"
+
+
+def _check_legacy_paths(root: pathlib.Path) -> list[str]:
+    return [
+        f"rule 1: legacy surface `{rel}` must be removed (see AGENTS.md Tool Support Matrix)"
+        for rel in LEGACY_PATHS
+        if (root / rel).exists() or (root / rel).is_symlink()
+    ]
+
+
+def _check_symlinks(root: pathlib.Path, in_git: bool) -> list[str]:
+    out: list[str] = []
+    for rel, target in SYMLINKS:
+        link = root / rel
+        if not link.is_symlink():
+            state = "is a physical path" if link.exists() else "is missing"
+            out.append(f"rule 2: `{rel}` {state}; expected symlink -> {target} (run sync)")
+            continue
+        if os.readlink(link) != target:
+            out.append(f"rule 2: `{rel}` points to {os.readlink(link)}; expected {target}")
+            continue
+        if in_git:
+            res = subprocess.run(
+                ["git", "check-ignore", "-q", "--no-index", rel],
+                cwd=root,
+                capture_output=True,
+                check=False,
+            )
+            if res.returncode == 0:
+                out.append(
+                    f"rule 2: `{rel}` is ignored by .gitignore; add `!{rel}` "
+                    "(no trailing slash) so the symlink is committed"
+                )
+    return out
+
+
+def _check_skills(root: pathlib.Path) -> list[str]:
+    out: list[str] = []
+    for name in list_skills(root):
+        path = root / ".agents" / "skills" / name / "SKILL.md"
+        text = _read(path)
+        if text is None:
+            out.append(f"rule 3: skill `{name}` has no readable .agents/skills/{name}/SKILL.md")
+            continue
+        fields, _ = parse_front_matter(text)
+        if fields is None:
+            out.append(f"rule 3: skill `{name}` SKILL.md has no front matter")
+            continue
+        if fields.get("name") != name:
+            out.append(
+                f"rule 3: skill `{name}` front matter name is {fields.get('name')!r}; "
+                "must equal the directory name"
+            )
+        if not fields.get("description"):
+            out.append(f"rule 3: skill `{name}` has an empty description")
+    return out
+
+
+def _check_agents(root: pathlib.Path) -> list[str]:
+    out: list[str] = []
+    for stem, (fields, _) in load_agents(root).items():
+        where = f".agents/agents/{stem}.md"
+        if fields is None:
+            out.append(f"rule 4: subagent `{stem}` ({where}) has no front matter")
+            continue
+        if fields.get("name") != stem:
+            out.append(
+                f"rule 4: subagent `{stem}` name is {fields.get('name')!r}; must equal file stem"
+            )
+        if not fields.get("description"):
+            out.append(f"rule 4: subagent `{stem}` is missing description")
+        if not _tool_list(fields):
+            out.append(f"rule 4: subagent `{stem}` is missing tools")
+        if fields.get("readonly") not in ("true", "false"):
+            out.append(f"rule 4: subagent `{stem}` readonly must be true or false")
+    return out
+
+
+def _check_adapters(root: pathlib.Path) -> list[str]:
+    out: list[str] = []
+    for _tool, rel_dir, suffix, renderer, _marker in ADAPTERS:
+        directory = root / rel_dir
+        if not directory.is_dir():
+            continue
+        try:
+            expected = expected_adapter_files(root, suffix, renderer)
+        except ValueError as exc:
+            out.append(f"rule 5: {exc}")
+            continue
+        present = {p.name: p for p in _adapter_files(directory, suffix)}
+        for name, content in expected.items():
+            if name not in present:
+                out.append(f"rule 5: `{rel_dir}/{name}` is missing; run agent_surfaces.py sync")
+            elif _read(present[name]) != content:
+                out.append(
+                    f"rule 5: `{rel_dir}/{name}` drifted from .agents/agents; "
+                    "run agent_surfaces.py sync (never hand-edit adapters)"
+                )
+        for name in sorted(set(present) - set(expected)):
+            out.append(
+                f"rule 5: `{rel_dir}/{name}` has no canonical subagent; "
+                "define it in .agents/agents/ and run sync"
+            )
+    return out
+
+
+def _check_wiring(root: pathlib.Path) -> list[str]:
+    out: list[str] = []
+    claude_md = _read(root / "CLAUDE.md")
+    if claude_md is None or not any(
+        line.strip() == "@AGENTS.md" for line in claude_md.splitlines()
+    ):
+        out.append("rule 6: CLAUDE.md must contain the import line `@AGENTS.md`")
+    for rel in (".claude/settings.json", ".agents/hooks.json"):
+        text = _read(root / rel)
+        if text is None:
+            out.append(f"rule 6: `{rel}` is missing; it must wire agent_guard.py")
+            continue
+        try:
+            json.loads(text)
+        except json.JSONDecodeError as exc:
+            out.append(f"rule 6: `{rel}` is not valid JSON ({exc.msg} at line {exc.lineno})")
+            continue
+        if "agent_guard.py" not in text:
+            out.append(f"rule 6: `{rel}` does not invoke agent_guard.py")
+            continue
+        out += _check_hook_paths(root, rel, json.loads(text))
+    return out
+
+
+def _hook_commands(node: object) -> list[str]:
+    if isinstance(node, dict):
+        found = [node["command"]] if isinstance(node.get("command"), str) else []
+        for value in node.values():
+            found += _hook_commands(value)
+        return found
+    if isinstance(node, list):
+        return [cmd for item in node for cmd in _hook_commands(item)]
+    return []
+
+
+def _check_hook_paths(root: pathlib.Path, rel: str, config: object) -> list[str]:
+    """Hook script paths must resolve from the directory each harness runs hooks in.
+
+    Antigravity runs `.agents/hooks.json` commands with cwd = `.agents/`; Claude Code runs
+    `.claude/settings.json` commands from the project root and expands `$CLAUDE_PROJECT_DIR`.
+    """
+    out: list[str] = []
+    hook_cwd = root / ".agents" if rel == ".agents/hooks.json" else root
+    for command in _hook_commands(config):
+        match = _GUARD_PATH.search(command)
+        if not match:
+            continue
+        raw = (
+            match.group(1).replace("$CLAUDE_PROJECT_DIR/", "").replace("${CLAUDE_PROJECT_DIR}/", "")
+        )
+        is_project_relative = raw != match.group(1)
+        base = root if is_project_relative else hook_cwd
+        if (base / raw).resolve().is_file():
+            continue
+        hint = ""
+        for candidate in (
+            root / "scripts" / "agent_guard.py",
+            root / ".sdlc" / "scripts" / "agent_guard.py",
+        ):
+            if candidate.is_file():
+                hint = f"; from {hook_cwd.relative_to(root).as_posix() or '.'}/ use {os.path.relpath(candidate, hook_cwd)}"
+                break
+        out.append(
+            f"rule 6: `{rel}` runs `{match.group(1)}`, which does not exist relative to the hook "
+            f"working directory{hint}"
+        )
+    return out
+
+
+def _split_row(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def parse_matrix(agents_md: str) -> tuple[set[str], set[str]] | None:
+    """Return (skills, subagents) named in the trigger matrix, or None if absent."""
+    lines = agents_md.splitlines()
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip() == MATRIX_HEADING)
+    except StopIteration:
+        return None
+    table: list[str] = []
+    for line in lines[start + 1 :]:
+        if line.startswith("## "):
+            break
+        if line.strip().startswith("|"):
+            table.append(line)
+        elif table:
+            break
+    if len(table) < 3:
+        return None
+    header = [h.lower() for h in _split_row(table[0])]
+    skill_cols = [i for i, h in enumerate(header) if "skill" in h]
+    agent_cols = [i for i, h in enumerate(header) if "subagent" in h]
+    if not skill_cols or not agent_cols:
+        return None
+    skills: set[str] = set()
+    agents: set[str] = set()
+    for row in table[2:]:
+        cells = _split_row(row)
+        for i in skill_cols:
+            if i < len(cells):
+                skills.update(_BACKTICK.findall(cells[i]))
+        for i in agent_cols:
+            if i < len(cells):
+                agents.update(_BACKTICK.findall(cells[i]))
+    return skills, agents
+
+
+def _check_matrix(root: pathlib.Path) -> list[str]:
+    text = _read(root / "AGENTS.md")
+    parsed = parse_matrix(text or "")
+    if parsed is None:
+        return [
+            f"rule 7: AGENTS.md needs a `{MATRIX_HEADING}` table with "
+            "'Skills' and 'Subagent' columns"
+        ]
+    matrix_skills, matrix_agents = parsed
+    disk_skills = set(list_skills(root))
+    disk_agents = set(load_agents(root))
+    out = [
+        f"rule 7: skill `{s}` is not mapped to any SDLC stage in the trigger matrix"
+        for s in sorted(disk_skills - matrix_skills)
+    ]
+    out += [
+        f"rule 7: trigger matrix names unknown skill `{s}`"
+        for s in sorted(matrix_skills - disk_skills)
+    ]
+    out += [
+        f"rule 7: subagent `{a}` is not mapped to any SDLC stage in the trigger matrix"
+        for a in sorted(disk_agents - matrix_agents)
+    ]
+    out += [
+        f"rule 7: trigger matrix names unknown subagent `{a}`"
+        for a in sorted(matrix_agents - disk_agents)
+    ]
+    return out
+
+
+def _token_scan_allowed(rel: str) -> bool:
+    if rel in TOKEN_SCAN_ALLOWLIST:
+        return True
+    return rel.startswith(HISTORICAL_DIRS) and pathlib.PurePosixPath(rel).name != "README.md"
+
+
+def _check_tokens(root: pathlib.Path) -> list[str]:
+    res = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=False)
+    if res.returncode != 0:
+        return []
+    out: list[str] = []
+    for raw in res.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = raw.decode("utf-8", errors="replace")
+        if _token_scan_allowed(rel):
+            continue
+        path = root / rel
+        if path.is_symlink() or not path.is_file():
+            continue
+        data = path.read_bytes()
+        if b"\0" in data:
+            continue
+        text = data.decode("utf-8", errors="replace")
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            for token in LEGACY_TOKENS:
+                if token in line:
+                    out.append(f"rule 8: {rel}:{lineno}: legacy token `{token}`")
+                    break
+    return out
+
+
+def check(root: pathlib.Path, notes: list[str] | None = None) -> list[str]:
+    """Return violation lines (empty when consistent). Never writes."""
+    root = root.resolve()
+    in_git = _git_root(root)
+    violations: list[str] = []
+    violations += _check_legacy_paths(root)
+    violations += _check_symlinks(root, in_git)
+    violations += _check_skills(root)
+    violations += _check_agents(root)
+    violations += _check_adapters(root)
+    violations += _check_wiring(root)
+    violations += _check_matrix(root)
+    if in_git:
+        violations += _check_tokens(root)
+    elif notes is not None:
+        notes.append("rule 8: not run (not inside a git work tree)")
+    return violations
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("sync", "check"):
+        p = sub.add_parser(name)
+        p.add_argument("--root", default=None, help="Repository root (default: auto)")
+        if name == "sync":
+            p.add_argument(
+                "--tools",
+                default="",
+                help="Comma-separated adapters to create even if absent: codex,copilot",
+            )
+    args = parser.parse_args(argv)
+    root = pathlib.Path(args.root).resolve() if args.root else _resolve_default_root(__file__)
+
+    if args.command == "sync":
+        tools = tuple(t.strip() for t in args.tools.split(",") if t.strip())
+        actions = sync(root, tools)
+        for line in actions:
+            print(line)
+        return 1 if any(line.startswith("ERROR") for line in actions) else 0
+
+    notes: list[str] = []
+    violations = check(root, notes)
+    for line in notes:
+        print(f"note: {line}")
+    if violations:
+        for line in violations:
+            print(line)
+        print(f"agent-surfaces: {len(violations)} violation(s)")
+        return 1
+    print("agent-surfaces: consistent")
     return 0
 
 
@@ -4821,9 +5672,9 @@ echo "  - Checking directory structure..."
 DOCS_PREFIX=""
 if [ -d "docs/intent" ]; then
     DOCS_PREFIX="docs/"
-    REQUIRED_DIRS=("docs/intent" "docs/specs" "docs/plans" "docs/reviews" "docs/templates" "evals" ".agents/skills" ".gemini/skills" ".gemini/agents")
+    REQUIRED_DIRS=("docs/intent" "docs/specs" "docs/plans" "docs/reviews" "docs/templates" "evals" ".agents/skills" ".agents/agents")
 else
-    REQUIRED_DIRS=("intent" "specs" "plans" "reviews" "evals" "templates" ".agents/skills" ".gemini/skills" ".gemini/agents")
+    REQUIRED_DIRS=("intent" "specs" "plans" "reviews" "evals" "templates" ".agents/skills" ".agents/agents")
 fi
 
 for dir in "${REQUIRED_DIRS[@]}"; do
@@ -4971,6 +5822,9 @@ fi
 if [ -f "${SDLC_SCRIPTS_DIR}/check_agents_md.py" ]; then
     python3 "${SDLC_SCRIPTS_DIR}/check_agents_md.py"
 fi
+if [ -f "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" check
+fi
 if [ -f "${SDLC_SCRIPTS_DIR}/check_boundaries.py" ] && { [ -f "./.sdlc/boundaries.json" ] || [ -f "./boundaries.json" ]; }; then
     python3 "${SDLC_SCRIPTS_DIR}/check_boundaries.py" --check
 fi
@@ -5058,6 +5912,9 @@ Options:
   --interactive         Prompt [y/N/d] on locally modified managed files
   --force               Force overwrite modified managed files after backup (never overwrites user-owned)
   --tools=<csv|all>     Override optional directive tools (codex,dsh,cursor,copilot,all)
+  --install-plugins=<csv|all>  Install companion plugins (egm,superpowers,modern-web-guidance,chrome-devtools,all)
+  --yes, -y             Skip the setup wizard and accept defaults
+  --keep-layout         Keep a legacy root layout instead of migrating to .sdlc/
   -h, --help            Show this help message
 
 Environment:
@@ -5083,7 +5940,7 @@ while [ $# -gt 0 ]; do
             SOURCE_ARG="$2"
             shift
             ;;
-        --dry-run|--interactive|--force|--tools=*)
+        --dry-run|--interactive|--force|--tools=*|--install-plugins=*|--yes|-y|--keep-layout)
             PASS_ARGS+=("$1")
             ;;
         *)
@@ -5314,7 +6171,7 @@ def run_eval_case(eval_case: dict, root: Path) -> tuple[bool, list[str]]:
     elif "plan" in eval_id:
         target = templates_dir / "plan.template.md"
     else:
-        target = root / "GEMINI.md"
+        target = root / "AGENTS.md"
 
     if not target.exists():
         return False, [f"Missing {target.name}"]
@@ -6273,8 +7130,8 @@ SDLC_EMBED_EOF
   ],
   "anti_contamination": {
     "scan_dirs": [
-      ".gemini/skills",
-      ".gemini/agents"
+      ".agents/skills",
+      ".agents/agents"
     ],
     "forbidden_tokens": []
   },
@@ -6387,7 +7244,7 @@ cat << 'SDLC_EMBED_EOF' > .github/workflows/ai-evals.yml
 name: Continuous AI Evals
 on:
   pull_request:
-    paths: ['GEMINI.md', 'docs/REVIEW.md', 'REVIEW.md', '.gemini/**', 'docs/templates/**', 'evals/**']
+    paths: ['AGENTS.md', 'CLAUDE.md', 'docs/REVIEW.md', 'REVIEW.md', '.agents/**', '.claude/**', 'docs/templates/**', 'evals/**']
   push:
     branches: [main]
   schedule:
@@ -6464,7 +7321,7 @@ jobs:
             echo "::error::.claude/settings.local.json is tracked."
             exit 1
           fi
-          if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- .claude .gemini .agents docs; then
+          if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- .claude .agents .codex .github/agents docs; then
             echo "::error::A tracked agent config or docs file contains an absolute workstation home path."
             exit 1
           fi
@@ -6485,13 +7342,14 @@ __pycache__/
 .env
 .env.local
 
-# Personal vs. Shared Claude Code settings
+# Personal vs. Shared Claude Code settings (skills/agents are symlinks: no trailing slash)
 .claude/*
 !.claude/settings.json
-!.claude/agents/
-!.claude/agents/**
-!.claude/commands/
-!.claude/commands/**
+!.claude/skills
+!.claude/agents
+
+# Superpowers companion plugin workspace
+.superpowers/
 
 # Verification screenshots, receipts, updater backups & scratch files
 .sdlc/.backup/
@@ -6606,35 +7464,44 @@ make new-intent TITLE="My Feature Name"
 
 External companion plugins enhance Stage 1 ideation, Goldfish adversarial review, and drift detection while leaving `make verify` and `make eval` non-blocking when omitted. See `docs/references/companion-plugins.md` for full setup details:
 
-- **Elephant-Goldfish Model (`egm`)**:
-  - Antigravity: `agy plugin install https://github.com/google/elephant-goldfish-model`
-  - Claude Code: `claude plugin marketplace add google/elephant-goldfish-model && claude plugin install egm@egm`
-  - Codex: `codex plugin marketplace add google/elephant-goldfish-model && codex plugin add egm@egm`
-- **CodeGraph**: Run `codegraph init` once the repository grows beyond 25 files.
+@COMPANION_PLUGINS@
 
 ---
 
 ## 🤖 Universal Agent Directives
 
-- **Google Antigravity**: Directives in `GEMINI.md`, hooks in `.gemini/hooks.json`, skills in `.gemini/skills/`.
-- **Claude Code**: Directives in `CLAUDE.md`, hooks in `.claude/settings.json`, commands in `.claude/commands/`.
-- **Universal Contract**: Cross-agent guardrails in `AGENTS.md`.
+- **Rules**: `AGENTS.md` is the single rulebook (SDLC Trigger Matrix, Tool Support Matrix, Companion Plugin Overlay). `CLAUDE.md` imports it for Claude Code.
+- **Skills**: `.agents/skills/` (Claude Code via the `.claude/skills` symlink; run any skill as `/<skill-name>` in Claude Code and Cursor).
+- **Subagents**: `.agents/agents/` (`product-owner`, `architect`, `engineer`, `verifier`; Claude Code and Cursor via the `.claude/agents` symlink).
+- **Safety guard**: `@SDLC_SCRIPTS_REL@/agent_guard.py` wired in `.claude/settings.json` (Claude Code) and `.agents/hooks.json` (Antigravity).
+- **Consistency**: `python3 @SDLC_SCRIPTS_REL@/agent_surfaces.py check` runs in `make verify`; `sync` rebuilds symlinks and adapters.
 SDLC_EMBED_EOF
 if [ "$HAS_DSH" = true ]; then
-    echo "- **DeepSeek Harness**: Directives in \`DSH.md\`, skills in \`.agents/skills/\`." >> README.md
+    echo "- **DeepSeek Harness**: \`DSH.md\` points to \`AGENTS.md\`; skills load from \`.agents/skills/\`." >> README.md
 fi
 if [ "$HAS_CODEX" = true ]; then
-    echo "- **OpenAI Codex**: Directives in \`CODEX.md\` and \`AGENTS.md\`." >> README.md
+    echo "- **OpenAI Codex**: \`AGENTS.md\` and \`.agents/skills/\`; subagents generated in \`.codex/agents/\`." >> README.md
 fi
 if [ "$HAS_CURSOR" = true ]; then
-    echo "- **Cursor**: Rules in \`.cursorrules\` and \`.cursor/rules/sdlc.mdc\`." >> README.md
+    echo "- **Cursor**: \`AGENTS.md\`, \`.agents/skills/\`, and \`.claude/agents\` load natively." >> README.md
 fi
 if [ "$HAS_COPILOT" = true ]; then
-    echo "- **GitHub Copilot**: Instructions in \`.github/copilot-instructions.md\`." >> README.md
+    echo "- **GitHub Copilot**: \`AGENTS.md\` and \`.agents/skills/\`; custom agents generated in \`.github/agents/\`." >> README.md
 fi
+companion_markdown > .sdlc/companion-block.md
+python3 - README.md .sdlc/companion-block.md << 'PY_COMPANION'
+import pathlib
+import sys
+
+readme = pathlib.Path(sys.argv[1])
+block = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8").rstrip("\n")
+readme.write_text(readme.read_text(encoding="utf-8").replace("@COMPANION_PLUGINS@", block), encoding="utf-8")
+PY_COMPANION
+rm -f .sdlc/companion-block.md
 fi
 
         apply_layout_tokens "$dest"
+        python3 "${SDLC_SCRIPTS_REL}/agent_surfaces.py" sync --root "$dest" --tools "$(sync_tools_csv)" >/dev/null
         if [ "$WITH_EVAL_INTEGRITY" = true ] && [ -f "evals/manifest.json" ]; then
             python3 "${SDLC_SCRIPTS_REL}/audit_eval_integrity.py" --repo "$dest" --update-manifest >/dev/null
         fi
@@ -6666,16 +7533,11 @@ user_owned_set = {
     "Makefile",
     "AGENTS.md",
     "CLAUDE.md",
-    "GEMINI.md",
     "DSH.md",
-    "CODEX.md",
-    ".cursorrules",
-    ".cursor/rules/sdlc.mdc",
-    ".github/copilot-instructions.md",
     ".github/dependabot.yml",
     ".gitignore",
     ".claude/settings.json",
-    ".gemini/hooks.json",
+    ".agents/hooks.json",
     "docs/REVIEW.md",
     "REVIEW.md",
     "docs/plans/00-ROADMAP.md",
@@ -6702,11 +7564,10 @@ def is_tracked_sdlc_path(rel: str) -> bool:
     for prefix in (
         ".githooks/",
         "docs/templates/",
-        ".gemini/skills/",
-        ".gemini/agents/",
         ".agents/skills/",
-        ".claude/agents/",
-        ".claude/commands/",
+        ".agents/agents/",
+        ".codex/agents/",
+        ".github/agents/",
         ".github/workflows/",
     ):
         if rel.startswith(prefix):
@@ -6728,12 +7589,12 @@ files_map = {}
 for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
     dirnames[:] = sorted(d for d in dirnames if d not in {".git", ".backup", "__pycache__", ".venv", ".uv_cache"})
     dp = pathlib.Path(dirpath)
-    # Check symlinked directory such as .agents/skills
+    # Record managed directory symlinks (.claude/skills, .claude/agents) without descending
     for d in list(dirnames):
         cand = dp / d
         if cand.is_symlink():
             rel = cand.relative_to(root).as_posix()
-            if rel == ".agents/skills":
+            if rel in (".claude/skills", ".claude/agents"):
                 files_map[rel] = {"ownership": "managed", "symlink_target": os.readlink(cand)}
             dirnames.remove(d)
     for fname in sorted(filenames):
@@ -6771,9 +7632,12 @@ PY_MANIFEST
 run_safe_update() {
     local staging="$1"
     local target="$2"
-    python3 - "$staging" "$target" "$LAYOUT" "$BOOTSTRAP_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" "$DRY_RUN" "$INTERACTIVE" "$FORCE" << 'PY_UPDATE'
+    SDLC_LAYOUT_FROM="${LAYOUT_FROM:-$LAYOUT}" python3 - "$staging" "$target" "$LAYOUT" "$BOOTSTRAP_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" "$DRY_RUN" "$INTERACTIVE" "$FORCE" << 'PY_UPDATE'
+import base64
 import datetime as dt
 import difflib
+import re
+import zlib
 import hashlib
 import json
 import os
@@ -6800,16 +7664,11 @@ user_owned_set = {
     "Makefile",
     "AGENTS.md",
     "CLAUDE.md",
-    "GEMINI.md",
     "DSH.md",
-    "CODEX.md",
-    ".cursorrules",
-    ".cursor/rules/sdlc.mdc",
-    ".github/copilot-instructions.md",
     ".github/dependabot.yml",
     ".gitignore",
     ".claude/settings.json",
-    ".gemini/hooks.json",
+    ".agents/hooks.json",
     "docs/REVIEW.md",
     "REVIEW.md",
     "docs/plans/00-ROADMAP.md",
@@ -6854,6 +7713,500 @@ def missing_json_keys(upstream: object, current: object, prefix: str = "") -> li
             missing.extend(missing_json_keys(upstream[k], current[k], dotted))
     return missing
 
+
+# ------------------------------------------------------------------------------
+# Release corpus: every file body past bootstrap.sh releases generated (from git history).
+# Verbatim bodies as SHA-256; templated bodies as text with @TOKENS@. Used only when the
+# manifest has no baseline for a file, to recognise untouched upstream content.
+# ------------------------------------------------------------------------------
+RELEASE_CORPUS_B64 = (
+    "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"
+    "j39cA0W8vVCEEbBBzdL+gwhuyjWgEe2jgn2nDQyhXycdzTA80YGIfYcF7MKDDXTenLHbLu4fXJ+peXjt/v/70jT37rbfdyad/1jA"
+    "ewIhtgv4I6dbwR85dgl/vL8W5sSxpUOtYLR7HvNNftKWxvtPI3i82XRgQ5VZrHTwFUWRw+HbV6lzYs8K3buD8iUYzHpXUj5f1XMi"
+    "tXTarjO1eOvgSM/f87xhk0QknOBbp+IUjJy6quR8qgdPrun03hJFSHu75TLdqmyS3u5n0T/lrZ8Y1YrJVsEq+Bv4xPjClt+/XGpu"
+    "1/JDgxnu7X3RFZi1u9t8vlT28PqjYLJN97e3f2lIiuhGub9HOeJ2NS2hM/7j0Ud7qEKxc6Kdnl8IPumiE6WW7o4AXmZlNQUr7x2N"
+    "a5XD8FHZ5wToiF5dUg0v5DQcrUTmb3SswxmQ/cDrS64Elke9nRM+N6OCysU1NXq1XrArxFVdDv2jmV7g7Vbj7lWeQcFZ2s9j5Nq8"
+    "znEf7Z44E3V+tZEEkxHR+nZzAOgROgP6z/WGY90+4tw+YswjlWYT03Bvqxs0bHZBadsmydAriHshe/U4Nzco66uD+9u+4VW+4evY"
+    "J3IbkBNzMs/Hv+FR/dt5y+YpHNju9KEuXbM7CchGA2vK1NYRSuc8kMvJ9VUNYfAje2TmdQLvxTcc19HOsF31GSwHnPQznpkM1lGR"
+    "ychGIPntnpLRUctz+r93+zLYV99M6Z5Hbc7xHTxq7/43o81JnP2LNrtF2iduRqFNNZVTQOXYIsOheueRsKXNvlS3+PUWv97i11v8"
+    "eotfb/HrLX79p8Kv3zx48ezl6fMnL56/ffn0h8dPnp998zchJUkhl70yettW7t+l0mTV7OxKuXdHyut2ojw86oMhx2yPyU305J37"
+    "u0/u7vu4vVXWQX/HSO6pIWdabm8PaXfhu//Zg9CJkfafoX64f7PGn2UvxvvXndu+80LtppD2hQ6v21XxCzZe+iClItdD0MHQ2uq5"
+    "9nX7W6kc9AB2258Hm9Uz6c5XbWYozsHuADndqvaSA4rnBX7VsubXbDZYlGwAu6/iLbb9F8O2t0j0nxmJ/m34sV3f/HlA42e2XPpn"
+    "Rorbe1T9RCR3zZZYh39bNGZ7X9I9ARKzO+lWpGV7H+f/qUjLf2MYqb9r7763e9HuISY++Tai88Ver+ft8M9u6uA/pwe89XH/CD7O"
+    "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"
+)
+_release_corpus = None
+LAYOUT_TOKEN_VALUES = {
+    "legacy": {
+        "@SDLC_SCRIPTS_REL@": "scripts", "@GUARD_CFG_REL@": "sdlc-guard.json", "@SURFACE_CFG_REL@": "sdlc-surface.json",
+        "@BOUNDARIES_CFG_REL@": "boundaries.json", "@BANDS_CFG_REL@": "bands.yaml",
+        "@LIVE_SUITES_CFG_REL@": "live-suites.json", "@REVIEW_REL@": "REVIEW.md",
+    },
+    "tidy": {
+        "@SDLC_SCRIPTS_REL@": ".sdlc/scripts", "@GUARD_CFG_REL@": ".sdlc/guard.json", "@SURFACE_CFG_REL@": ".sdlc/surface.json",
+        "@BOUNDARIES_CFG_REL@": ".sdlc/boundaries.json", "@BANDS_CFG_REL@": ".sdlc/bands.yaml",
+        "@LIVE_SUITES_CFG_REL@": ".sdlc/live-suites.json", "@REVIEW_REL@": "docs/REVIEW.md",
+    },
+}
+CORPUS_KEYS = {
+    "REVIEW.md": "@REVIEW@", "docs/REVIEW.md": "@REVIEW@",
+    "sdlc-guard.json": "@GUARD@", ".sdlc/guard.json": "@GUARD@",
+    "sdlc-surface.json": "@SURFACE@", ".sdlc/surface.json": "@SURFACE@",
+    "boundaries.json": "@BOUNDARIES@", ".sdlc/boundaries.json": "@BOUNDARIES@",
+    "bands.yaml": "@BANDS@", ".sdlc/bands.yaml": "@BANDS@",
+    "live-suites.json": "@LIVE@", ".sdlc/live-suites.json": "@LIVE@",
+}
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _corpus() -> dict:
+    global _release_corpus
+    if _release_corpus is None:
+        try:
+            _release_corpus = json.loads(zlib.decompress(base64.b64decode("".join(RELEASE_CORPUS_B64))))
+        except (ValueError, zlib.error):
+            _release_corpus = {"hashes": {}, "templates": {}}
+    return _release_corpus
+
+
+def _corpus_key(rel: str) -> str:
+    if rel in CORPUS_KEYS:
+        return CORPUS_KEYS[rel]
+    for prefix in (".sdlc/scripts/", "scripts/"):
+        if rel.startswith(prefix):
+            return "scripts/" + rel[len(prefix):]
+    for prefix in (".gemini/skills/", ".agents/skills/"):
+        if rel.startswith(prefix):
+            return "skills/" + rel[len(prefix):]
+    return rel
+
+
+def known_upstream(rel: str, data: bytes) -> bool:
+    """True when `data` equals what some past bootstrap.sh release generated for `rel`."""
+    corpus = _corpus()
+    key = _corpus_key(rel)
+    if sha256_bytes(data) in set(corpus["hashes"].get(key, ())):
+        return True
+    templates = corpus["templates"].get(key, ())
+    if not templates:
+        return False
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    wanted = _DATE.sub("@DATE@", text.rstrip("\n"))
+
+    def _render(template: str, values: dict) -> str:
+        rendered = template
+        for token, value in values.items():
+            rendered = rendered.replace(token, value)
+        rendered = rendered.replace("@PROJECT_NAME@", project_name).replace("@STACK@", stack)
+        return _DATE.sub("@DATE@", rendered.replace("@DATE_TODAY@", "@DATE@").rstrip("\n"))
+
+    for values in LAYOUT_TOKEN_VALUES.values():
+        # README.md = heredoc body + optional per-tool `echo ... >> README.md` lines
+        appends = {_render(a, values) for a in corpus["templates"].get("README.md#append", ())} if key == "README.md" else None
+        for template in templates:
+            rendered = _render(template, values)
+            if rendered == wanted:
+                return True
+            if appends and wanted.startswith(rendered):
+                rest = [line for line in wanted[len(rendered):].split("\n") if line.strip()]
+                if rest and all(line in appends for line in rest):
+                    return True
+    return False
+
 prev_manifest_path = target / ".sdlc" / "manifest.json"
 has_prev_manifest = prev_manifest_path.is_file()
 prev_files = {}
@@ -6866,6 +8219,343 @@ if has_prev_manifest:
         prev_files = {}
         has_prev_manifest = False
 
+
+# ------------------------------------------------------------------------------
+# Legacy agent-surface migration (retired Gemini CLI + per-tool rule files)
+# Governing rule: managed content matching the manifest baseline is removed after
+# backup; user-authored or user-modified content is never deleted without --force.
+# ------------------------------------------------------------------------------
+CATALOG_SKILLS = {
+    "intent-capture", "spec-architect", "plan-author", "adversarial-review",
+    "secure-api-design", "tdd", "verifier-loop", "pr-review", "drift-report",
+}
+LEGACY_RULE_FILES = [
+    "GEMINI.md", "CODEX.md", ".cursorrules", ".cursor/rules/sdlc.mdc",
+    ".github/copilot-instructions.md", ".gemini/hooks.json", "hooks.json",
+]
+MANAGED_COMMANDS = {
+    "grill-me.md", "new-intent.md", "spec-architect.md", "verify.md", "review-pr.md", "drift-report.md",
+}
+MANAGED_LEGACY_AGENTS = {
+    ".gemini/agents/product-owner.md", ".gemini/agents/architect.md", ".gemini/agents/engineer.md",
+    ".gemini/agents/auditor.md", ".claude/agents/verifier.md",
+}
+# User-owned entry files upgraded when untouched since the last bootstrap (sha == manifest).
+PRISTINE_UPGRADE = {"AGENTS.md", "CLAUDE.md", "DSH.md", "README.md", "Makefile", ".gitignore"}
+# Bootstrap-authored sentences inside living user-owned docs.
+TEXT_REWRITES = {
+    "docs/references/lessons.md": [
+        (
+            "Root agent directives (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `DSH.md`, `CODEX.md`) stay concise and navigable.",
+            "Root agent directives (`AGENTS.md` plus the thin `CLAUDE.md` and `DSH.md` adapters) stay concise and navigable.",
+        ),
+        (
+            "| Skill under `.gemini/skills/` + `.agents/skills/` paired with a regression test |",
+            "| Skill under `.agents/skills/` paired with a regression test |",
+        ),
+    ],
+    "docs/FEATURE-MAP.md": [
+        ("(`.claude/settings.json` & `.gemini/hooks.json`).", "(`.claude/settings.json` & `.agents/hooks.json`)."),
+    ],
+}
+
+timestamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
+backup_dir = None
+
+
+def _ensure_backup_dir() -> pathlib.Path:
+    global backup_dir
+    if backup_dir is None:
+        backup_dir = target / ".sdlc" / ".backup" / timestamp
+    return backup_dir
+
+
+def _backup(rel: str) -> None:
+    src = target / rel
+    dst = _ensure_backup_dir() / rel
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_symlink():
+        dst.with_name(dst.name + ".symlink").write_text(os.readlink(src) + "\n", encoding="utf-8")
+    elif src.is_dir():
+        shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
+    elif src.is_file():
+        shutil.copy2(src, dst)
+
+
+def _remove(rel: str) -> None:
+    p = target / rel
+    if p.is_symlink() or p.is_file():
+        p.unlink()
+    elif p.is_dir():
+        shutil.rmtree(p)
+
+
+def _pristine(rel: str) -> bool:
+    p = target / rel
+    if not p.is_file():
+        return False
+    data = p.read_bytes()
+    entry = prev_files.get(rel) or {}
+    if has_prev_manifest and entry.get("sha256"):
+        return entry["sha256"] == sha256_bytes(data)
+    return known_upstream(rel, data)
+
+
+def _is_physical_dir(rel: str) -> bool:
+    p = target / rel
+    return p.is_dir() and not p.is_symlink()
+
+
+migration_ops: list[tuple[str, str, str]] = []  # (kind, rel, detail)
+pre_advisories: list[str] = []
+manual_items: list[tuple[str, str]] = []
+handled: set[str] = set()
+
+# 1. Retired rule and hook files
+for rel in LEGACY_RULE_FILES:
+    if not (target / rel).is_file():
+        continue
+    handled.add(rel)
+    if _pristine(rel) or force:
+        migration_ops.append(("REMOVE", rel, "retired surface"))
+    else:
+        manual_items.append((rel, f"merge {rel} into AGENTS.md, then delete it"))
+
+# 2. Claude Code slash commands -> skills
+if _is_physical_dir(".claude/commands"):
+    for f in sorted(p for p in (target / ".claude" / "commands").rglob("*") if p.is_file()):
+        rel = f.relative_to(target).as_posix()
+        handled.add(rel)
+        if f.name in MANAGED_COMMANDS or force:
+            migration_ops.append(("REMOVE", rel, "converted to a skill"))
+        else:
+            stem = f.stem
+            manual_items.append((rel, f"convert to .agents/skills/{stem}/SKILL.md, then delete it"))
+
+# 3. Skills -> .agents/skills
+if (target / ".agents" / "skills").is_symlink():
+    migration_ops.append(("REMOVE", ".agents/skills", "legacy symlink replaced by canonical directory"))
+for src_root in (".gemini/skills", ".claude/skills"):
+    if not _is_physical_dir(src_root):
+        continue
+    for f in sorted(p for p in (target / src_root).rglob("*") if p.is_file()):
+        rel_src = f.relative_to(target).as_posix()
+        handled.add(rel_src)
+        rel_dst = ".agents/skills/" + rel_src[len(src_root) + 1 :]
+        dst = target / rel_dst
+        if _is_physical_dir(".agents/skills") and dst.is_file():
+            if dst.read_bytes() == f.read_bytes():
+                migration_ops.append(("REMOVE", rel_src, f"duplicate of {rel_dst}"))
+            else:
+                migration_ops.append(("REMOVE", rel_src, f"kept {rel_dst}; differing copy backed up"))
+        else:
+            migration_ops.append(("MOVE", rel_src, rel_dst))
+            if rel_src in prev_files:
+                prev_files[rel_dst] = prev_files[rel_src]
+        skill_name = rel_src[len(src_root) + 1 :].split("/", 1)[0]
+        hint = (f".agents/skills/{skill_name}", "map it to a stage in the AGENTS.md SDLC Trigger Matrix (Skills fired column)")
+        if skill_name not in CATALOG_SKILLS and hint not in manual_items:
+            manual_items.append(hint)
+
+# 4. Subagents -> .agents/agents
+for src_root in (".gemini/agents", ".claude/agents"):
+    if not _is_physical_dir(src_root):
+        continue
+    for f in sorted(p for p in (target / src_root).rglob("*") if p.is_file()):
+        rel_src = f.relative_to(target).as_posix()
+        handled.add(rel_src)
+        if rel_src in MANAGED_LEGACY_AGENTS:
+            migration_ops.append(("REMOVE", rel_src, "replaced by .agents/agents catalog"))
+            continue
+        rel_dst = ".agents/agents/" + f.name
+        if (target / rel_dst).exists():
+            migration_ops.append(("REMOVE", rel_src, f"kept {rel_dst}; differing copy backed up"))
+            continue
+        migration_ops.append(("MOVE", rel_src, rel_dst))
+        if not f.read_text(encoding="utf-8", errors="ignore").startswith("---"):
+            manual_items.append((rel_dst, "add front matter (name, description, tools, readonly)"))
+        manual_items.append((rel_dst, "map it to a stage in the AGENTS.md SDLC Trigger Matrix (Subagent column)"))
+
+# 5. Any other file under the retired .gemini/ tree
+if _is_physical_dir(".gemini"):
+    for f in sorted(p for p in (target / ".gemini").rglob("*") if p.is_file() or p.is_symlink()):
+        rel = f.relative_to(target).as_posix()
+        if rel in handled:
+            continue
+        handled.add(rel)
+        if force:
+            migration_ops.append(("REMOVE", rel, "retired Gemini CLI file"))
+        else:
+            manual_items.append((rel, "retired Gemini CLI file; move anything still needed into .agents/, then delete it"))
+
+# 6. Bootstrap-authored sentences in living docs
+rewrites: dict[str, str] = {}
+for rel, pairs in TEXT_REWRITES.items():
+    p = target / rel
+    if not p.is_file():
+        continue
+    try:
+        text = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        pre_advisories.append(f"[ADVISORY] {rel} is not UTF-8; skipped retired-surface sentence rewrite.")
+        continue
+    updated = text
+    for old, new in pairs:
+        updated = updated.replace(old, new)
+    if updated != text:
+        rewrites[rel] = updated
+        migration_ops.append(("REWRITE", rel, "retired surface references"))
+
+
+# 6c. Legacy root layout -> tidy .sdlc/ layout (default on; --keep-layout declines)
+SDLC_SCRIPT_NAMES = [
+    "agent_guard.py", "agent_surfaces.py", "audit_eval_integrity.py", "audit_live_coverage_template.py",
+    "check-artifacts.sh", "check-control-bands.py", "check_affected_tests.py", "check_agents_md.py",
+    "check_boundaries.py", "check_docs_chain.py", "check_feature_map.py", "generate_docs_index.py",
+    "install-hooks.sh", "mypy_ratchet.py", "new-intent.sh", "update-sdlc.sh", "validate_eval_graders.py",
+    "verify.sh", "verify_live_receipt.py",
+]
+LAYOUT_CONFIG_MOVES = [
+    ("sdlc-guard.json", ".sdlc/guard.json"), ("sdlc-surface.json", ".sdlc/surface.json"),
+    ("boundaries.json", ".sdlc/boundaries.json"), ("bands.yaml", ".sdlc/bands.yaml"),
+    ("live-suites.json", ".sdlc/live-suites.json"), ("REVIEW.md", "docs/REVIEW.md"),
+]
+LAYOUT_TEXT_FILES = [
+    "AGENTS.md", "CLAUDE.md", "DSH.md", "README.md", "Makefile", ".claude/settings.json", ".agents/hooks.json",
+    "docs/FEATURE-MAP.md", "docs/references/lessons.md", "docs/references/operational-recipes.md",
+]
+_script_alt = "|".join(re.escape(n) for n in SDLC_SCRIPT_NAMES)
+LAYOUT_PATH_RULES = [
+    (re.compile(r"(?<!sdlc/)(?<![\w.-])scripts/(?=(?:" + _script_alt + r")\b)"), ".sdlc/scripts/"),
+    (re.compile(r"(?<![\w./-])sdlc-guard\.json"), ".sdlc/guard.json"),
+    (re.compile(r"(?<![\w./-])sdlc-surface\.json"), ".sdlc/surface.json"),
+    (re.compile(r"(?<![\w./-])boundaries\.json"), ".sdlc/boundaries.json"),
+    (re.compile(r"(?<![\w./-])bands\.yaml"), ".sdlc/bands.yaml"),
+    (re.compile(r"(?<![\w./-])live-suites\.json"), ".sdlc/live-suites.json"),
+    (re.compile(r"(?<![\w./-])REVIEW\.md"), "docs/REVIEW.md"),
+]
+
+
+def _plan_rewrite(rel: str, new_text: str, detail: str) -> None:
+    rewrites[rel] = new_text
+    if not any(k == "REWRITE" and r == rel for k, r, _ in migration_ops):
+        migration_ops.append(("REWRITE", rel, detail))
+
+
+layout_from = os.environ.get("SDLC_LAYOUT_FROM", layout)
+if layout_from == "legacy" and layout == "tidy":
+    moves = [(f"scripts/{n}", f".sdlc/scripts/{n}") for n in SDLC_SCRIPT_NAMES] + LAYOUT_CONFIG_MOVES
+    for src_rel, dst_rel in moves:
+        src = target / src_rel
+        if not src.is_file() or src.is_symlink():
+            continue
+        handled.add(src_rel)
+        if (target / dst_rel).exists():
+            migration_ops.append(("REMOVE", src_rel, f"tidy copy {dst_rel} already present; legacy copy backed up"))
+            continue
+        migration_ops.append(("MOVE", src_rel, dst_rel))
+        if src_rel in prev_files:
+            prev_files[dst_rel] = prev_files.pop(src_rel)
+        if dst_rel == ".sdlc/guard.json":
+            try:
+                guard_obj = json.loads(src.read_text(encoding="utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                guard_obj = None
+            prefixes = guard_obj.get("code_prefixes") if isinstance(guard_obj, dict) else None
+            if isinstance(prefixes, list) and "scripts/" in prefixes and ".sdlc/scripts/" not in prefixes:
+                prefixes.append(".sdlc/scripts/")
+                _plan_rewrite(dst_rel, json.dumps(guard_obj, indent=2) + "\n", "add .sdlc/scripts/ to code_prefixes")
+    for rel in LAYOUT_TEXT_FILES:
+        p = target / rel
+        if not p.is_file():
+            continue
+        if rel in rewrites:
+            text = rewrites[rel]
+        else:
+            try:
+                text = p.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                pre_advisories.append(f"[ADVISORY] {rel} is not UTF-8; skipped layout path rewrite.")
+                continue
+        updated = text
+        for pattern, replacement in LAYOUT_PATH_RULES:
+            updated = pattern.sub(replacement, updated)
+        if updated != text:
+            _plan_rewrite(rel, updated, "legacy layout paths -> .sdlc/")
+
+# 6b. Surfaces of tools that are no longer selected
+if "dsh" not in tools and (target / "DSH.md").is_file():
+    handled.add("DSH.md")
+    if _pristine("DSH.md") or force:
+        migration_ops.append(("REMOVE", "DSH.md", "dsh no longer selected"))
+    else:
+        manual_items.append(("DSH.md", "dsh is no longer selected; delete DSH.md or keep dsh with --tools=dsh"))
+for tool_name, adapter_dir in (("codex", ".codex/agents"), ("copilot", ".github/agents")):
+    if tool_name in tools or not _is_physical_dir(adapter_dir):
+        continue
+    for f in sorted(p for p in (target / adapter_dir).iterdir() if p.is_file()):
+        rel = f.relative_to(target).as_posix()
+        if "GENERATED by agent_surfaces.py" in f.read_text(encoding="utf-8", errors="ignore") or force:
+            migration_ops.append(("REMOVE", rel, f"{tool_name} no longer selected"))
+        else:
+            manual_items.append((rel, f"{tool_name} is no longer selected; move it to .agents/agents/ or delete it"))
+
+# 7. Untouched user-owned entry files get upgraded
+pristine_upgrade = {rel for rel in PRISTINE_UPGRADE if _pristine(rel)}
+
+if os.environ.get("SDLC_MIGRATION_SUMMARY_ONLY") == "1":
+    print(
+        "MIGRATION_SUMMARY "
+        f"{sum(1 for k, _, _ in migration_ops if k == 'MOVE')} "
+        f"{sum(1 for k, _, _ in migration_ops if k == 'REMOVE')} "
+        f"{sum(1 for k, _, _ in migration_ops if k == 'REWRITE')} "
+        f"{len(manual_items)}"
+    )
+    sys.exit(0)
+
+if migration_ops or manual_items:
+    print("Legacy agent-surface migration:")
+    for kind, rel, detail in migration_ops:
+        if kind == "MOVE":
+            print(f"  [MIGRATE] {rel} -> {detail}")
+        else:
+            print(f"  [{kind}] {rel} ({detail})")
+    for rel, msg in manual_items:
+        print(f"  [MANUAL MIGRATION] {rel}: {msg}")
+    print(
+        f"  Summary: {sum(1 for k, _, _ in migration_ops if k == 'MOVE')} migrate, "
+        f"{sum(1 for k, _, _ in migration_ops if k == 'REMOVE')} remove, "
+        f"{sum(1 for k, _, _ in migration_ops if k == 'REWRITE')} rewrite, "
+        f"{len(manual_items)} manual"
+    )
+    print("")
+
+if not dry_run:
+    for kind, rel, detail in migration_ops:
+        if kind == "REMOVE":
+            _backup(rel)
+            _remove(rel)
+        elif kind == "MOVE":
+            _backup(rel)
+            dst = target / detail
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(target / rel), str(dst))
+        elif kind == "REWRITE":
+            _backup(rel)
+            (target / rel).write_text(rewrites[rel], encoding="utf-8")
+    for leftover in (".gemini/skills", ".gemini/agents", ".gemini", ".claude/commands", ".claude/skills",
+                     ".claude/agents", ".cursor/rules", ".cursor", ".codex/agents", ".codex", ".github/agents",
+                     "scripts"):
+        p = target / leftover
+        if p.is_dir() and not p.is_symlink():
+            for sub in sorted((q for q in p.rglob("*") if q.is_dir()), key=lambda q: len(q.parts), reverse=True):
+                if not any(sub.iterdir()):
+                    sub.rmdir()
+            if not any(p.iterdir()):
+                p.rmdir()
+
+upstream_copies: list[tuple[str, pathlib.Path]] = []
+
 staged_files: list[tuple[str, pathlib.Path]] = []
 for dirpath, dirnames, filenames in os.walk(staging, followlinks=False):
     dirnames[:] = sorted(d for d in dirnames if d not in {".git", "__pycache__"})
@@ -6876,8 +8566,6 @@ for dirpath, dirnames, filenames in os.walk(staging, followlinks=False):
         if rel in {".sdlc/manifest.json", "docs/INDEX.md"}:
             continue
         staged_files.append((rel, fpath))
-
-skills_is_symlink = (target / ".agents" / "skills").is_symlink()
 
 tty_in = None
 if interactive:
@@ -6892,18 +8580,16 @@ if interactive:
         sys.exit(1)
 
 actions = []
-advisories = []
+advisories = list(pre_advisories)
 if not has_prev_manifest:
     advisories.append(
         "[ADVISORY] No prior .sdlc/manifest.json baseline found (legacy pre-manifest repo). "
-        "Changed managed files default to WARN+SKIP; pass --interactive or --force (creates backup) to upgrade them."
+        "Files matching a past release are upgraded; other changed managed files default to WARN+SKIP "
+        "(pass --interactive or --force to upgrade them after backup)."
     )
 
 try:
     for rel, src_path in staged_files:
-        # Avoid double-writing via .agents/skills symlink pointing to .gemini/skills
-        if skills_is_symlink and rel.startswith(".agents/skills/"):
-            continue
 
         ownership = "user-owned" if rel in user_owned_set else "managed"
         dst_path = target / rel
@@ -6921,8 +8607,20 @@ try:
             actions.append(("UNCHANGED", rel, ownership, src_path, dst_path, src_sha))
             continue
 
+        if ownership == "user-owned" and rel in pristine_upgrade:
+            actions.append(("UPDATE", rel, ownership, src_path, dst_path, src_sha))
+            continue
+
         if ownership == "user-owned":
-            actions.append(("SKIP (user-owned)", rel, ownership, src_path, dst_path, dst_sha))
+            if rel in PRISTINE_UPGRADE:
+                upstream_copies.append((rel, src_path))
+                advisories.append(
+                    f"[ADVISORY] {rel} was customized, so the new upstream version was not applied; "
+                    f"merge it manually from .sdlc/.backup/{timestamp}/upstream/{rel}"
+                )
+            # Keep the last upstream-written baseline so a customized file never looks pristine later
+            baseline_user_sha = (prev_files.get(rel) or {}).get("sha256") if has_prev_manifest else None
+            actions.append(("SKIP (user-owned)", rel, ownership, src_path, dst_path, baseline_user_sha))
             if rel in json_config_set:
                 try:
                     up_obj = json.loads(src_bytes.decode("utf-8"))
@@ -6941,7 +8639,9 @@ try:
         # Managed file differs on disk
         prev_entry = prev_files.get(rel) or {}
         baseline_sha = prev_entry.get("sha256")
-        unmodified_against_baseline = bool(has_prev_manifest and baseline_sha and baseline_sha == dst_sha)
+        unmodified_against_baseline = bool(has_prev_manifest and baseline_sha and baseline_sha == dst_sha) or (
+            not baseline_sha and known_upstream(rel, dst_bytes)
+        )
 
         if unmodified_against_baseline:
             actions.append(("UPDATE", rel, ownership, src_path, dst_path, src_sha))
@@ -6992,8 +8692,6 @@ for kind, rel, ownership, src_path, dst_path, _ in actions:
     if kind != "UNCHANGED":
         print(f"  [{kind}] {rel} ({ownership})")
 
-backup_dir = None
-timestamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
 if not dry_run:
     eval_cfg_changed = False
     for kind, rel, ownership, src_path, dst_path, _ in actions:
@@ -7003,9 +8701,7 @@ if not dry_run:
             if rel == "evals/eval-config.json":
                 eval_cfg_changed = True
         elif kind == "UPDATE":
-            if backup_dir is None:
-                backup_dir = target / ".sdlc" / ".backup" / timestamp
-            b_dest = backup_dir / rel
+            b_dest = _ensure_backup_dir() / rel
             b_dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(dst_path, b_dest)
             dst_path.parent.mkdir(parents=True, exist_ok=True)
@@ -7019,12 +8715,55 @@ if not dry_run:
         if audit_script.is_file():
             subprocess.run([sys.executable, str(audit_script), "--repo", str(target), "--update-manifest"], check=False)
 
+    for rel, src_path in upstream_copies:
+        up_dest = _ensure_backup_dir() / "upstream" / rel
+        up_dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_path, up_dest)
+
+    scripts_dir_rel = ".sdlc/scripts" if layout == "tidy" else "scripts"
+    surfaces_script = target / scripts_dir_rel / "agent_surfaces.py"
+    surfaces_report = ""
+    if surfaces_script.is_file():
+        sync_tools = ",".join(t for t in tools if t in ("codex", "copilot"))
+        subprocess.run(
+            [sys.executable, str(surfaces_script), "sync", "--root", str(target), "--tools", sync_tools],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    fmap = target / "docs" / "FEATURE-MAP.md"
+    if any(kind == "CREATE" and rel == "docs/FEATURE-MAP.md" for kind, rel, *_ in actions) and fmap.is_file():
+        head = subprocess.run(
+            ["git", "-C", str(target), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False
+        ).stdout.strip()
+        if head:
+            fmap.write_text(fmap.read_text(encoding="utf-8").replace("`0000000`", f"`{head}`"), encoding="utf-8")
+            print(f"  [STAMP] docs/FEATURE-MAP.md verified against {head}")
+    index_script = target / scripts_dir_rel / "generate_docs_index.py"
+    if not (target / "docs" / "INDEX.md").is_file() and index_script.is_file():
+        subprocess.run([sys.executable, str(index_script), "--repo", str(target)], check=False, capture_output=True)
+        print("  [CREATE] docs/INDEX.md (generated)")
+    if (target / ".git").exists() and (target / ".githooks").is_dir():
+        hooks_cfg = subprocess.run(
+            ["git", "-C", str(target), "config", "--get", "core.hooksPath"], capture_output=True, text=True, check=False
+        )
+        if hooks_cfg.stdout.strip() != ".githooks":
+            subprocess.run(["git", "-C", str(target), "config", "core.hooksPath", ".githooks"], check=False)
+            print("  [CONFIG] git core.hooksPath -> .githooks (activates SDLC git hooks)")
+
     new_files_map = dict(prev_files)
     for kind, rel, ownership, src_path, dst_path, recorded_sha in actions:
         if kind in ("CREATE", "UPDATE", "UNCHANGED", "SKIP (user-owned)"):
             new_files_map[rel] = {"sha256": recorded_sha, "ownership": ownership}
-    if skills_is_symlink:
-        new_files_map[".agents/skills"] = {"ownership": "managed", "symlink_target": os.readlink(target / ".agents" / "skills")}
+    for rel in list(new_files_map):
+        p = target / rel
+        if not (p.exists() or p.is_symlink()) or p.is_dir() and not p.is_symlink():
+            del new_files_map[rel]
+    for rel in (".claude/skills", ".claude/agents"):
+        p = target / rel
+        if p.is_symlink():
+            new_files_map[rel] = {"ownership": "managed", "symlink_target": os.readlink(p)}
 
     (target / ".sdlc").mkdir(parents=True, exist_ok=True)
     updated_manifest = {
@@ -7041,6 +8780,15 @@ if not dry_run:
     }
     (target / ".sdlc" / "manifest.json").write_text(json.dumps(updated_manifest, indent=2) + "\n", encoding="utf-8")
 
+    if surfaces_script.is_file():
+        chk = subprocess.run(
+            [sys.executable, str(surfaces_script), "check", "--root", str(target)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        surfaces_report = chk.stdout.strip()
+
 print("")
 print("Update Summary:")
 print(f"  Layout        : {layout}")
@@ -7053,12 +8801,472 @@ if backup_dir is not None:
     print(f"  Backup        : {backup_dir.relative_to(target).as_posix()}/")
 for adv in advisories:
     print(f"  {adv}")
+if not dry_run and surfaces_report:
+    print("Agent surfaces check:")
+    for line in surfaces_report.splitlines():
+        print(f"  {line}")
 if counts["WARN+SKIP (modified)"] > 0 and dry_run:
     print("  [DRY-RUN] Zero files modified.")
 elif counts["WARN+SKIP (modified)"] > 0 and not force:
     print("  [WARN] Locally modified/pre-manifest managed files were skipped. Re-run with --interactive or --force (after reviewing --dry-run) to apply.")
 PY_UPDATE
 }
+
+# ------------------------------------------------------------------------------
+# Companion plugins (single source for README, summary, and --install-plugins)
+# Format: id|harness|cli|mode|command   (mode: run = executed when the CLI is on PATH; print = manual)
+# ------------------------------------------------------------------------------
+plugin_rows() {
+    cat << 'SDLC_PLUGIN_ROWS'
+egm|Antigravity|agy|run|agy plugin install https://github.com/google/elephant-goldfish-model
+egm|Claude Code|claude|run|claude plugin marketplace add google/elephant-goldfish-model && claude plugin install egm@egm
+egm|Codex|codex|run|codex plugin marketplace add google/elephant-goldfish-model && codex plugin add egm@egm
+superpowers|Antigravity|agy|run|agy plugin install https://github.com/obra/superpowers
+superpowers|Claude Code|claude|run|claude plugin marketplace add obra/superpowers-marketplace && claude plugin install superpowers@superpowers-marketplace
+superpowers|Copilot CLI|copilot|run|copilot plugin marketplace add obra/superpowers-marketplace && copilot plugin install superpowers@superpowers-marketplace
+superpowers|Codex|codex|print|In Codex CLI run /plugins, search superpowers, select Install Plugin
+superpowers|Cursor|cursor|print|In Cursor Agent chat run /add-plugin superpowers
+modern-web-guidance|Antigravity|agy|run|agy plugin install https://github.com/GoogleChrome/modern-web-guidance
+modern-web-guidance|Claude Code|claude|run|claude plugin marketplace add GoogleChrome/modern-web-guidance && claude plugin install modern-web-guidance@googlechrome
+modern-web-guidance|Codex|codex|run|codex plugin marketplace add GoogleChrome/modern-web-guidance && codex plugin add modern-web-guidance@googlechrome
+modern-web-guidance|Copilot CLI|copilot|run|copilot plugin marketplace add GoogleChrome/modern-web-guidance && copilot plugin install modern-web-guidance@googlechrome
+modern-web-guidance|Cursor / any agent|npx|print|npx modern-web-guidance@latest install
+chrome-devtools|Antigravity|agy|print|Agent Marketplace: Chrome DevTools (chrome-devtools-plugin)
+chrome-devtools|Claude Code|claude|run|claude plugin marketplace add ChromeDevTools/chrome-devtools-mcp && claude plugin install chrome-devtools-mcp@chrome-devtools-plugins
+chrome-devtools|Codex|codex|run|codex plugin marketplace add ChromeDevTools/chrome-devtools-mcp && codex plugin add chrome-devtools-mcp@chrome-devtools-plugins
+chrome-devtools|Copilot / VS Code|code|print|Chat: Install Plugin From Source -> ChromeDevTools/chrome-devtools-mcp
+chrome-devtools|Cursor|cursor|print|Cursor Settings -> MCP -> New MCP Server: npx -y chrome-devtools-mcp@latest
+SDLC_PLUGIN_ROWS
+}
+
+plugin_label() {
+    case "$1" in
+        egm) echo "Elephant-Goldfish Model (EGM): Goldfish spec/plan review and drift checks" ;;
+        superpowers) echo "Superpowers (obra/superpowers v7.0.2): brainstorm, plan, TDD, review workflows" ;;
+        modern-web-guidance) echo "Modern Web Guidance (GoogleChrome/modern-web-guidance v1.0.3): web best practices" ;;
+        chrome-devtools) echo "Chrome DevTools for agents (chrome-devtools-mcp v1.15.0): browser debugging and performance" ;;
+    esac
+}
+
+plugin_recommended() {
+    [ "$STACK" = "typescript" ] && { [ "$1" = "modern-web-guidance" ] || [ "$1" = "chrome-devtools" ]; }
+}
+
+companion_markdown() {
+    local id harness cli mode cmd last=""
+    while IFS='|' read -r id harness cli mode cmd; do
+        [ -z "$id" ] && continue
+        if [ "$id" != "$last" ]; then
+            local star=""
+            plugin_recommended "$id" && star=" ★ Recommended for this stack"
+            echo "- **$(plugin_label "$id")** (\`$id\`)${star}:"
+            last="$id"
+        fi
+        echo "  - ${harness}: \`${cmd}\`"
+    done <<< "$(plugin_rows)"
+    echo "- **CodeGraph**: Run \`codegraph init\` once the repository grows beyond 25 files."
+    echo "- Telemetry opt-outs: \`SUPERPOWERS_DISABLE_TELEMETRY=1\`, \`CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1\`. Install during bootstrap with \`--install-plugins=<list|all>\`."
+}
+
+print_companion_summary() {
+    local id harness cli mode cmd last=""
+    echo -e "🧩 Optional Companion Plugins (Recommended, not required; see ${BOLD}docs/references/companion-plugins.md${RESET}):"
+    while IFS='|' read -r id harness cli mode cmd; do
+        [ -z "$id" ] && continue
+        if [ "$id" != "$last" ]; then
+            local star=""
+            plugin_recommended "$id" && star=" ${YELLOW}★ Recommended for this stack${RESET}"
+            echo -e "  • $(plugin_label "$id")${star}"
+            last="$id"
+        fi
+        printf "      %-18s: ${CYAN}%s${RESET}\n" "$harness" "$cmd"
+    done <<< "$(plugin_rows)"
+    echo -e "  • CodeGraph: Run ${CYAN}codegraph init${RESET} once your codebase exceeds 25 files."
+    echo -e "  • Telemetry opt-outs: ${CYAN}SUPERPOWERS_DISABLE_TELEMETRY=1${RESET}, ${CYAN}CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1${RESET}"
+    echo -e "  • Install now with ${CYAN}--install-plugins=<egm,superpowers,modern-web-guidance,chrome-devtools|all>${RESET}"
+}
+
+plugin_cli_found() {
+    local lookup="${SDLC_PLUGIN_PATH:-$PATH}" dir
+    local IFS=':'
+    for dir in $lookup; do
+        if [ -n "$dir" ] && [ -x "$dir/$1" ] && [ ! -d "$dir/$1" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+install_companion_plugins() {
+    [ -z "$PLUGINS_CSV" ] && return 0
+    local exec_path="$PATH"
+    [ -n "${SDLC_PLUGIN_PATH:-}" ] && exec_path="${SDLC_PLUGIN_PATH}:$PATH"
+    local missing="" id harness cli mode cmd out
+    echo ""
+    echo -e "🧩 Installing companion plugins (${PLUGINS_CSV}) into your user agent profile, not this repository:"
+    while IFS='|' read -r id harness cli mode cmd; do
+        [ -z "$id" ] && continue
+        plugin_selected "$id" || continue
+        if [ "$mode" = "run" ]; then
+            if plugin_cli_found "$cli"; then
+                if out="$(PATH="$exec_path" bash -c "$cmd" 2>&1)"; then
+                    echo -e "  ${GREEN}✅${RESET} ${id} (${harness}): ${cmd}"
+                else
+                    echo -e "  ${RED}❌${RESET} ${id} (${harness}) failed: ${cmd}"
+                    printf '%s\n' "$out" | sed 's/^/       /'
+                fi
+            else
+                case " $missing " in *" $cli "*) ;; *) missing="$missing $cli" ;; esac
+            fi
+        else
+            echo -e "  → ${id} (${harness}, run it yourself): ${cmd}"
+        fi
+    done <<< "$(plugin_rows)"
+    for cli in $missing; do
+        echo "  skipped: $cli not found"
+    done
+    echo "  Telemetry opt-outs: SUPERPOWERS_DISABLE_TELEMETRY=1, CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1"
+    return 0
+}
+
+# ------------------------------------------------------------------------------
+# Setup wizard: numbered settings table; Enter accepts, <n> changes one row, c changes all
+# ------------------------------------------------------------------------------
+WIZ_FROM_FILE=false
+SRC_NAME="default"; SRC_TOOLS="default"; SRC_PLUGINS="default"; SRC_LIVE="default"; SRC_EVAL="default"
+SRC_GIT="default"; SRC_CONFLICT="default"; MIGRATION_SUMMARY=""
+
+wizard_enabled() {
+    [ "$ASSUME_YES" = true ] && return 1
+    [ -n "${CI:-}" ] && return 1
+    if [ -n "${SDLC_PROMPT_INPUT:-}" ]; then
+        [ -r "$SDLC_PROMPT_INPUT" ] || return 1
+        exec 3<"$SDLC_PROMPT_INPUT"
+        WIZ_FROM_FILE=true
+        return 0
+    fi
+    { : </dev/tty; } 2>/dev/null || return 1
+    exec 3</dev/tty
+    return 0
+}
+
+wiz_read() {
+    WIZ_ANS=""
+    if IFS= read -r WIZ_ANS <&3; then
+        [ "$WIZ_FROM_FILE" = true ] && echo "$WIZ_ANS"
+        return 0
+    fi
+    [ "$WIZ_FROM_FILE" = true ] && echo ""
+    WIZ_ANS=""
+    return 1
+}
+
+wiz_yes_no() {  # $1 prompt, $2 current true|false -> WIZ_BOOL
+    local hint="[y/N]"
+    [ "$2" = true ] && hint="[Y/n]"
+    WIZ_BOOL="$2"
+    while true; do
+        printf "%s %s: " "$1" "$hint"
+        wiz_read || return 0
+        case "$(echo "$WIZ_ANS" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
+            "") return 0 ;;
+            y|yes) WIZ_BOOL=true; return 0 ;;
+            n|no) WIZ_BOOL=false; return 0 ;;
+            *) echo "  ⚠ Please answer y or n." ;;
+        esac
+    done
+}
+
+wiz_choice() {  # $1 prompt, $2 allowed (space separated), $3 current -> WIZ_VAL
+    WIZ_VAL="$3"
+    while true; do
+        printf "%s (%s) [%s]: " "$1" "$(echo "$2" | tr ' ' '|')" "$3"
+        wiz_read || return 0
+        local ans
+        ans="$(echo "$WIZ_ANS" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        [ -z "$ans" ] && return 0
+        case " $2 " in *" $ans "*) WIZ_VAL="$ans"; return 0 ;; esac
+        echo "  ⚠ Allowed values: $(echo "$2" | tr ' ' ',')"
+    done
+}
+
+wiz_bool_label() { [ "$1" = true ] && echo "yes" || echo "no"; }
+
+wiz_extra_tools() {
+    local out=()
+    [ "$HAS_CODEX" = true ] && out+=("codex")
+    [ "$HAS_DSH" = true ] && out+=("dsh")
+    [ "$HAS_CURSOR" = true ] && out+=("cursor")
+    [ "$HAS_COPILOT" = true ] && out+=("copilot")
+    (IFS=','; echo "${out[*]:-}")
+}
+
+wiz_conflict_mode() {
+    if [ "$FORCE" = true ]; then echo "overwrite"; elif [ "$INTERACTIVE" = true ]; then echo "ask"; else echo "skip"; fi
+}
+
+wiz_cli_found_list() {
+    local found=() c
+    for c in agy claude codex copilot; do plugin_cli_found "$c" && found+=("$c"); done
+    [ ${#found[@]} -eq 0 ] && echo "none" || (IFS=','; echo "${found[*]:-}" | sed 's/,/, /g')
+}
+
+wiz_rows() {  # prints key per numbered row
+    if [ "$UPDATE_MODE" = true ]; then
+        if [ "$LAYOUT_FROM" = "legacy" ]; then
+            echo "name stack tools plugins live eval conflict layout"
+        else
+            echo "name stack tools plugins live eval conflict"
+        fi
+    else
+        echo "name stack tools plugins live eval git"
+    fi
+}
+
+wiz_selectable() {  # $1 key
+    case "$1" in
+        name) [ "$UPDATE_MODE" = false ] && [ "$SRC_NAME" != "flag" ] ;;
+        stack) [ "$STACK_SOURCE" != "flag" ] ;;
+        tools) [ "$SRC_TOOLS" != "flag" ] ;;
+        plugins) [ "$SRC_PLUGINS" != "flag" ] ;;
+        live) [ "$SRC_LIVE" != "flag" ] ;;
+        eval) [ "$SRC_EVAL" != "flag" ] ;;
+        git) [ "$SRC_GIT" != "flag" ] ;;
+        conflict) [ "$SRC_CONFLICT" != "flag" ] ;;
+        layout) [ "$KEEP_LAYOUT_EXPLICIT" = false ] ;;
+    esac
+}
+
+wiz_render() {
+    local i=0 key label value src extra
+    echo ""
+    printf "  %-3s %-34s %-46s %s\n" "#" "Setting" "Value" "Source"
+    printf "  %-3s %-34s %-46s %s\n" "---" "----------------------------------" "----------------------------------------------" "--------"
+    for key in $(wiz_rows); do
+        i=$((i + 1))
+        extra=""
+        case "$key" in
+            name) label="Project name"; value="$PROJECT_NAME"; src="$SRC_NAME"; [ "$UPDATE_MODE" = true ] && src="manifest" ;;
+            stack) label="Stack"; value="$STACK"; src="$STACK_SOURCE" ;;
+            tools) label="Extra agent tools"; value="$(wiz_extra_tools)"; [ -z "$value" ] && value="none"; src="$SRC_TOOLS"
+                   extra="Antigravity + Claude Code are always on" ;;
+            plugins) label="Companion plugins (install now)"; value="${PLUGINS_CSV:-none}"; src="$SRC_PLUGINS"
+                     extra="CLIs found on PATH: $(wiz_cli_found_list)" ;;
+            live) label="Live verification gate"; value="$(wiz_bool_label "$WITH_LIVE_GATE")"; src="$SRC_LIVE" ;;
+            eval) label="Eval integrity lock"; value="$(wiz_bool_label "$WITH_EVAL_INTEGRITY")"; src="$SRC_EVAL" ;;
+            git) label="Initialize git"; value="$(wiz_bool_label "$INIT_GIT")"; src="$SRC_GIT" ;;
+            conflict) label="Modified managed files"; value="$(wiz_conflict_mode)"; src="$SRC_CONFLICT" ;;
+            layout) label="Layout"; src="default"; [ "$KEEP_LAYOUT_EXPLICIT" = true ] && src="flag"
+                    if [ "$LAYOUT" = "tidy" ]; then value="legacy root -> tidy .sdlc/ (migrate)"; else value="legacy root (kept)"; fi ;;
+        esac
+        local num="$i"
+        wiz_selectable "$key" || num="($i)"
+        printf "  %-3s %-34s %-46s %s\n" "$num" "$label" "$value" "$src"
+        [ -n "$extra" ] && printf "  %-3s %-34s %s\n" "" "" "$extra"
+    done
+    if [ "$UPDATE_MODE" = true ] && [ -n "$MIGRATION_SUMMARY" ]; then
+        printf "  %-3s %-34s %s\n" "" "Old Gemini-era files" "$MIGRATION_SUMMARY"
+    fi
+    echo ""
+}
+
+wiz_ask() {  # $1 key
+    case "$1" in
+        name)
+            printf "Project name [%s]: " "$PROJECT_NAME"
+            if wiz_read && [ -n "$WIZ_ANS" ]; then PROJECT_NAME="$WIZ_ANS"; SRC_NAME="changed"; fi
+            ;;
+        stack)
+            wiz_choice "Stack" "python typescript go rust generic" "$STACK"
+            if [ "$WIZ_VAL" != "$STACK" ]; then STACK="$WIZ_VAL"; STACK_SOURCE="changed"; fi
+            ;;
+        tools)
+            local before t
+            before="$(wiz_extra_tools)"
+            echo "Extra agent tools (Antigravity + Claude Code are always on):"
+            for t in codex dsh cursor copilot; do
+                local var cur desc
+                case "$t" in
+                    codex) var=HAS_CODEX; desc="codex   - OpenAI Codex subagent adapters (.codex/agents/)" ;;
+                    dsh) var=HAS_DSH; desc="dsh     - DeepSeek Harness DSH.md" ;;
+                    cursor) var=HAS_CURSOR; desc="cursor  - Cursor (reads AGENTS.md natively)" ;;
+                    copilot) var=HAS_COPILOT; desc="copilot - GitHub Copilot agent adapters (.github/agents/)" ;;
+                esac
+                cur="${!var}"
+                wiz_yes_no "  $desc" "$cur"
+                printf -v "$var" '%s' "$WIZ_BOOL"
+            done
+            local csv
+            csv="$(wiz_extra_tools)"
+            parse_tools "$csv"
+            [ "$csv" != "$before" ] && SRC_TOOLS="changed"
+            ;;
+        plugins)
+            local before p sel=()
+            before="$PLUGINS_CSV"
+            echo "Companion plugins to install now (into your user agent profile; CLIs found: $(wiz_cli_found_list)):"
+            for p in $ALL_PLUGINS; do
+                local cur=false star=""
+                plugin_selected "$p" && cur=true
+                plugin_recommended "$p" && star=" ★ stack"
+                wiz_yes_no "  $(printf '%-20s' "$p") - $(plugin_label "$p" | sed 's/^[^:]*: //')${star}" "$cur"
+                [ "$WIZ_BOOL" = true ] && sel+=("$p")
+            done
+            PLUGINS_CSV="$(IFS=','; echo "${sel[*]:-}")"
+            [ "$PLUGINS_CSV" != "$before" ] && SRC_PLUGINS="changed"
+            ;;
+        live)
+            wiz_yes_no "Live verification gate" "$WITH_LIVE_GATE"
+            [ "$WIZ_BOOL" != "$WITH_LIVE_GATE" ] && { WITH_LIVE_GATE="$WIZ_BOOL"; SRC_LIVE="changed"; }
+            ;;
+        eval)
+            wiz_yes_no "Eval integrity lock" "$WITH_EVAL_INTEGRITY"
+            [ "$WIZ_BOOL" != "$WITH_EVAL_INTEGRITY" ] && { WITH_EVAL_INTEGRITY="$WIZ_BOOL"; SRC_EVAL="changed"; }
+            ;;
+        git)
+            wiz_yes_no "Initialize git" "$INIT_GIT"
+            [ "$WIZ_BOOL" != "$INIT_GIT" ] && { INIT_GIT="$WIZ_BOOL"; SRC_GIT="changed"; }
+            ;;
+        conflict)
+            local before_mode
+            before_mode="$(wiz_conflict_mode)"
+            wiz_choice "Modified managed files" "skip ask overwrite" "$before_mode"
+            case "$WIZ_VAL" in
+                skip) INTERACTIVE=false; FORCE=false ;;
+                ask) INTERACTIVE=true; FORCE=false ;;
+                overwrite) INTERACTIVE=false; FORCE=true ;;
+            esac
+            if [ "$WIZ_VAL" != "$before_mode" ]; then
+                SRC_CONFLICT="changed"
+                compute_migration_summary
+            fi
+            ;;
+        layout)
+            wiz_choice "Layout" "tidy legacy" "$LAYOUT"
+            if [ "$WIZ_VAL" != "$LAYOUT" ]; then
+                LAYOUT="$WIZ_VAL"
+                if [ "$LAYOUT" = "tidy" ]; then MIGRATE_LAYOUT=true; else MIGRATE_LAYOUT=false; fi
+                set_layout_paths
+                compute_migration_summary
+            fi
+            ;;
+    esac
+    return 0
+}
+
+compute_migration_summary() {
+    [ "$UPDATE_MODE" = true ] || return 0
+    local line
+    line="$(SDLC_MIGRATION_SUMMARY_ONLY=1 run_safe_update "/nonexistent-staging" "$TARGET_DIR_FULL" 2>/dev/null | grep '^MIGRATION_SUMMARY ' | tail -1 || true)"
+    MIGRATION_SUMMARY="unavailable (details print during the update)"
+    if [ -n "$line" ]; then
+        set -- $line
+        MIGRATION_SUMMARY="$2 migrate · $3 remove · $4 rewrite · $5 manual merge"
+        if [ "$2$3$4$5" = "0000" ]; then
+            MIGRATION_SUMMARY="none detected"
+        fi
+    fi
+    return 0
+}
+
+shell_quote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+print_equivalent_command() {
+    local cmd="bootstrap.sh $(shell_quote "$TARGET_DIR")"
+    [ "$UPDATE_MODE" = true ] && cmd="$cmd --update"
+    if [ "$UPDATE_MODE" = false ]; then
+        [ "$PROJECT_NAME" != "$(basename "$TARGET_DIR_FULL")" ] && cmd="$cmd --name=$(shell_quote "$PROJECT_NAME")"
+        [ "$INIT_GIT" = false ] && cmd="$cmd --no-git"
+    fi
+    { [ "$STACK_SOURCE" = "flag" ] || [ "$STACK_SOURCE" = "changed" ]; } && cmd="$cmd --stack=$STACK"
+    local extra
+    extra="$(wiz_extra_tools)"
+    [ -n "$extra" ] && cmd="$cmd --tools=$extra"
+    [ -n "$PLUGINS_CSV" ] && cmd="$cmd --install-plugins=$PLUGINS_CSV"
+    [ "$WITH_LIVE_GATE" = true ] && cmd="$cmd --with-live-gate"
+    [ "$WITH_EVAL_INTEGRITY" = true ] && cmd="$cmd --with-eval-integrity"
+    [ "$INTERACTIVE" = true ] && cmd="$cmd --interactive"
+    [ "$FORCE" = true ] && [ "$UPDATE_MODE" = true ] && cmd="$cmd --force"
+    [ "$DRY_RUN" = true ] && cmd="$cmd --dry-run"
+    if [ "$UPDATE_MODE" = true ] && [ "$LAYOUT_FROM" = "legacy" ] && [ "$LAYOUT" = "legacy" ]; then
+        cmd="$cmd --keep-layout"
+    fi
+    echo "Equivalent command (no prompts):"
+    echo "  $cmd --yes"
+}
+
+run_setup_wizard() {
+    [ "$NAME_EXPLICIT" = true ] && SRC_NAME="flag"
+    [ "$TOOLS_EXPLICIT" = true ] && SRC_TOOLS="flag"
+    [ "$TOOLS_EXPLICIT" = false ] && [ "$UPDATE_MODE" = true ] && SRC_TOOLS="detected"
+    [ "$INSTALL_PLUGINS_EXPLICIT" = true ] && SRC_PLUGINS="flag"
+    [ "$LIVE_EXPLICIT" = true ] && SRC_LIVE="flag"
+    [ "$EVAL_EXPLICIT" = true ] && SRC_EVAL="flag"
+    [ "$UPDATE_MODE" = true ] && [ "$LIVE_EXPLICIT" = false ] && SRC_LIVE="current"
+    [ "$UPDATE_MODE" = true ] && [ "$EVAL_EXPLICIT" = false ] && SRC_EVAL="current"
+    [ "$GIT_EXPLICIT" = true ] && SRC_GIT="flag"
+    if [ "$GIT_EXPLICIT" = false ] && [ -d "$TARGET_DIR_FULL/.git" ]; then
+        INIT_GIT=false
+        SRC_GIT="detected"
+    fi
+    { [ "$INTERACTIVE" = true ] || [ "$FORCE" = true ]; } && SRC_CONFLICT="flag"
+    compute_migration_summary
+
+    if ! wizard_enabled; then
+        echo "Non-interactive: using defaults"
+        wiz_render
+        return 0
+    fi
+
+    echo -e "${CYAN}${BOLD}🧭 Setup — review the settings below${RESET}"
+    while true; do
+        wiz_render
+        printf "Proceed? [Y/n] or a number to change it (c = change all): "
+        if ! wiz_read; then
+            break
+        fi
+        local ans
+        ans="$(echo "$WIZ_ANS" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        case "$ans" in
+            ""|y|yes)
+                break
+                ;;
+            n|no)
+                echo "Aborted. No files were written."
+                if [ "$TARGET_CREATED" = true ]; then
+                    rmdir "$TARGET_DIR_FULL" 2>/dev/null || true
+                fi
+                exit 0
+                ;;
+            c)
+                local key
+                for key in $(wiz_rows); do
+                    wiz_selectable "$key" && wiz_ask "$key"
+                done
+                ;;
+            *)
+                local idx=0 key picked="" valid=()
+                for key in $(wiz_rows); do
+                    idx=$((idx + 1))
+                    wiz_selectable "$key" && valid+=("$idx")
+                    [ "$ans" = "$idx" ] && picked="$key"
+                done
+                if [ -n "$picked" ] && wiz_selectable "$picked"; then
+                    wiz_ask "$picked"
+                else
+                    echo "  ⚠ Choose one of: ${valid[*]:-none}, c, y, or n."
+                fi
+                ;;
+        esac
+    done
+    exec 3<&-
+}
+
+run_setup_wizard
+parse_tools "$(wiz_extra_tools)"
+print_equivalent_command
 
 print_banner
 echo -e "${BOLD}Target Directory    :${RESET} ${BLUE}$TARGET_DIR_FULL${RESET}"
@@ -7075,6 +9283,9 @@ if [ "$UPDATE_MODE" = true ]; then
     STAGING_DIR="$(mktemp -d)"
     emit_sdlc_tree "$STAGING_DIR" "true" "true"
     run_safe_update "$STAGING_DIR" "$TARGET_DIR_FULL"
+    if [ "$DRY_RUN" = false ]; then
+        install_companion_plugins
+    fi
     exit 0
 fi
 
@@ -7118,20 +9329,17 @@ echo -e "${GREEN}${BOLD}✅ AI-Native SDLC Bootstrap Complete!${RESET}"
 echo -e "${GREEN}${BOLD}================================================================================${RESET}"
 echo ""
 echo -e "🚀 Next Steps to start building with your AI coding tool:"
-echo -e "  • Claude Code:        Run ${CYAN}claude${RESET} and prompt ${CYAN}/grill-me${RESET} or ${CYAN}/verify${RESET}"
-echo -e "  • Google Antigravity: Open Antigravity and prompt: ${CYAN}\"/grill-me\"${RESET}"
-[ "$HAS_DSH" = true ] && echo -e "  • DeepSeek Harness:   Directives in ${BOLD}DSH.md${RESET}; skills auto-loaded from ${BOLD}.agents/skills/${RESET}"
-[ "$HAS_CODEX" = true ] && echo -e "  • OpenAI Codex:       Directives loaded from ${BOLD}CODEX.md${RESET} and ${BOLD}AGENTS.md${RESET}"
-[ "$HAS_CURSOR" = true ] && echo -e "  • Cursor:             Rules loaded from ${BOLD}.cursorrules${RESET} and ${BOLD}.cursor/rules/sdlc.mdc${RESET}"
-[ "$HAS_COPILOT" = true ] && echo -e "  • GitHub Copilot:     Instructions loaded from ${BOLD}.github/copilot-instructions.md${RESET}"
+echo -e "  • Rules & triggers:   ${BOLD}AGENTS.md${RESET} (SDLC Trigger Matrix shows which skill/subagent/gate fires per stage)"
+echo -e "  • Claude Code:        Run ${CYAN}claude${RESET} and prompt ${CYAN}/intent-capture${RESET} or ${CYAN}/verifier-loop${RESET}"
+echo -e "  • Google Antigravity: Open Antigravity and prompt: ${CYAN}\"Use the intent-capture skill\"${RESET}"
+[ "$HAS_DSH" = true ] && echo -e "  • DeepSeek Harness:   ${BOLD}DSH.md${RESET} points to ${BOLD}AGENTS.md${RESET}; skills auto-loaded from ${BOLD}.agents/skills/${RESET}"
+[ "$HAS_CODEX" = true ] && echo -e "  • OpenAI Codex:       ${BOLD}AGENTS.md${RESET} + ${BOLD}.agents/skills/${RESET}; subagents in ${BOLD}.codex/agents/${RESET}"
+[ "$HAS_CURSOR" = true ] && echo -e "  • Cursor:             ${BOLD}AGENTS.md${RESET}, ${BOLD}.agents/skills/${RESET}, and ${BOLD}.claude/agents${RESET} load natively"
+[ "$HAS_COPILOT" = true ] && echo -e "  • GitHub Copilot:     ${BOLD}AGENTS.md${RESET} + ${BOLD}.agents/skills/${RESET}; custom agents in ${BOLD}.github/agents/${RESET}"
 echo -e "  • Activate Git hooks: Run ${CYAN}make init${RESET}"
 echo -e "  • Verify harness:     Run ${CYAN}make verify && make eval${RESET}"
 echo -e "  • Safe updates later: Run ${CYAN}make update-sdlc ARGS='--dry-run'${RESET}"
 echo ""
-echo -e "🧩 Optional Companion Plugins (Recommended, not required; see ${BOLD}docs/references/companion-plugins.md${RESET}):"
-echo -e "  • Elephant-Goldfish Model (EGM) adds Goldfish spec/plan review and drift checks:"
-echo -e "      Antigravity : ${CYAN}agy plugin install https://github.com/google/elephant-goldfish-model${RESET}"
-echo -e "      Claude Code : ${CYAN}claude plugin marketplace add google/elephant-goldfish-model && claude plugin install egm@egm${RESET}"
-echo -e "      Codex       : ${CYAN}codex plugin marketplace add google/elephant-goldfish-model && codex plugin add egm@egm${RESET}"
-echo -e "  • CodeGraph: Run ${CYAN}codegraph init${RESET} once your codebase exceeds 25 files."
+print_companion_summary
+install_companion_plugins
 echo ""

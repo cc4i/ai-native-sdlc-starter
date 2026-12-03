@@ -28,14 +28,17 @@ coverage/
 .env.local
 *.local
 
-# Claude Code team-vs-personal split: track shared hooks, skills, agents, commands, and settings.json;
+# Claude Code team-vs-personal split: track shared hooks, settings.json, and the skills/agents
+# symlinks (no trailing slash: a trailing slash matches directories only and would ignore symlinks);
 # keep personal settings.local.json and local scratch ignored.
 .claude/*
 !.claude/settings.json
 !.claude/hooks/
-!.claude/skills/
-!.claude/agents/
-!.claude/commands/
+!.claude/skills
+!.claude/agents
+
+# Superpowers companion plugin workspace (subagent-driven-development ledgers)
+.superpowers/
 
 # Verification screenshots & CI temporary federated credentials
 .playwright-mcp/

@@ -70,6 +70,6 @@ Every review pass evaluates the following areas:
 
 ## 🚦 Governance & Approval Gates
 
-- **AI Code Review**: Automated reviewers (`.gemini/agents/auditor.md`, `.claude/agents/verifier.md`, or CI `review-pr`) review every PR and post findings classified by severity tier. By default, semantic Pass 2 `"Consider"` findings publish as non-blocking advisory comments (pass `--strict-semantic-consider` to fail CI on `Consider`).
+- **AI Code Review**: Automated reviewers (the `verifier` subagent in `.agents/agents/verifier.md`, the `pr-review` skill, or CI `review-pr`) review every PR and post findings classified by severity tier. By default, semantic Pass 2 `"Consider"` findings publish as non-blocking advisory comments (pass `--strict-semantic-consider` to fail CI on `Consider`).
 - **Auto-Fix Loop**: When `@agent fix` is mentioned on a review thread, the AI agent applies fixes within a hard bound of `max 2` passes (1 full pass + 1 diff-only re-check, halting on churn or settled findings).
 - **Human Release Gate**: A human Code Owner must review and approve all PRs containing **Blocker** resolutions or impacting production systems.

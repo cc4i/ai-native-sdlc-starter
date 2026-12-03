@@ -3,9 +3,11 @@ name: Continuous AI Evals
 on:
   pull_request:
     paths:
-      - 'GEMINI.md'
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
       - 'REVIEW.md'
-      - '.gemini/**'
+      - '.agents/**'
+      - '.claude/**'
       - 'templates/**'
       - 'evals/**'
   push:

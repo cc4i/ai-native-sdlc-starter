@@ -1,12 +1,12 @@
 # Continuous AI Evaluation Suite (`evals/`)
 
-This directory contains regression evaluations that test Antigravity's capability, prompt alignment, and adherence to project skills/rules.
+This directory contains regression evaluations that test coding agents' capability, prompt alignment, and adherence to project skills/rules.
 
 ## 🎯 Why Continuous Evals?
 In the AI-Native SDLC, **evals are the equivalent of CI regression tests for AI agent instructions**. Whenever you update:
-- `GEMINI.md`
-- `.gemini/skills/`
-- `.gemini/agents/`
+- `AGENTS.md`
+- `.agents/skills/`
+- `.agents/agents/`
 - `REVIEW.md`
 
 The eval runner executes the suite non-interactively to ensure that agent outputs still meet required quality, security, and architectural standards.

@@ -75,6 +75,13 @@ cd /path/to/my-new-project
 make verify && make eval
 ```
 
+**Setup wizard**: in a terminal, `bootstrap.sh` (and `make update-sdlc`) first shows every option in a numbered table with its default and source (`default`, `detected`, `flag`). Press **Enter** to accept all, type a **row number** to change just that setting, **`c`** to walk every setting, or **`n`** to abort without writing anything. It then prints the equivalent one-line command with `--yes`. Runs with `--yes`/`-y`, `CI` set, or no terminal skip the prompts and use the defaults.
+
+```bash
+# Accept defaults without prompts and install companion plugins for agent CLIs found on PATH:
+curl -fsSL https://raw.githubusercontent.com/cc4i/ai-native-sdlc-starter/main/bootstrap.sh | bash -s -- /path/to/my-web-app --stack=typescript --tools=codex,copilot --install-plugins=superpowers,modern-web-guidance,chrome-devtools --yes
+```
+
 ### Option B: Clone this Template
 ```bash
 # 1. Clone into your new project directory
@@ -93,9 +100,9 @@ make init && make verify && make eval
 * **Your Goal**: Turn user pain points, feature ideas, and customer requests into clean, structured intent proto-specs.
 * **Workflow**:
   1. **Scaffold Intent**: Run `make new-intent TITLE="My Feature Name"` (or `./scripts/new-intent.sh`).
-  2. **Brainstorm with Antigravity**: Use the slash command `/grill-me` or invoke the `product-owner` subagent:
+  2. **Brainstorm with your agent**: Use the `intent-capture` skill (`/intent-capture` in Claude Code or Cursor) or invoke the `product-owner` subagent:
      > *"I want to add self-service invoice downloads for billing customers. Grill me on requirements, constraints, security, and edge cases."*
-  3. **Refine & Commit**: Antigravity populates [`docs/intent/00X-feature.md`](docs/intent) using [`docs/templates/intent.template.md`](docs/templates/intent.template.md).
+  3. **Refine & Commit**: The agent populates [`docs/intent/00X-feature.md`](docs/intent) using [`docs/templates/intent.template.md`](docs/templates/intent.template.md).
   4. **Sign-off**: Review the generated artifact and commit it to git on a feature branch.
 
 ---
@@ -114,7 +121,7 @@ make init && make verify && make eval
 ### 3.3 Software Engineers / Builders
 * **Your Goal**: Plan the implementation, write failing tests first (TDD), and implement code in atomic micro-steps.
 * **Workflow**:
-  1. **Plan First**: Use slash command `/plan` or the `architect` subagent:
+  1. **Plan First**: Use the `plan-author` skill or the `architect` subagent:
      > *"Read `docs/specs/00X-feature.md` and create `docs/plans/00X-feature.md`. Break work into sequential TDD execution groups."*
   2. **Adversarial Plan Validation**: Run `plan-validator` to ensure all file paths, dependencies, and assumptions match reality.
   3. **Strict TDD Implementation**: Dispatch the `engineer` subagent:
@@ -213,7 +220,7 @@ Every action follows the non-negotiable chain: **Intent ➔ Spec ➔ Plan ➔ TD
    ```bash
    make new-intent TITLE="Dinosaur Runner Game"
    ```
-2. Conduct the Socratic "Grill Loop" with the agent (using DSH `intent-capture` or Claude `/grill-me`):
+2. Conduct the Socratic "Grill Loop" with the agent (using the `intent-capture` skill, `/intent-capture` in Claude Code or Cursor):
    - **Problem**: Users need an offline, ad-free retro arcade runner.
    - **Constraints**: Pure HTML5/Canvas/CSS + Python standard library; zero external CDNs; procedural 8-bit sound synthesis via Web Audio API (`AudioContext`).
 3. Output: `docs/intent/001-dinosaur-runner-game.md`. Human Product Owner approves.
@@ -380,15 +387,18 @@ A critical engineering standard in the AI-Native SDLC is **foolproof verificatio
 
 ## 5. Prompt Recipes & Slash Command Cheat Sheet
 
-### ⚡ Slash Commands Available in Anthropic Claude Code
+### ⚡ Skills as Slash Commands (Claude Code & Cursor)
+
+Every skill in `.agents/skills/` runs as `/<skill-name>` in Claude Code (via the `.claude/skills` symlink) and Cursor. Other agents trigger the same skills from their descriptions or when asked by name. The full stage mapping is the SDLC Trigger Matrix in [`AGENTS.md`](AGENTS.md).
 
 | Command | Lifecycle Stage | Action Performed |
 | :--- | :--- | :--- |
-| **`/grill-me`** | Stage 1: Plan | Socratic requirements interview; synthesizes output into `docs/intent/` |
-| **`/spec-architect`** | Stage 2: Design | Transforms approved `intent.md` into Gherkin-compliant `docs/specs/` |
-| **`/verify`** | Stage 4: Test | Runs single-command quality verification (`make verify`) |
-| **`/review-pr`** | Stage 5: Deploy | Runs autonomous multi-pass code review audit on current branch diff |
-| **`/new-intent`** | Stage 1: Plan | Scaffolds a new intent document from standard template |
+| **`/intent-capture`** | Stage 1: Intent | Scaffolds a dated intent and runs the Socratic grill loop into `docs/intent/` |
+| **`/spec-architect`** | Stage 2a: Spec | Transforms an accepted intent into a draft Gherkin-compliant spec in `docs/specs/` |
+| **`/plan-author`** | Stage 2b: Plan | Turns an approved spec into a draft Zero-Decision plan in `docs/plans/` |
+| **`/verifier-loop`** | Stage 4: Test | Runs single-command quality verification (`make verify`) |
+| **`/pr-review`** | Stage 5: Deploy | Runs the multi-pass review audit on the current branch diff |
+| **`/drift-report`** | Stage 6: Maintain | Audits approved specs against implementation drift |
 
 ### 🎯 Slash Commands Available in Google Antigravity
 
@@ -403,9 +413,9 @@ A critical engineering standard in the AI-Native SDLC is **foolproof verificatio
 
 ### 🤖 OpenAI Codex, Cursor & GitHub Copilot Workflows
 
-- **OpenAI Codex CLI**: Loads system instructions from [`CODEX.md`](CODEX.md) and [`AGENTS.md`](AGENTS.md). Prompt directly: `"Read docs/intent/001-feature.md and implement the plan following strict TDD."`
-- **Cursor IDE**: Directives automatically loaded from [`.cursorrules`](.cursorrules) and [`.cursor/rules/sdlc.mdc`](.cursor/rules/sdlc.mdc). Use Composer or Agent mode.
-- **GitHub Copilot**: Context loaded from [`.github/copilot-instructions.md`](.github/copilot-instructions.md).
+- **OpenAI Codex CLI**: Loads [`AGENTS.md`](AGENTS.md) and skills from `.agents/skills/`; subagents come from generated `.codex/agents/*.toml`. Prompt directly: `"Read docs/intent/001-feature.md and implement the plan following strict TDD."`
+- **Cursor IDE**: Loads [`AGENTS.md`](AGENTS.md), skills from `.agents/skills/`, and subagents from `.claude/agents`. Use Agent mode.
+- **GitHub Copilot**: Loads [`AGENTS.md`](AGENTS.md) and skills from `.agents/skills/`; custom agents come from generated `.github/agents/*.agent.md`.
 
 ---
 
@@ -414,7 +424,7 @@ A critical engineering standard in the AI-Native SDLC is **foolproof verificatio
 #### Recipe 1: Stage 1 (Intent Elicitation)
 ```
 Act as the Product Owner. I have an idea: [describe idea in 2 sentences].
-Interview me using /grill-me until all edge cases, user personas, success metrics, and constraints are clear.
+Interview me using the intent-capture skill until all edge cases, user personas, success metrics, and constraints are clear.
 Then write the result to docs/intent/NNN-[feature-slug].md using docs/templates/intent.template.md.
 ```
 
@@ -465,9 +475,9 @@ When a test fails, fix the implementation in `src/`, not the test assertion in `
 **Every agent session must end with a green `make verify`.**  
 A task is never complete until `make verify` exits with code `0` and attaches proof in the summary.
 
-### 4. The Two-Strike Rule for `GEMINI.md`
-**When the AI agent makes the same mistake twice, add a concise single-bullet directive to [`GEMINI.md`](GEMINI.md).**  
-Keep `GEMINI.md` under one page so that it acts as high-signal working memory rather than bloated context.
+### 4. The Two-Strike Rule for `AGENTS.md`
+**When the AI agent makes the same mistake twice, add a concise single-bullet directive to [`AGENTS.md`](AGENTS.md)** (or a skill under `.agents/skills/` when it is stage-specific).  
+Keep `AGENTS.md` under its word ceiling so that it acts as high-signal working memory rather than bloated context.
 
 ---
 
@@ -475,14 +485,12 @@ Keep `GEMINI.md` under one page so that it acts as high-signal working memory ra
 
 | Directory / File | Lifecycle Stage | Description | Single Source of Truth |
 | :--- | :--- | :--- | :--- |
-| [`DSH.md`](DSH.md) | Universal | System instructions and multi-agent mapping for DeepSeek Harness | DSH Working Context |
-| [`CLAUDE.md`](CLAUDE.md) | Universal | System instructions and commands for Anthropic Claude Code | Claude Code Working Context |
-| [`GEMINI.md`](GEMINI.md) | Universal | System instructions and directives for Google Antigravity | Antigravity Working Context |
-| [`AGENTS.md`](AGENTS.md) | Universal | Universal cross-agent directives standard | Open Agent Specification |
-| [`CODEX.md`](CODEX.md) | Universal | System instructions for OpenAI Codex | Codex Working Context |
-| [`.cursorrules`](.cursorrules) | Universal | IDE directives and lifecycle rules for Cursor | Cursor IDE Rules |
-| [`.agents/skills/`](.agents/skills) | Knowledge | Open Agent standard skills auto-discovered by DSH | Institutional Memory |
-| [`.claude/commands/`](.claude/commands) | Tooling | Custom slash commands for Claude Code (`/grill-me`, `/verify`, etc.) | Claude Workflow Tools |
+| [`AGENTS.md`](AGENTS.md) | Universal | Single rulebook: SDLC rules, SDLC Trigger Matrix, Tool Support Matrix, Companion Plugin Overlay | Rules SSOT |
+| [`CLAUDE.md`](CLAUDE.md) | Universal | Thin Claude Code adapter (`@AGENTS.md` import + Claude-only notes) | Claude Code Adapter |
+| [`DSH.md`](DSH.md) | Universal | Thin DeepSeek Harness adapter (DSH-native tool mapping) | DSH Adapter |
+| [`.agents/skills/`](.agents/skills) | Knowledge | 9 canonical skills read by every agent (`.claude/skills` symlinks here) | Skills SSOT |
+| [`.agents/agents/`](.agents/agents) | Swarm | 4 canonical subagents (`product-owner`, `architect`, `engineer`, `verifier`); `.claude/agents` symlinks here; Codex/Copilot adapters generated | Subagents SSOT |
+| [`.agents/hooks.json`](.agents/hooks.json) | Enforcement | Antigravity wiring for `scripts/agent_guard.py` | Hook Wiring |
 | [`REVIEW.md`](REVIEW.md) | Stage 5: Deploy | Review policies, severity tiers, approval rules | Code Review Standard |
 | [`bands.yaml`](bands.yaml) | Stage 6: Maintain | Statistical control bands configuration ($\sigma$ tiers) | Anomaly Thresholds |
 | [`pyproject.toml`](pyproject.toml) | Packaging | PEP 621 metadata, Python >=3.14, `uv` dependency management | Dependency Specification |
@@ -503,9 +511,8 @@ Keep `GEMINI.md` under one page so that it acts as high-signal working memory ra
 | [`tests/`](tests) | Stage 4: Test | Automated unit, integration, and contract tests | Behavioral Verification |
 | [`evals/`](evals) | Stage 4: Test | Continuous AI evaluation suite + `manifest.json` SHA-256 lock & grader mutants | Agent Instruction Testing |
 | [`scripts/`](scripts) | Developer Tooling | `verify.sh`, `agent_guard.py`, `check_docs_chain.py`, `generate_docs_index.py`, `check_agents_md.py`, `check_feature_map.py`, `mypy_ratchet.py`, `check_affected_tests.py`, `check_boundaries.py`, plus opt-in Tier 3 gates | Local Toolchain |
-| [`.claude/agents/verifier.md`](.claude/agents/verifier.md) | Stage 4: Test | Independent verification subagent paired with `.claude/settings.json` guard | Fresh-Context Verification |
-| [`.gemini/skills/`](.gemini/skills) | Knowledge | Versioned enterprise knowledge & policies (including `tdd/` behavioral rules) | Institutional Memory |
-| [`.gemini/agents/`](.gemini/agents) | Swarm | Subagent definitions (`product-owner`, `architect`, `engineer`, `auditor`) | Role Specialization |
+| [`.claude/settings.json`](.claude/settings.json) | Enforcement | Claude Code wiring for `scripts/agent_guard.py` | Hook Wiring |
+| [`scripts/agent_surfaces.py`](scripts/agent_surfaces.py) | Enforcement | `sync` symlinks/adapters and `check` cross-tool consistency (runs in `make verify`) | Surface Consistency |
 
 ---
 
@@ -514,7 +521,7 @@ Keep `GEMINI.md` under one page so that it acts as high-signal working memory ra
 1. Scaffold your first feature: `make new-intent TITLE="My First Feature"`
 2. Launch your coding agent of choice:
    - **DeepSeek Harness (DSH)**: Open project in DSH, load `intent-capture` skill to brainstorm!
-   - **Claude Code**: Run `claude` and type `/grill-me let's brainstorm this feature!`
-   - **Google Antigravity**: Prompt `/grill-me let's brainstorm this feature!`
-   - **OpenAI Codex / Cursor**: Ask the agent to review `docs/intent/` and generate the spec following `AGENTS.md`.
+   - **Claude Code / Cursor**: Type `/intent-capture let's brainstorm this feature!`
+   - **Google Antigravity**: Prompt `Use the intent-capture skill to brainstorm this feature`
+   - **OpenAI Codex / GitHub Copilot**: Ask the agent to run the intent-capture skill; it follows `AGENTS.md`.
 3. Happy building in the AI-Native SDLC!

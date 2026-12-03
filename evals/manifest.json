@@ -11,8 +11,8 @@
   "anti_contamination": {
     "scan_dirs": [
       "src",
-      ".gemini/skills",
-      ".gemini/agents"
+      ".agents/skills",
+      ".agents/agents"
     ],
     "forbidden_tokens": []
   },

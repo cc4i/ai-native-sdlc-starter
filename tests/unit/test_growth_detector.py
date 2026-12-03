@@ -25,12 +25,12 @@ class TestGrowthDetector(unittest.TestCase):
             "codegraph", check_script.lower(), "check-artifacts.sh must reference codegraph"
         )
 
-    def test_gemini_directives_contain_codegraph_rules(self):
-        """GEMINI.md must contain explicit directives on querying CodeGraph when available."""
-        gemini_md = (self.root_dir / "GEMINI.md").read_text(encoding="utf-8")
-        self.assertIn("CodeGraph", gemini_md, "GEMINI.md must contain CodeGraph guidance")
+    def test_agents_md_contains_codegraph_rules(self):
+        """AGENTS.md must contain explicit directives on querying CodeGraph when available."""
+        agents_md = (self.root_dir / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("CodeGraph", agents_md, "AGENTS.md must contain CodeGraph guidance")
         self.assertIn(
-            "codegraph_explore", gemini_md, "GEMINI.md must cite codegraph_explore MCP tool"
+            "codegraph_explore", agents_md, "AGENTS.md must cite codegraph_explore MCP tool"
         )
 
 
