@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from src.agent.semantic_reviewer import (
+    SEMANTIC_REVIEW_SYSTEM_PROMPT,
     ClaudeReviewer,
     GeminiReviewer,
     OpenAIReviewer,
@@ -150,6 +151,11 @@ class TestSemanticReviewer(unittest.TestCase):
         with patch.dict(os.environ, {}):
             r = get_semantic_reviewer(provider="auto")
             self.assertIsNone(r)
+
+    def test_system_prompt_enforces_claim_minimality(self):
+        prompt = SEMANTIC_REVIEW_SYSTEM_PROMPT.lower()
+        self.assertIn("claim-minimality", prompt)
+        self.assertIn("speculative", prompt)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ This directory houses all Stage 3 implementation plans and release roadmaps.
 5. **Spec-Amendment-on-Removal**: Removing, renaming, or retiring an existing user-facing feature, CLI command, API endpoint, or invariant requires amending the parent spec first (marking the retired behavior with `status: superseded` or explicit removal criteria) before executing the deletion plan.
 6. **Dropped-Task Idiom**: When a planned task is intentionally skipped after approval, never silently delete it or leave it unchecked on a `shipped` plan. Mark it `- [x] <Task> - DROPPED: <reason>` so `check_docs_chain.py` sees the accounting trail.
 7. **Feature-Map Accounting**: Once `docs/FEATURE-MAP.md` exists, every new `shipped` plan must account for it explicitly (either updating `docs/FEATURE-MAP.md` or noting `- [x] Update docs/FEATURE-MAP.md - N/A (<reason>)`).
-8. **Adversarial Plan Validation**: Run the `plan-validator` subagent to catch ordering bugs and false codebase assumptions.
+8. **Adversarial Plan Validation**: Run `.gemini/skills/adversarial-review/SKILL.md` or `.gemini/agents/auditor.md` (bounded `max 2` passes) to catch ordering bugs and false codebase assumptions.
 9. **Living Document**: Check off tasks as you complete them and stamp `status: shipped` + `shipped: <short-sha>` once the implementation commit lands.
 10. **File Change Map Scope & Zero-Decision Rule**: Declare every target file under `## 2. File Change Map` with `Create | Modify | Delete` change types and leave zero unresolved design decisions in the plan. When `enforce_plan_file_boundary: true` is set in `sdlc-guard.json` (`.sdlc/guard.json`), `scripts/agent_guard.py` enforces this map as an explicit `code_prefixes` write allowlist.
 

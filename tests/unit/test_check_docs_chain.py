@@ -436,6 +436,136 @@ class TestCheckDocsChain(unittest.TestCase):
         )
         self.assertEqual(_run_check(self.repo).returncode, 0)
 
+    def test_v5_staged_followup_allowed_after_branch_shipped_and_historical_blocked(self):
+        self._write_valid_chain(plan_status="shipped", boxes="- [x] Historical\n")
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "seed historical shipped plan on main")
+        _git(self.repo, "checkout", "-b", "feat/followup-fix")
+
+        # Stage code with only historical shipped plan -> MUST fail --staged
+        (self.repo / "app").mkdir()
+        (self.repo / "app" / "service.py").write_text("x = 1\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "app/service.py")
+        self.assertEqual(_run_check(self.repo, "--require-plan-for-code", "--staged").returncode, 1)
+
+        # Land implementation + stamp branch plan shipped cleanly on feat/followup-fix
+        (self.repo / "docs" / "intent" / "2026-12-01-beta-intent.md").write_text(
+            "---\nslug: beta\nkind: intent\nstatus: accepted\n---\n# Beta\n", encoding="utf-8"
+        )
+        (self.repo / "docs" / "specs" / "2026-12-01-beta-design.md").write_text(
+            "---\nslug: beta\nkind: spec\nstatus: approved\n---\n# Beta Spec\n", encoding="utf-8"
+        )
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "impl beta")
+        branch_sha = _git(self.repo, "rev-parse", "--short", "HEAD").stdout.strip()
+        beta_spec = "docs/specs/" + "2026-12-01-beta-design.md"
+        (self.repo / "docs" / "plans" / "2026-12-01-beta-phase-1.md").write_text(
+            f"---\nslug: beta\nkind: plan\nstatus: shipped\nparent: {beta_spec}\n"
+            f"shipped: {branch_sha}\n---\n- [x] Task\n",
+            encoding="utf-8",
+        )
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "stamp beta shipped")
+
+        # Now stage ONLY a follow-up fix to app/service.py (without re-staging docs/plans/)
+        (self.repo / "app" / "service.py").write_text("x = 2\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "app/service.py")
+        res_followup = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_followup.returncode, 0, res_followup.stdout + res_followup.stderr)
+
+    def test_v6_citations_skip_tests_and_reviews_while_enforcing_docs_and_src(self):
+        self._write_valid_chain()
+        (self.repo / "tests" / "unit").mkdir(parents=True, exist_ok=True)
+        (self.repo / "tests" / "unit" / "test_fixture.py").write_text(
+            '# fixture docs/specs/' + '2026-12-03-ghost-design.md\n', encoding="utf-8"
+        )
+        (self.repo / "docs" / "reviews").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "reviews" / "2026-12-03-audit.md").write_text(
+            "Review note docs/plans/" + "2026-12-03-ghost-plan.md\n", encoding="utf-8"
+        )
+        _git(self.repo, "add", "--", "tests/unit/test_fixture.py", "docs/reviews/2026-12-03-audit.md")
+        res_skip = _run_check(self.repo)
+        self.assertEqual(res_skip.returncode, 0, res_skip.stdout + res_skip.stderr)
+
+        (self.repo / "src").mkdir(exist_ok=True)
+        (self.repo / "src" / "broken.py").write_text(
+            '# ref docs/specs/' + '2026-12-03-ghost-design.md\n', encoding="utf-8"
+        )
+        _git(self.repo, "add", "--", "src/broken.py")
+        res_fail = _run_check(self.repo)
+        self.assertEqual(res_fail.returncode, 1)
+        self.assertIn("src/broken.py", res_fail.stdout)
+
+    def test_v5_detached_head_pr_merge_ref_allows_branch_shipped_and_denies_main(self):
+        # Seed main with a valid historical shipped plan
+        (self.repo / "docs" / "intent" / "2026-12-01-alpha-intent.md").write_text(
+            "---\nslug: alpha\nkind: intent\nstatus: accepted\n---\n# Alpha\n", encoding="utf-8"
+        )
+        (self.repo / "docs" / "specs" / "2026-12-01-alpha-design.md").write_text(
+            "---\nslug: alpha\nkind: spec\nstatus: approved\n---\n# Alpha Spec\n", encoding="utf-8"
+        )
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "impl alpha on main")
+        alpha_sha = _git(self.repo, "rev-parse", "--short", "HEAD").stdout.strip()
+        alpha_spec = "docs/specs/" + "2026-12-01-alpha-design.md"
+        (self.repo / "docs" / "plans" / "2026-12-01-alpha-phase-1.md").write_text(
+            f"---\nslug: alpha\nkind: plan\nstatus: shipped\nparent: {alpha_spec}\n"
+            f"shipped: {alpha_sha}\n---\n- [x] Done\n",
+            encoding="utf-8",
+        )
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "stamp alpha shipped on main")
+        _git(self.repo, "branch", "-M", "main")
+
+        # Branch off main, implement beta, stamp beta shipped, add follow-up fix commit
+        _git(self.repo, "checkout", "-b", "feat/pr-ref")
+        (self.repo / "docs" / "intent" / "2026-12-03-beta-intent.md").write_text(
+            "---\nslug: beta\nkind: intent\nstatus: accepted\n---\n# Beta\n", encoding="utf-8"
+        )
+        (self.repo / "docs" / "specs" / "2026-12-03-beta-design.md").write_text(
+            "---\nslug: beta\nkind: spec\nstatus: approved\n---\n# Beta Spec\n\n"
+            "### 3.1 System Architecture Diagram (Mermaid)\n"
+            "```mermaid\nflowchart LR\n    A --> B\n```\n\n"
+            "### 3.2 Sequence Diagram for Complex Flows (Mermaid)\n"
+            "N/A: single-hop detached ref check.\n\n"
+            "## Alternatives Considered\n"
+            "- Skip detached HEAD checks: rejected because main detaches too.\n",
+            encoding="utf-8",
+        )
+        (self.repo / "src").mkdir(exist_ok=True)
+        (self.repo / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "docs", "src/app.py")
+        _git(self.repo, "commit", "-m", "impl beta")
+        beta_sha = _git(self.repo, "rev-parse", "--short", "HEAD").stdout.strip()
+        beta_spec = "docs/specs/" + "2026-12-03-beta-design.md"
+        (self.repo / "docs" / "plans" / "2026-12-03-beta-phase-1.md").write_text(
+            f"---\nslug: beta\nkind: plan\nstatus: shipped\nparent: {beta_spec}\n"
+            f"shipped: {beta_sha}\n---\n- [x] Task\n",
+            encoding="utf-8",
+        )
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "stamp beta shipped")
+        (self.repo / "src" / "app.py").write_text("x = 2\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "src/app.py")
+        _git(self.repo, "commit", "-m", "follow-up fix after shipping plan")
+
+        # CI pull_request checkout puts HEAD in detached state against --base main
+        _git(self.repo, "checkout", "--detach", "HEAD")
+        res_pr_detached = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(
+            res_pr_detached.returncode,
+            0,
+            res_pr_detached.stdout + res_pr_detached.stderr,
+        )
+
+        # Detached HEAD sitting on main with only historical shipped plan must still fail
+        _git(self.repo, "checkout", "--detach", "main")
+        (self.repo / "src").mkdir(exist_ok=True)
+        (self.repo / "src" / "main_edit.py").write_text("y = 1\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "src/main_edit.py")
+        res_main_detached = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_main_detached.returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

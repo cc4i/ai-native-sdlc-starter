@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
-from src.agent.gemini_reviewer import GeminiReviewer
+from src.agent.gemini_reviewer import GEMINI_REVIEW_SYSTEM_PROMPT, GeminiReviewer
 from src.models.review import Severity, Verdict
 
 
@@ -95,6 +95,11 @@ class TestGeminiReviewer(unittest.TestCase):
         mock_urlopen.side_effect = Exception("Connection refused")
         report_fallback = reviewer.review_diff("diff --git a/file b/file")
         self.assertIsNone(report_fallback)
+
+    def test_gemini_prompt_enforces_claim_minimality(self):
+        prompt = GEMINI_REVIEW_SYSTEM_PROMPT.lower()
+        self.assertIn("claim-minimality", prompt)
+        self.assertIn("speculative", prompt)
 
 
 if __name__ == "__main__":

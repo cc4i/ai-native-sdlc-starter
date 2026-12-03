@@ -88,6 +88,8 @@ _GIT_PUSH_MAIN_REFSPEC = re.compile(
     r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*push\b[^\n|;&]*\s(?:[^\s:]+:)?main(?:\s|[;&|)]|$)"
 )
 _STATUS_SHIPPED_LINE = re.compile(r"^\s*status\s*:\s*shipped\s*(?:#.*)?$", re.MULTILINE)
+_SHIPPED_SHA = re.compile(r"[0-9a-f]{7,40}")
+_BASE_CANDIDATES = ("origin/main", "main")
 _FILE_MAP_SECTION = re.compile(
     r"^#{2,4}\s+(?:\d+\.\s+)?file\s+change\s+map\b[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
@@ -234,6 +236,92 @@ def _path_matches_boundary(rel: str, patterns: list[str]) -> bool:
     return False
 
 
+def _git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run(
+            ["git", *args],
+            capture_output=True,
+            text=True,
+            cwd=repo_root,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _branch_shipped_plan_valid(
+    plan_rel: str,
+    fields: dict[str, str],
+    repo_root: Path,
+    cfg: dict[str, Any],
+) -> tuple[bool, str | None]:
+    parent = (fields.get("parent") or "").strip()
+    if cfg.get("require_design_confirm", True) and parent and parent != "none":
+        parent_path = repo_root / parent
+        if not parent_path.is_file():
+            return False, (
+                f"SDLC Policy Violation: plan `{plan_rel}` references missing parent spec `{parent}`."
+            )
+        parent_text = parent_path.read_text(encoding="utf-8", errors="ignore")
+        if _front_matter_status(parent_text) != "approved":
+            return False, (
+                f"SDLC Policy Violation: plan `{plan_rel}` references `{parent}` which is not "
+                "`status: approved` (hard confirm for design)."
+            )
+
+    if _current_branch(repo_root) in (None, "main", "master"):
+        return False, None
+
+    shipped_sha = (fields.get("shipped") or "").strip()
+    if not _SHIPPED_SHA.fullmatch(shipped_sha):
+        return False, None
+
+    head_res = _git(repo_root, "rev-parse", "--verify", "--quiet", "HEAD")
+    if head_res is None or head_res.returncode != 0:
+        return False, None
+
+    sha_res = _git(repo_root, "cat-file", "-e", f"{shipped_sha}^{{commit}}")
+    if sha_res is None or sha_res.returncode != 0:
+        return False, None
+
+    merge_base = ""
+    for base in _BASE_CANDIDATES:
+        has_base = _git(repo_root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
+        if has_base is not None and has_base.returncode == 0:
+            mb_res = _git(repo_root, "merge-base", base, "HEAD")
+            if mb_res is not None and mb_res.returncode == 0 and mb_res.stdout.strip():
+                merge_base = mb_res.stdout.strip()
+            break
+    if not merge_base:
+        return False, None
+
+    reachable_res = _git(repo_root, "merge-base", "--is-ancestor", shipped_sha, "HEAD")
+    if reachable_res is None or reachable_res.returncode != 0:
+        return False, None
+
+    hist_res = _git(repo_root, "merge-base", "--is-ancestor", shipped_sha, merge_base)
+    if hist_res is None or hist_res.returncode == 0:
+        return False, None
+
+    diff_res = _git(repo_root, "diff", "--name-only", f"{merge_base}..HEAD")
+    status_res = _git(repo_root, "status", "--porcelain")
+    changed: set[str] = set()
+    if diff_res is not None and diff_res.returncode == 0:
+        changed.update(line.strip() for line in diff_res.stdout.splitlines() if line.strip())
+    if status_res is not None and status_res.returncode == 0:
+        for line in status_res.stdout.splitlines():
+            if len(line) >= 4:
+                path = line[3:].strip()
+                if " -> " in path:
+                    path = path.split(" -> ", 1)[1].strip()
+                if path:
+                    changed.add(path)
+    if plan_rel not in changed:
+        return False, None
+
+    return True, None
+
+
 def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> str | None:
     if cfg.get("require_design_confirm", True):
         drafts = _draft_specs(repo_root)
@@ -257,6 +345,7 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
     active_valid_plan = False
     active_parent_error: str | None = None
     active_plan_texts: list[str] = []
+    shipped_candidates: list[tuple[str, str, dict[str, str]]] = []
     for plan_path in sorted(plans_dir.glob("*.md")):
         if plan_path.name in ("README.md", "00-ROADMAP.md"):
             continue
@@ -294,6 +383,17 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
                     continue
             active_valid_plan = True
             active_plan_texts.append(plan_text)
+        elif status == "shipped" and fields is not None:
+            shipped_candidates.append((f"docs/plans/{plan_path.name}", plan_text, fields))
+
+    if not active_valid_plan:
+        for plan_rel, plan_text, fields in shipped_candidates:
+            ok, err = _branch_shipped_plan_valid(plan_rel, fields, repo_root, cfg)
+            if ok:
+                active_valid_plan = True
+                active_plan_texts.append(plan_text)
+            elif err and active_parent_error is None:
+                active_parent_error = err
 
     if not active_valid_plan:
         if active_parent_error is not None:

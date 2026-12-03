@@ -188,6 +188,21 @@ class TestBootstrapE2E(unittest.TestCase):
                 self.assertIn(token, plan_tpl)
             self.assertNotIn("\u2014", plan_tpl)
 
+            adv_skill = (
+                target / ".gemini" / "skills" / "adversarial-review" / "SKILL.md"
+            ).read_text(encoding="utf-8")
+            for token in ("max 2", "Claim-Minimality", "Churn Halt"):
+                self.assertIn(token, adv_skill)
+
+            for doc_check in (
+                spec_tpl,
+                (target / "docs" / "specs" / "README.md").read_text(encoding="utf-8"),
+                (target / "docs" / "plans" / "README.md").read_text(encoding="utf-8"),
+                (target / "docs" / "REVIEW.md").read_text(encoding="utf-8"),
+            ):
+                for stale in ("spec-validator", "plan-validator", "implementation-validator"):
+                    self.assertNotIn(stale, doc_check)
+
             # Git hooks must be auto-activated & working tree clean after bootstrap git init
             hooks_path = _run(["git", "config", "--get", "core.hooksPath"], target)
             self.assertEqual(hooks_path.returncode, 0)

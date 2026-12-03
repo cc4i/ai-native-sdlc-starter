@@ -141,6 +141,6 @@ sequenceDiagram
 
 ## 7. Adversarial Review & Sign-Off
 
-- **Spec Gate Verdict**: [ ] PASSED by `spec-validator` (stateless Goldfish review; 2-of-3 skeptic majority)
+- **Spec Gate Verdict**: [ ] PASSED by `adversarial-review` (stateless Goldfish review; bounded max 2 passes)
 - **Sign-off**: [ ] Tech Lead / Architect approval on YYYY-MM-DD
 - **Ready for Stage 3 (Build)**: `docs/plans/YYYY-MM-DD-[feature-slug]-phase-1.md`
