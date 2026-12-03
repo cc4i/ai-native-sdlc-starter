@@ -1,7 +1,8 @@
 ---
 slug: concise-readme
 kind: plan
-status: in-progress
+status: shipped
+shipped: f80cb91
 parent: none
 ---
 
@@ -45,7 +46,7 @@ parent: none
 
 ### Execution Group 2: Verify & Ship
 - [x] **Step 2.1**: `uv run pytest tests/unit/test_docs_alignment.py -q`; `python3 scripts/check_agents_md.py`; every relative link and anchor in `README.md` resolves (scripted check); README is 90–110 lines with Quick Start starting before line 40.
-- [ ] **Step 2.2**: `make verify`; commit with explicit paths; stamp `status: shipped` + `shipped: <sha>` on the branch, add the ROADMAP row, regenerate `docs/INDEX.md`, commit.
+- [x] **Step 2.2**: `make verify`; commit with explicit paths; stamp `status: shipped` + `shipped: <sha>` on the branch, add the ROADMAP row, regenerate `docs/INDEX.md`, commit.
 - [x] Update docs/FEATURE-MAP.md - N/A (README wording only; no command, endpoint, or entry point changes)
 
 ---
@@ -63,7 +64,7 @@ parent: none
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Command**: `make verify` exits 0.
-- [ ] **Docs checks**: `test_docs_alignment.py`, `check_agents_md.py`, link/anchor check pass.
-- [ ] **Size**: README 90–110 lines; Quick Start before line 40.
-- [ ] **Zero Anti-Shortcuts**: no placeholder text left in README.
+- [x] **Command**: `make verify` exits 0.
+- [x] **Docs checks**: `test_docs_alignment.py`, `check_agents_md.py`, link/anchor check pass.
+- [x] **Size**: README 90–110 lines; Quick Start before line 40.
+- [x] **Zero Anti-Shortcuts**: no placeholder text left in README.

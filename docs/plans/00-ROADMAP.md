@@ -23,6 +23,7 @@ This roadmap tracks all active and planned milestones for the repository across 
 | **Bounded Validation Loops & Claim-Minimality** | [`specs/2026-12-03-bounded-validation-loops-design.md`](../specs/2026-12-03-bounded-validation-loops-design.md) | [`plans/2026-12-03-bounded-validation-loops-plan.md`](2026-12-03-bounded-validation-loops-plan.md) | COMPLETED | `d444c40` | @antigravity |
 | **Unify Agent Surfaces, Companion Plugins & Setup Wizard** | [`specs/2026-12-03-unify-agent-surfaces-design.md`](../specs/2026-12-03-unify-agent-surfaces-design.md) | [`plans/2026-12-03-unify-agent-surfaces-plan.md`](2026-12-03-unify-agent-surfaces-plan.md) | COMPLETED | `56a547c` | @antigravity |
 | **Align Live Docs with Code & Fix Audit-Found Bugs** | [`specs/2026-12-03-docs-code-alignment-design.md`](../specs/2026-12-03-docs-code-alignment-design.md) | [`plans/2026-12-03-docs-code-alignment-plan.md`](2026-12-03-docs-code-alignment-plan.md) | COMPLETED | `07befb0` | @antigravity |
+| **Concise, Attention-Grabbing README** | - (`parent: none`) | [`plans/2026-12-04-concise-readme-plan.md`](2026-12-04-concise-readme-plan.md) | COMPLETED | `f80cb91` | @antigravity |
 
 > All new YAML-front-matter initiatives are also auto-indexed in [`docs/INDEX.md`](../INDEX.md).
 

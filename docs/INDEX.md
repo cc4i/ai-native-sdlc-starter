@@ -20,7 +20,7 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 | Artifact | Kind | Status | Shipped |
 |---|---|---|---|
 | [2026-12-04-concise-readme-intent.md](intent/2026-12-04-concise-readme-intent.md) | intent | accepted | - |
-| [2026-12-04-concise-readme-plan.md](plans/2026-12-04-concise-readme-plan.md) | plan | in-progress | - |
+| [2026-12-04-concise-readme-plan.md](plans/2026-12-04-concise-readme-plan.md) | plan | shipped | f80cb91 |
 
 No design spec (`parent: none`).
 
