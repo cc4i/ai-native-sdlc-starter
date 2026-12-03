@@ -21,10 +21,16 @@ def _run(
     cwd: Path,
     *,
     stdin_text: str | None = None,
-    start_new_session: bool = False,
+    start_new_session: bool = True,
     detach_stdin: bool = False,
+    env_extra: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    # start_new_session detaches the controlling terminal so the setup wizard never blocks tests
     env = os.environ.copy()
+    env.pop("SDLC_PROMPT_INPUT", None)
+    env.pop("SDLC_PLUGIN_PATH", None)
+    if env_extra:
+        env.update(env_extra)
     # Ensure git commits inside temp dirs succeed on CI runners without global git user config
     env.setdefault("GIT_AUTHOR_NAME", "SDLC Test")
     env.setdefault("GIT_AUTHOR_EMAIL", "sdlc-test@example.com")
@@ -44,6 +50,85 @@ def _run(
     return subprocess.run(cmd, **kwargs)  # type: ignore[arg-type]
 
 
+OLD_AGENTS_MD = "# Universal Agent Directives (AGENTS.md)\n\nOld rules: plan, spec, verify, feat/ branch, no TODO.\n"
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _make_legacy_agent_layout(target: Path, *, customize: bool) -> None:
+    """Rewrite a fresh scaffold into the pre-unification Gemini-era agent layout."""
+    manifest_path = target / ".sdlc" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    files = manifest["files"]
+    for rel in list(files):
+        if rel.startswith((".agents/", ".claude/skills", ".claude/agents")):
+            del files[rel]
+
+    shutil.move(str(target / ".agents" / "skills"), str(target / ".gemini" / "skills"))
+    (target / ".agents" / "skills").symlink_to("../.gemini/skills")
+    shutil.move(str(target / ".agents" / "hooks.json"), str(target / ".gemini" / "hooks.json"))
+    shutil.rmtree(target / ".agents" / "agents")
+    (target / ".claude" / "skills").unlink()
+    (target / ".claude" / "agents").unlink()
+
+    legacy_text = {
+        ".gemini/agents/product-owner.md": "# Product Owner Subagent\n",
+        ".gemini/agents/architect.md": "# Architect Subagent\n",
+        ".gemini/agents/engineer.md": "# Engineer Subagent\n",
+        ".gemini/agents/auditor.md": "# Auditor Subagent\n",
+        ".claude/agents/verifier.md": "---\nname: verifier\n---\nOld verifier.\n",
+        ".claude/commands/grill-me.md": "---\ndescription: grill\n---\nGrill.\n",
+        ".claude/commands/verify.md": "---\ndescription: verify\n---\nVerify.\n",
+        "GEMINI.md": "# Project Agent Directives (GEMINI.md)\n",
+        "CODEX.md": "# OpenAI Codex Directives (CODEX.md)\n",
+        ".gemini/skills/team-style/SKILL.md": "---\nname: team-style\ndescription: Team style rules.\n---\nUse tabs.\n",
+    }
+    for rel, text in legacy_text.items():
+        path = target / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    (target / "AGENTS.md").write_text(OLD_AGENTS_MD, encoding="utf-8")
+
+    for path in sorted((target / ".gemini").rglob("*")):
+        if path.is_file():
+            rel = path.relative_to(target).as_posix()
+            if rel != ".gemini/skills/team-style/SKILL.md":
+                files[rel] = {"sha256": _sha(path), "ownership": "managed"}
+    for rel in (".claude/agents/verifier.md", ".claude/commands/grill-me.md", ".claude/commands/verify.md"):
+        files[rel] = {"sha256": _sha(target / rel), "ownership": "managed"}
+    for rel in ("GEMINI.md", "CODEX.md", "AGENTS.md"):
+        files[rel] = {"sha256": _sha(target / rel), "ownership": "user-owned"}
+    files[".agents/skills"] = {"ownership": "managed", "symlink_target": "../.gemini/skills"}
+    manifest["tools"] = ["antigravity", "claude"]
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    if customize:
+        (target / "GEMINI.md").write_text("# Team rules\nAlways use tabs.\n", encoding="utf-8")
+        (target / ".claude" / "commands" / "deploy.md").write_text("Deploy steps.\n", encoding="utf-8")
+        (target / ".gemini" / "agents" / "reviewer-bot.md").write_text("# Reviewer bot\n", encoding="utf-8")
+
+
+def _shim_bin(root: Path, clis: tuple[str, ...], *, exit_code: int = 0) -> tuple[Path, Path]:
+    """Create fake agent CLIs that log their argv; returns (bin_dir, log_file)."""
+    bin_dir = root / "fake-bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    log = root / "cli-calls.log"
+    log.touch()
+    for cli in clis:
+        shim = bin_dir / cli
+        shim.write_text(f'#!/bin/sh\necho "{cli} $*" >> "{log}"\nexit {exit_code}\n', encoding="utf-8")
+        shim.chmod(0o755)
+    return bin_dir, log
+
+
+def _wizard(root: Path, answers: str) -> Path:
+    path = root / "wizard-answers.txt"
+    path.write_text(answers, encoding="utf-8")
+    return path
+
+
 class TestBootstrapE2E(unittest.TestCase):
     def test_bootstrap_copies_are_byte_identical_and_valid_bash(self) -> None:
         self.assertEqual(
@@ -56,7 +141,7 @@ class TestBootstrapE2E(unittest.TestCase):
 
         help_res = _run(["bash", str(BOOTSTRAP_ROOT), "--help"], REPO_ROOT)
         self.assertEqual(help_res.returncode, 0)
-        for token in ("--with-live-gate", "--with-eval-integrity", "--tools=", "--update", "--dry-run", "--interactive"):
+        for token in ("--with-live-gate", "--with-eval-integrity", "--tools=", "--update", "--dry-run", "--interactive", "--install-plugins=", "--yes"):
             self.assertIn(token, help_res.stdout)
 
     def test_default_python_scaffold_installs_tidy_layout_and_passes_verify_and_eval(
@@ -76,7 +161,7 @@ class TestBootstrapE2E(unittest.TestCase):
             )
             self.assertEqual(
                 visible_root_files,
-                ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "Makefile", "README.md"],
+                ["AGENTS.md", "CLAUDE.md", "Makefile", "README.md"],
             )
             self.assertFalse(
                 (target / "scripts").exists(),
@@ -90,16 +175,18 @@ class TestBootstrapE2E(unittest.TestCase):
                 ".sdlc/bands.yaml",
                 ".sdlc/manifest.json",
                 ".claude/settings.json",
-                ".claude/agents/verifier.md",
-                ".claude/commands/drift-report.md",
-                ".gemini/hooks.json",
-                ".gemini/agents/auditor.md",
-                ".gemini/skills/tdd/SKILL.md",
-                ".gemini/skills/tdd/mocking.md",
-                ".gemini/skills/tdd/tests.md",
-                ".gemini/skills/drift-report/SKILL.md",
+                ".agents/hooks.json",
+                ".agents/agents/product-owner.md",
+                ".agents/agents/architect.md",
+                ".agents/agents/engineer.md",
+                ".agents/agents/verifier.md",
                 ".agents/skills/tdd/SKILL.md",
+                ".agents/skills/tdd/mocking.md",
+                ".agents/skills/tdd/tests.md",
                 ".agents/skills/drift-report/SKILL.md",
+                ".agents/skills/plan-author/SKILL.md",
+                ".agents/skills/pr-review/SKILL.md",
+                ".sdlc/scripts/agent_surfaces.py",
                 ".sdlc/scripts/agent_guard.py",
                 ".sdlc/scripts/check_docs_chain.py",
                 ".sdlc/scripts/generate_docs_index.py",
@@ -126,12 +213,40 @@ class TestBootstrapE2E(unittest.TestCase):
                 self.assertTrue((target / rel).is_file(), f"Missing default tidy file: {rel}")
 
             # Optional harnesses (DSH, Codex, Cursor, Copilot) & Tier 3 must NOT exist by default
+            # Claude Code reaches canonical skills/subagents through committed symlinks
+            self.assertEqual(os.readlink(target / ".claude" / "skills"), "../.agents/skills")
+            self.assertEqual(os.readlink(target / ".claude" / "agents"), "../.agents/agents")
+            tracked_links = _run(["git", "ls-files", "-s", ".claude/skills", ".claude/agents"], target)
+            self.assertEqual(tracked_links.stdout.count("120000"), 2, tracked_links.stdout)
+            agents_md = (target / "AGENTS.md").read_text(encoding="utf-8")
+            for heading in ("## SDLC Trigger Matrix", "## Tool Support Matrix", "## Companion Plugin Overlay"):
+                self.assertIn(heading, agents_md)
+            self.assertEqual((target / "CLAUDE.md").read_text(encoding="utf-8").splitlines()[0], "@AGENTS.md")
+            surfaces = _run(["python3", ".sdlc/scripts/agent_surfaces.py", "check"], target)
+            self.assertEqual(surfaces.returncode, 0, surfaces.stdout + surfaces.stderr)
+
+            # Antigravity runs hooks with cwd = .agents/: the generated command must work from there
+            hooks_cfg = json.loads((target / ".agents" / "hooks.json").read_text(encoding="utf-8"))
+            hook_cmd = hooks_cfg["sdlc-safety-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+            agy_payload = json.dumps(
+                {"toolCall": {"name": "write_file", "args": {"Path": str(target / "src" / "x.py"), "Content": "x = 1\n"}}}
+            )
+            agy_res = _run(["sh", "-c", hook_cmd], target / ".agents", stdin_text=agy_payload)
+            self.assertEqual(agy_res.returncode, 0, agy_res.stdout + agy_res.stderr)
+            self.assertEqual(json.loads(agy_res.stdout).get("decision"), "deny", agy_res.stdout)
+
             for absent_rel in (
                 "DSH.md",
+                "GEMINI.md",
+                ".gemini",
                 "CODEX.md",
                 ".cursorrules",
                 ".cursor",
                 ".github/copilot-instructions.md",
+                ".claude/commands",
+                ".codex",
+                ".github/agents",
+                "hooks.json",
                 "REVIEW.md",
                 "sdlc-guard.json",
                 ".sdlc/scripts/verify_live_receipt.py",
@@ -189,7 +304,7 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertNotIn("\u2014", plan_tpl)
 
             adv_skill = (
-                target / ".gemini" / "skills" / "adversarial-review" / "SKILL.md"
+                target / ".agents" / "skills" / "adversarial-review" / "SKILL.md"
             ).read_text(encoding="utf-8")
             for token in ("max 2", "Claim-Minimality", "Churn Halt"):
                 self.assertIn(token, adv_skill)
@@ -230,6 +345,9 @@ class TestBootstrapE2E(unittest.TestCase):
             gitignore = (target / ".gitignore").read_text(encoding="utf-8")
             self.assertIn(".claude/*", gitignore)
             self.assertIn("!.claude/settings.json", gitignore)
+            self.assertIn("!.claude/skills\n", gitignore)
+            self.assertIn("!.claude/agents\n", gitignore)
+            self.assertIn(".superpowers/", gitignore)
             self.assertIn(".playwright-mcp/", gitignore)
             self.assertIn(".sdlc/.backup/", gitignore)
 
@@ -299,11 +417,12 @@ class TestBootstrapE2E(unittest.TestCase):
                 Path(tmpdir),
             )
             self.assertEqual(res_sub.returncode, 0, res_sub.stdout + res_sub.stderr)
-            self.assertTrue((subset / "CODEX.md").is_file())
-            self.assertTrue((subset / ".cursorrules").is_file())
-            self.assertTrue((subset / ".cursor" / "rules" / "sdlc.mdc").is_file())
-            self.assertFalse((subset / "DSH.md").exists())
-            self.assertFalse((subset / ".github" / "copilot-instructions.md").exists())
+            for name in ("product-owner", "architect", "engineer", "verifier"):
+                self.assertTrue((subset / ".codex" / "agents" / f"{name}.toml").is_file())
+            # Cursor reads AGENTS.md, .agents/skills, and .claude/agents natively: no extra files
+            for absent in ("CODEX.md", ".cursorrules", ".cursor", "DSH.md", ".github/agents"):
+                self.assertFalse((subset / absent).exists(), absent)
+            self.assertIn("load natively", res_sub.stdout)
             self.assertEqual(_run(["make", "verify"], subset).returncode, 0)
 
             all_tools = Path(tmpdir) / "all-tools-app"
@@ -312,8 +431,12 @@ class TestBootstrapE2E(unittest.TestCase):
                 Path(tmpdir),
             )
             self.assertEqual(res_all.returncode, 0, res_all.stdout + res_all.stderr)
-            for rel in ("DSH.md", "CODEX.md", ".cursorrules", ".cursor/rules/sdlc.mdc", ".github/copilot-instructions.md"):
-                self.assertTrue((all_tools / rel).exists(), f"Missing directive for --tools=all: {rel}")
+            for rel in ("DSH.md", ".codex/agents/verifier.toml", ".github/agents/verifier.agent.md"):
+                self.assertTrue((all_tools / rel).exists(), f"Missing surface for --tools=all: {rel}")
+            self.assertIn('sandbox_mode = "read-only"', (all_tools / ".codex/agents/verifier.toml").read_text(encoding="utf-8"))
+            for absent in ("CODEX.md", ".cursorrules", ".cursor", ".github/copilot-instructions.md"):
+                self.assertFalse((all_tools / absent).exists(), absent)
+            self.assertIn("AGENTS.md", (all_tools / "DSH.md").read_text(encoding="utf-8"))
             self.assertEqual(_run(["make", "verify"], all_tools).returncode, 0)
 
     def test_default_typescript_scaffold_passes_verify_and_eval(self) -> None:
@@ -504,7 +627,7 @@ class TestBootstrapE2E(unittest.TestCase):
                 json.dumps({"code_prefixes": ["src/"], "require_plan_before_code": True, "require_design_confirm": True}, indent=2) + "\n",
                 encoding="utf-8",
             )
-            for fname in ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "Makefile", "README.md", ".claude/settings.json", ".gemini/hooks.json", "docs/FEATURE-MAP.md"):
+            for fname in ("AGENTS.md", "CLAUDE.md", "Makefile", "README.md", ".claude/settings.json", ".agents/hooks.json", "docs/FEATURE-MAP.md"):
                 p = legacy / fname
                 p.write_text(
                     p.read_text(encoding="utf-8")
@@ -559,6 +682,301 @@ class TestBootstrapE2E(unittest.TestCase):
             eval_after = _run(["make", "eval"], legacy)
             self.assertEqual(eval_after.returncode, 0, eval_after.stdout + eval_after.stderr)
 
+
+    def test_update_migrates_pristine_legacy_agent_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "legacy-agents"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            _make_legacy_agent_layout(target, customize=False)
+
+            dry = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--dry-run"], Path(tmpdir))
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertIn("Legacy agent-surface migration:", dry.stdout)
+            self.assertIn(
+                "[MIGRATE] .gemini/skills/team-style/SKILL.md -> .agents/skills/team-style/SKILL.md",
+                dry.stdout,
+            )
+            self.assertIn("[REMOVE] GEMINI.md (retired surface)", dry.stdout)
+            self.assertTrue((target / "GEMINI.md").is_file())
+            self.assertTrue((target / ".gemini").is_dir())
+            self.assertFalse((target / ".sdlc" / ".backup").exists())
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            for gone in ("GEMINI.md", "CODEX.md", ".gemini", ".claude/commands"):
+                self.assertFalse((target / gone).exists(), f"{gone} should be migrated away")
+            self.assertTrue((target / ".agents" / "skills" / "team-style" / "SKILL.md").is_file())
+            self.assertFalse((target / ".agents" / "skills").is_symlink())
+            self.assertTrue((target / ".agents" / "hooks.json").is_file())
+            self.assertEqual(os.readlink(target / ".claude" / "skills"), "../.agents/skills")
+            self.assertEqual(os.readlink(target / ".claude" / "agents"), "../.agents/agents")
+            self.assertIn("## SDLC Trigger Matrix", (target / "AGENTS.md").read_text(encoding="utf-8"))
+
+            backup = next((target / ".sdlc" / ".backup").iterdir())
+            self.assertTrue((backup / "GEMINI.md").is_file())
+            self.assertEqual((backup / "AGENTS.md").read_text(encoding="utf-8"), OLD_AGENTS_MD)
+            self.assertTrue((backup / ".gemini" / "skills" / "team-style" / "SKILL.md").is_file())
+
+            # Migrated custom skills must be mapped to an SDLC stage before the check passes
+            self.assertIn(
+                "[MANUAL MIGRATION] .agents/skills/team-style: map it to a stage in the AGENTS.md SDLC Trigger Matrix",
+                upd.stdout,
+            )
+            self.assertIn("skill `team-style` is not mapped", upd.stdout)
+            agents_path = target / "AGENTS.md"
+            agents_path.write_text(
+                agents_path.read_text(encoding="utf-8").replace(
+                    "| `intent-capture` | `product-owner` |", "| `intent-capture`; `team-style` | `product-owner` |", 1
+                ),
+                encoding="utf-8",
+            )
+            surfaces = _run(["python3", ".sdlc/scripts/agent_surfaces.py", "check"], target)
+            self.assertEqual(surfaces.returncode, 0, surfaces.stdout)
+            verify = _run(["make", "verify"], target)
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+
+    def test_update_keeps_customized_legacy_content_until_force(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "legacy-custom"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            _make_legacy_agent_layout(target, customize=True)
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertIn("[MANUAL MIGRATION] GEMINI.md: merge GEMINI.md into AGENTS.md, then delete it", upd.stdout)
+            self.assertIn("[MANUAL MIGRATION] .claude/commands/deploy.md", upd.stdout)
+            self.assertIn("[MANUAL MIGRATION] .agents/agents/reviewer-bot.md: add front matter", upd.stdout)
+            self.assertEqual((target / "GEMINI.md").read_text(encoding="utf-8"), "# Team rules\nAlways use tabs.\n")
+            self.assertTrue((target / ".claude" / "commands" / "deploy.md").is_file())
+            self.assertFalse((target / ".claude" / "commands" / "verify.md").exists())
+            self.assertTrue((target / ".agents" / "agents" / "reviewer-bot.md").is_file())
+            check = _run(["python3", ".sdlc/scripts/agent_surfaces.py", "check"], target)
+            self.assertEqual(check.returncode, 1)
+            self.assertIn("GEMINI.md", check.stdout)
+
+            frc = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--force"], Path(tmpdir))
+            self.assertEqual(frc.returncode, 0, frc.stdout + frc.stderr)
+            self.assertFalse((target / "GEMINI.md").exists())
+            self.assertFalse((target / ".claude" / "commands").exists())
+            backups = sorted((target / ".sdlc" / ".backup").iterdir())
+            self.assertTrue(any((b / "GEMINI.md").is_file() for b in backups))
+            self.assertTrue(any((b / ".claude" / "commands" / "deploy.md").is_file() for b in backups))
+
+    def test_install_plugins_rejects_unknown_value_before_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "never-created"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--install-plugins=foo"], Path(tmpdir))
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("egm, superpowers, modern-web-guidance, chrome-devtools, all", res.stdout + res.stderr)
+            self.assertFalse(target.exists())
+
+    def test_companion_plugins_listed_and_not_installed_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bin_dir, log = _shim_bin(Path(tmpdir), ("agy", "claude", "codex", "copilot"))
+            target = Path(tmpdir) / "web-app"
+            res = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=typescript"],
+                Path(tmpdir),
+                env_extra={"SDLC_PLUGIN_PATH": str(bin_dir)},
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(log.read_text(encoding="utf-8"), "", "no plugin command may run without --install-plugins")
+            readme = (target / "README.md").read_text(encoding="utf-8")
+            for text in (readme, res.stdout):
+                for token in (
+                    "agy plugin install https://github.com/obra/superpowers",
+                    "claude plugin install modern-web-guidance@googlechrome",
+                    "codex plugin add chrome-devtools-mcp@chrome-devtools-plugins",
+                    "google/elephant-goldfish-model",
+                    "SUPERPOWERS_DISABLE_TELEMETRY=1",
+                ):
+                    self.assertIn(token, text)
+                self.assertEqual(text.count("Recommended for this stack"), 2)
+            self.assertNotIn("@COMPANION_PLUGINS@", readme)
+            registry = (target / "docs" / "references" / "companion-plugins.md").read_text(encoding="utf-8")
+            for token in ("v7.0.2", "v1.0.3", "chrome-devtools-mcp-v1.15.0", "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS"):
+                self.assertIn(token, registry)
+
+    def test_install_plugins_runs_only_clis_on_path_and_never_fails_bootstrap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bin_dir, log = _shim_bin(Path(tmpdir), ("claude",))
+            target = Path(tmpdir) / "plug-app"
+            res = _run(
+                [
+                    "bash",
+                    str(BOOTSTRAP_ROOT),
+                    str(target),
+                    "--stack=python",
+                    "--install-plugins=superpowers,modern-web-guidance,chrome-devtools",
+                ],
+                Path(tmpdir),
+                env_extra={"SDLC_PLUGIN_PATH": str(bin_dir)},
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            calls = log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                calls,
+                [
+                    "claude plugin marketplace add obra/superpowers-marketplace",
+                    "claude plugin install superpowers@superpowers-marketplace",
+                    "claude plugin marketplace add GoogleChrome/modern-web-guidance",
+                    "claude plugin install modern-web-guidance@googlechrome",
+                    "claude plugin marketplace add ChromeDevTools/chrome-devtools-mcp",
+                    "claude plugin install chrome-devtools-mcp@chrome-devtools-plugins",
+                ],
+            )
+            for token in (
+                "skipped: agy not found",
+                "skipped: codex not found",
+                "skipped: copilot not found",
+                "/add-plugin superpowers",
+                "Agent Marketplace: Chrome DevTools",
+                "user agent profile",
+            ):
+                self.assertIn(token, res.stdout)
+
+            failing_bin, _ = _shim_bin(Path(tmpdir) / "fail", ("claude",), exit_code=1)
+            target2 = Path(tmpdir) / "plug-fail"
+            res2 = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target2), "--stack=python", "--install-plugins=egm"],
+                Path(tmpdir),
+                env_extra={"SDLC_PLUGIN_PATH": str(failing_bin)},
+            )
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            self.assertIn("failed", res2.stdout)
+
+    def test_wizard_enter_accepts_defaults_and_prints_equivalent_command(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "wiz-default"
+            res = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python"],
+                Path(tmpdir),
+                env_extra={"SDLC_PROMPT_INPUT": str(_wizard(Path(tmpdir), "\n"))},
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("Proceed? [Y/n] or a number to change it (c = change all)", res.stdout)
+            self.assertIn("Equivalent command (no prompts):", res.stdout)
+            self.assertIn("--stack=python --yes", res.stdout)
+            self.assertTrue((target / "AGENTS.md").is_file())
+
+    def test_wizard_number_changes_one_row_and_rejects_invalid_numbers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bin_dir, log = _shim_bin(Path(tmpdir), ())
+            target = Path(tmpdir) / "wiz-number"
+            answers = "9\n4\nn\ny\nn\nn\n\n"
+            res = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target)],
+                Path(tmpdir),
+                env_extra={
+                    "SDLC_PROMPT_INPUT": str(_wizard(Path(tmpdir), answers)),
+                    "SDLC_PLUGIN_PATH": str(bin_dir),
+                },
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("⚠ Choose one of:", res.stdout)
+            self.assertIn("changed", res.stdout)
+            self.assertIn("--install-plugins=superpowers --yes", res.stdout)
+            self.assertNotIn("Stack (python|", res.stdout)
+            self.assertIn("skipped: claude not found", res.stdout)
+
+    def test_wizard_change_all_walks_rows_and_reprompts_invalid_answers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "wiz-all"
+            answers = "\n".join(
+                [
+                    "c",
+                    "Billing Service",  # name
+                    "",  # stack
+                    "y", "", "", "maybe", "n",  # tools: codex, dsh, cursor, copilot (invalid then n)
+                    "", "", "", "",  # plugins
+                    "", "",  # live, eval
+                    "",  # git
+                    "",  # accept
+                ]
+            ) + "\n"
+            res = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target)],
+                Path(tmpdir),
+                env_extra={"SDLC_PROMPT_INPUT": str(_wizard(Path(tmpdir), answers))},
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("⚠ Please answer y or n.", res.stdout)
+            self.assertIn("# Billing Service", (target / "README.md").read_text(encoding="utf-8"))
+            self.assertTrue((target / ".codex" / "agents" / "verifier.toml").is_file())
+            self.assertIn("--name='Billing Service'", res.stdout)
+            self.assertIn("--tools=codex", res.stdout)
+
+    def test_wizard_flags_fix_rows_and_noninteractive_paths_skip_prompts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "wiz-flags"
+            answers = "c\n\n\n\n\n\n\n\n\n\n"
+            res = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--tools=codex"],
+                Path(tmpdir),
+                env_extra={"SDLC_PROMPT_INPUT": str(_wizard(Path(tmpdir), answers))},
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertNotIn("Stack (python|", res.stdout)
+            self.assertNotIn("Extra agent tools (Antigravity", res.stdout)
+            self.assertRegex(res.stdout, r"Stack\s+python\s+flag")
+
+            for extra_args, env_extra in ((["--yes"], {}), ([], {"CI": "1"})):
+                target_ni = Path(tmpdir) / f"wiz-ni-{len(extra_args)}"
+                res_ni = _run(
+                    ["bash", str(BOOTSTRAP_ROOT), str(target_ni), "--stack=python", *extra_args],
+                    Path(tmpdir),
+                    env_extra={"SDLC_PROMPT_INPUT": str(_wizard(Path(tmpdir), "n\n")), **env_extra},
+                )
+                self.assertEqual(res_ni.returncode, 0, res_ni.stdout + res_ni.stderr)
+                self.assertIn("Non-interactive: using defaults", res_ni.stdout)
+                self.assertNotIn("Proceed? [Y/n]", res_ni.stdout)
+                self.assertTrue((target_ni / "AGENTS.md").is_file())
+
+    def test_wizard_abort_writes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "wiz-abort"
+            res = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python"],
+                Path(tmpdir),
+                env_extra={"SDLC_PROMPT_INPUT": str(_wizard(Path(tmpdir), "n\n"))},
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("Aborted. No files were written.", res.stdout)
+            self.assertFalse(target.exists())
+
+    def test_wizard_update_shows_detected_state_and_migration_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "wiz-update"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            _make_legacy_agent_layout(target, customize=False)
+            upd = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--dry-run"],
+                Path(tmpdir),
+                env_extra={"SDLC_PROMPT_INPUT": str(_wizard(Path(tmpdir), "\n"))},
+            )
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertIn("Old Gemini-era files", upd.stdout)
+            self.assertRegex(upd.stdout, r"\d+ migrate · \d+ remove · \d+ rewrite · \d+ manual merge")
+            self.assertRegex(upd.stdout, r"Modified managed files\s+skip\s+default")
+            self.assertRegex(upd.stdout, r"Extra agent tools\s+none\s+detected")
+            self.assertRegex(upd.stdout, r"Companion plugins \(install now\)\s+none\s+default")
+
+    def test_update_survives_non_utf8_living_doc_and_no_tty_skips_wizard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "bad-bytes"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            # No CI, no --yes, no SDLC_PROMPT_INPUT, and no controlling terminal: wizard must not prompt
+            self.assertIn("Non-interactive: using defaults", res.stdout)
+            self.assertNotIn("Proceed? [Y/n]", res.stdout)
+            lessons = target / "docs" / "references" / "lessons.md"
+            lessons.write_bytes(lessons.read_bytes() + b"\xff\xfe not utf-8\n")
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--dry-run"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertIn("Update Summary:", upd.stdout)
 
 if __name__ == "__main__":
     unittest.main()

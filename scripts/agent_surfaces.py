@@ -88,6 +88,7 @@ COPILOT_TOOL_MAP = {
 
 MATRIX_HEADING = "## SDLC Trigger Matrix"
 _BACKTICK = re.compile(r"`([^`]+)`")
+_GUARD_PATH = re.compile(r"([^\s\"']*agent_guard\.py)")
 
 
 # ---------------------------------------------------------------------------
@@ -416,6 +417,53 @@ def _check_wiring(root: pathlib.Path) -> list[str]:
             continue
         if "agent_guard.py" not in text:
             out.append(f"rule 6: `{rel}` does not invoke agent_guard.py")
+            continue
+        out += _check_hook_paths(root, rel, json.loads(text))
+    return out
+
+
+def _hook_commands(node: object) -> list[str]:
+    if isinstance(node, dict):
+        found = [node["command"]] if isinstance(node.get("command"), str) else []
+        for value in node.values():
+            found += _hook_commands(value)
+        return found
+    if isinstance(node, list):
+        return [cmd for item in node for cmd in _hook_commands(item)]
+    return []
+
+
+def _check_hook_paths(root: pathlib.Path, rel: str, config: object) -> list[str]:
+    """Hook script paths must resolve from the directory each harness runs hooks in.
+
+    Antigravity runs `.agents/hooks.json` commands with cwd = `.agents/`; Claude Code runs
+    `.claude/settings.json` commands from the project root and expands `$CLAUDE_PROJECT_DIR`.
+    """
+    out: list[str] = []
+    hook_cwd = root / ".agents" if rel == ".agents/hooks.json" else root
+    for command in _hook_commands(config):
+        match = _GUARD_PATH.search(command)
+        if not match:
+            continue
+        raw = (
+            match.group(1).replace("$CLAUDE_PROJECT_DIR/", "").replace("${CLAUDE_PROJECT_DIR}/", "")
+        )
+        is_project_relative = raw != match.group(1)
+        base = root if is_project_relative else hook_cwd
+        if (base / raw).resolve().is_file():
+            continue
+        hint = ""
+        for candidate in (
+            root / "scripts" / "agent_guard.py",
+            root / ".sdlc" / "scripts" / "agent_guard.py",
+        ):
+            if candidate.is_file():
+                hint = f"; from {hook_cwd.relative_to(root).as_posix() or '.'}/ use {os.path.relpath(candidate, hook_cwd)}"
+                break
+        out.append(
+            f"rule 6: `{rel}` runs `{match.group(1)}`, which does not exist relative to the hook "
+            f"working directory{hint}"
+        )
     return out
 
 

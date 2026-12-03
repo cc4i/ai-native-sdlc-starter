@@ -63,8 +63,9 @@ def _valid_repo(root: Path) -> None:
     _write(
         root / ".agents" / "hooks.json",
         '{"sdlc-safety-guard": {"PreToolUse": [{"matcher": "run_command", "hooks": '
-        '[{"type": "command", "command": "python3 ./scripts/agent_guard.py"}]}]}}\n',
+        '[{"type": "command", "command": "python3 ../scripts/agent_guard.py"}]}]}}\n',
     )
+    _write(root / "scripts" / "agent_guard.py", "print('{}')\n")
     _skill(root, "alpha")
     _skill(root, "beta")
     _agent(root, "reader", "Read, Grep, Glob, Bash", "true", body="Never edit.\nRun `make verify`.")
@@ -314,6 +315,33 @@ class TestRule6Wiring(AgentSurfacesTestCase):
     def test_invalid_json_hooks(self) -> None:
         _write(self.root / ".agents" / "hooks.json", "{not json agent_guard.py\n")
         self.assertViolation(".agents/hooks.json")
+
+    def test_hook_script_paths_must_resolve_from_hook_working_directory(self) -> None:
+        """Antigravity runs hooks with cwd = .agents/; Claude Code expands $CLAUDE_PROJECT_DIR."""
+        _write(self.root / "scripts" / "agent_guard.py", "print('{}')\n")
+        _write(
+            self.root / ".agents" / "hooks.json",
+            '{"g": {"PreToolUse": [{"matcher": "run_command", "hooks": '
+            '[{"command": "python3 ./scripts/agent_guard.py"}]}]}}\n',
+        )
+        self.assertViolation("../scripts/agent_guard.py")
+        _write(
+            self.root / ".agents" / "hooks.json",
+            '{"g": {"PreToolUse": [{"matcher": "run_command", "hooks": '
+            '[{"command": "python3 ../scripts/agent_guard.py"}]}]}}\n',
+        )
+        _write(
+            self.root / ".claude" / "settings.json",
+            '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", '
+            '"command": "python3 \\"$CLAUDE_PROJECT_DIR/scripts/agent_guard.py\\""}]}]}}\n',
+        )
+        self.assertEqual(check(self.root), [])
+        _write(
+            self.root / ".claude" / "settings.json",
+            '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", '
+            '"command": "python3 \\"$CLAUDE_PROJECT_DIR/missing/agent_guard.py\\""}]}]}}\n',
+        )
+        self.assertViolation(".claude/settings.json")
 
 
 class TestRule7Matrix(AgentSurfacesTestCase):

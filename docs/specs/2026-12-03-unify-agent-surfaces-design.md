@@ -264,7 +264,7 @@ Then it prints `Aborted. No files were written.` and exits 0 without writing any
 ```gherkin
 Given a legacy repository with `.gemini/`, `CODEX.md`, and one user-modified managed skill
 When `update-sdlc.sh` runs in a terminal
-Then the table shows detected tools (`codex` from legacy `CODEX.md`), the conflict mode default `skip modified files`, the companion plugins default `none`, and a migration summary (`N to migrate, M to remove, K need manual merge`)
+Then the table shows detected tools (`codex` from legacy `CODEX.md`), the conflict mode default `skip modified files`, the companion plugins default `none`, and a migration summary (`N migrate · M remove · R rewrite · K manual merge`)
 And pressing Enter applies the §3.9 default actions
 ```
 
@@ -366,7 +366,7 @@ sequenceDiagram
 | `DSH.md` | Rules adapter | Hand-edited, thin, optional (`--tools=dsh`) | Points to `AGENTS.md`; DSH-only notes. |
 | `.agents/skills/<name>/SKILL.md` | Skills (canonical) | Hand-edited | Real directory. Front matter `name` == directory name, non-empty `description`. |
 | `.agents/agents/<name>.md` | Subagents (canonical) | Hand-edited | Front matter: `name`, `description`, `tools` (Claude tool names), `readonly` (bool). Body = system prompt. |
-| `.agents/hooks.json` | Hook (Antigravity) | Hand-edited | `sdlc-safety-guard` PreToolUse + Stop → `agent_guard.py`. Content moved from `.gemini/hooks.json`; bootstrap keeps the `./@SDLC_SCRIPTS_REL@/agent_guard.py` token so tidy (`.sdlc/scripts`) and legacy (`scripts`) layouts both resolve. |
+| `.agents/hooks.json` | Hook (Antigravity) | Hand-edited | `sdlc-safety-guard` PreToolUse + Stop → `agent_guard.py`. Content moved from `.gemini/hooks.json`. Implementation amendment: Antigravity runs hook commands with cwd = the folder holding `hooks.json`, so the command is `python3 ../scripts/agent_guard.py` (bootstrap: `../@SDLC_SCRIPTS_REL@/agent_guard.py`); `agent_surfaces.py check` rule 6 now verifies hook script paths resolve from each harness's hook working directory. |
 | `.claude/settings.json` | Hook (Claude Code) | Hand-edited | Unchanged. |
 | `.claude/skills` | Symlink → `../.agents/skills` | Generated, git-tracked | `.gitignore` whitelists `!.claude/skills` and `!.claude/agents` without trailing slash (a trailing slash matches directories only, so a symlink stays ignored). |
 | `.claude/agents` | Symlink → `../.agents/agents` | Generated, git-tracked | Replaces the physical `.claude/agents/verifier.md`. |
@@ -457,7 +457,14 @@ sequenceDiagram
   | `.gemini/agents/{product-owner,architect,engineer}.md`, `.gemini/agents/auditor.md`, `.claude/agents/verifier.md` (managed) | Backup, remove (replaced by catalog) | Same |
   | User-authored `.gemini/agents/<x>.md` or physical `.claude/agents/<x>.md` | Move to `.agents/agents/<x>.md`; warn if front matter is missing (`check` rule 4 fails until fixed) | Same |
 
-  After migration: remove empty legacy directories, create `.claude/skills` and `.claude/agents` symlinks, run `agent_surfaces.py sync`, then `check`, and print the check result.
+  | Untouched user-owned entry files (`AGENTS.md`, `CLAUDE.md`, `DSH.md`, `README.md`, `Makefile`, `.gitignore`; sha equals manifest baseline) | Backup, replace with the new upstream version (implementation amendment: without this, `make verify` fails right after update because the old `AGENTS.md` lacks the matrix and the old `.gitignore` ignores the symlinks) | Same |
+  | Same files, customized | Keep; save the upstream version to `.sdlc/.backup/<ts>/upstream/<file>` and print a merge advisory | Same (user-owned files are never overwritten) |
+  | Bootstrap-authored legacy sentences inside living docs (`docs/references/lessons.md`, `docs/FEATURE-MAP.md`) | Backup, rewrite only the exact known sentences | Same |
+  | Migrated custom skill or subagent | Print `MANUAL MIGRATION: map it to a stage in the AGENTS.md SDLC Trigger Matrix` (rule 7 fails until mapped) | Same |
+
+  Manifest baseline amendment: a skipped user-owned file keeps its previous upstream sha in `.sdlc/manifest.json` (never the customized on-disk sha), so a customized file is never mistaken for an untouched one on a later run.
+
+  After migration: remove empty legacy directories, create `.claude/skills` and `.claude/agents` symlinks, run `agent_surfaces.py sync`, write the manifest, then run `check` and print the result.
 
 ### 3.10 Companion Plugins Contract
 
@@ -523,7 +530,7 @@ All companions stay optional: `make verify`, `make eval`, git hooks, and CI neve
 | Eval integrity lock | no | current value | `y/N` |
 | Initialize git | yes (no if already a repo) | not asked | `Y/n` |
 | Modified managed files | — | `skip` | `skip`, `ask` (= `--interactive`), `overwrite` (= `--force`, backup first) |
-| Legacy surfaces (§3.9) | — | summary line `N migrate, M remove, K manual` | not asked; follows the conflict mode above |
+| Legacy surfaces (§3.9) | — | summary line `N migrate · M remove · R rewrite · K manual merge` | not asked; follows the conflict mode above |
 
 **Prompt**: rows are numbered `1..N` (rows fixed by a flag show their number dimmed and are not selectable). Prompt text: `Proceed? [Y/n] or a number to change it (c = change all)`.
 - Enter or `y`: proceed.
@@ -534,7 +541,7 @@ All companions stay optional: `make verify`, `make eval`, git hooks, and CI neve
 
 **Reproducibility**: before writing, print the equivalent non-interactive command line with every non-default option as a flag plus `--yes`.
 
-**Flags**: new `--yes`/`-y`; `update-sdlc.sh` forwards `--yes` and `--install-plugins=*`. Existing `--interactive` keeps its meaning (per-file conflict prompts) and pre-answers the "Modified managed files" row as `ask`.
+**Flags**: new `--yes`/`-y`; `update-sdlc.sh` forwards `--yes` and `--install-plugins=*`. Test seam for installs: `SDLC_PLUGIN_PATH=<dir>` restricts agent-CLI lookup to that directory (prepended when executing) so tests never reach real `agy`/`claude`/`codex`/`copilot` binaries. Existing `--interactive` keeps its meaning (per-file conflict prompts) and pre-answers the "Modified managed files" row as `ask`.
 
 **Out of scope**: arrow-key or checkbox TUI; the wizard uses plain line prompts so it works in any POSIX terminal.
 

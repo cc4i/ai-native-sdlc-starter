@@ -216,6 +216,13 @@ cd /path/to/my-new-project
 make verify && make eval
 ```
 
+**Setup wizard**: in a terminal, `bootstrap.sh` (and `make update-sdlc`) first shows every option in a numbered table with its default and source (`default`, `detected`, `flag`). Press **Enter** to accept all, type a **row number** to change just that setting, **`c`** to walk every setting, or **`n`** to abort without writing anything. It then prints the equivalent one-line command with `--yes`. Runs with `--yes`/`-y`, `CI` set, or no terminal skip the prompts and use the defaults.
+
+```bash
+# Accept defaults without prompts and install companion plugins for agent CLIs found on PATH:
+curl -fsSL https://raw.githubusercontent.com/cc4i/ai-native-sdlc-starter/main/bootstrap.sh | bash -s -- /path/to/my-web-app --stack=typescript --tools=codex,copilot --install-plugins=superpowers,modern-web-guidance,chrome-devtools --yes
+```
+
 ### Option B: Cloning this Template
 ```bash
 git clone https://github.com/cc4i/ai-native-sdlc-starter.git my-new-project

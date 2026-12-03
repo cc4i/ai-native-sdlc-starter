@@ -9,7 +9,7 @@ Use this skill when a branch is ready for a pull request. Invoke it as `/pr-revi
 
 ## 🎯 Process
 1. **Preconditions**: `make verify` and `make eval` pass, and the plan's checkboxes are complete.
-2. **Run the review**: `make review-pr` (or `python3 -m src.cli review-pr --base origin/main`). Passes:
+2. **Run the automated review**: `make review-pr` when the Makefile defines it (this starter's ReviewAgent: `python3 -m src.cli review-pr --base origin/main`); otherwise rely on CI `ai-pr-review.yml`. ReviewAgent passes:
    1. Secret and credential scanning (no hardcoded tokens or keys).
    2. AST security and anti-pattern analysis (`eval`, `exec`, shell injection).
    3. Spec acceptance compliance against Gherkin criteria in `docs/specs/`.
