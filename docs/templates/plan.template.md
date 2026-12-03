@@ -7,10 +7,9 @@ parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
 
 # Plan: [Implementation Task / Milestone Name]
 
-**Linked Spec**: [`specs/NNN-title.md`](../../specs)  
+**Linked Spec**: [`[YYYY-MM-DD]-[feature-slug]-design.md`](../specs/[YYYY-MM-DD]-[feature-slug]-design.md)  
 **Author**: [Architect / Engineer / Agent]  
 **Date**: [YYYY-MM-DD]  
-**Status**: [Draft | In Progress | Completed]  
 
 ---
 
@@ -51,7 +50,10 @@ parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
 ### Execution Group 3: Documentation, Evals & Cleanup
 - [ ] **Step 3.1**: Update OpenAPI documentation / schema definitions.
 - [ ] **Step 3.2**: Add regression eval test case to `evals/eval-config.json`.
-- [ ] **Step 3.3**: Run `make verify` and prepare PR review artifact.
+- [ ] **Step 3.3**: Update `docs/FEATURE-MAP.md` when public commands, endpoints, or entry points change (skip if the project has no feature map).
+- [ ] **Step 3.4**: Run `make verify` and prepare the PR review artifact.
+
+*After the final checkbox, set the front matter to `status: shipped` and add `shipped: <sha>` (the implementation commit) on the feature branch before merging.*
 
 ---
 

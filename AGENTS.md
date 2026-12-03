@@ -6,7 +6,7 @@ This is the single rulebook for every coding agent in this repository: Google An
 
 ## 🎯 Non-Negotiable SDLC Rules
 
-1. **Artifact Chain Before Code**: never write non-trivial code without an approved plan in `docs/plans/`, which traces to an approved spec in `docs/specs/` and an accepted intent in `docs/intent/`. Git hooks and CI block commits that modify code paths without the chain.
+1. **Artifact Chain Before Code**: never write non-trivial code without an approved plan in `docs/plans/`, which traces to an approved spec in `docs/specs/` and an accepted intent in `docs/intent/`. Enforcement covers paths listed in `code_prefixes` of `sdlc-guard.json`: the agent-side guard (Claude Code, Antigravity) blocks edits to them, and the git pre-commit hook and CI block commits to them, unless an `approved` or `in-progress` plan exists and no spec is `draft`.
 2. **Hard Confirm Gates**: new specs and plans start at `status: draft`. Only a human promotes them to `status: approved`. While any spec is `draft`, plans and code edits are blocked.
 3. **Strict Test-Driven Development (TDD)**: new features go failing test → minimum code → refactor → green. Bug fixes start with a reproducing test that fails. **Never gut, skip, or weaken a failing test**; fix the code.
 4. **Single-Command Verification**: run `make verify` before reporting any task complete. Zero failures and zero lint warnings.
@@ -20,12 +20,12 @@ This is the single rulebook for every coding agent in this repository: Google An
 
 | Command | Contract |
 | :--- | :--- |
-| `make verify` | Docs chain, index, directive, agent-surface, boundary, feature-map checks, `ruff`, full test suite. Must exit 0. |
+| `make verify` | Docs chain, index, directive, agent-surface, boundary, and feature-map checks, lint, and the full test suite. Must exit 0. |
 | `make test` | Unit and integration tests. |
 | `make lint` / `make format` | Lint and auto-format. |
 | `make eval` | AI regression evals with integrity lock. |
 | `make new-intent TITLE="..."` | Scaffold a dated intent from the template. |
-| `make review-pr` | Multi-pass ReviewAgent on the branch diff. |
+| `make review-pr` | Deterministic secret and AST scan of the branch diff. `python3 -m src.cli review-pr --spec <spec>` adds spec compliance; `--semantic` or `--provider` (with an API key) adds an LLM review. |
 | `python3 scripts/agent_surfaces.py check` | Fails when skills, subagents, hooks, adapters, or this matrix drift. |
 
 ---
@@ -36,11 +36,11 @@ This is the single rulebook for every coding agent in this repository: Google An
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1. Intent** | New feature, bug, or `bands.yaml` incident | `intent-capture` | `product-owner` | Artifact chain before code | — | Intent accepted by a human |
 | **2a. Spec** | Intent accepted | `spec-architect`; `secure-api-design` if API/auth/data/secrets; `adversarial-review` (spec pass) | `architect` authors; `verifier` reviews | New spec starts `status: draft` | Guard: new spec must be `draft`; any draft spec blocks plans and code edits | Human promotes spec to `status: approved` |
-| **2b. Plan** | Spec approved | `plan-author`; `adversarial-review` (plan pass) | `architect` authors; `verifier` reviews | Zero-Decision plan | Guard: plan needs an approved parent spec; starts `draft` | Human promotes plan to `status: approved` |
-| **3. Build** | Plan approved | `tdd`; `secure-api-design` if touching API/auth | `engineer` | TDD, branch-first, no shortcuts, no secrets | Guard: no code edits without an approved/in-progress plan; no commits or pushes on `main`; no `git add -A`, `commit -a`, `--no-verify`. Git pre-commit: artifact chain + `make verify` | Plan checkboxes complete, tests green |
+| **2b. Plan** | Spec approved | `plan-author`; `adversarial-review` (plan pass) | `architect` authors; `verifier` reviews | Zero-Decision plan | Guard: a plan whose `parent` is not `none` needs that spec `approved`; new plan starts `draft` | Human promotes plan to `status: approved` |
+| **3. Build** | Plan approved | `tdd`; `verifier-loop` after each increment; `secure-api-design` if touching API/auth | `engineer` | TDD, branch-first, no shortcuts, no secrets | Guard: no edits to `code_prefixes` paths without an approved/in-progress plan and zero draft specs; no commits or pushes on `main`; no `git add -A`, `commit -a`, `--no-verify`. Git pre-commit: active plan + zero draft specs for staged code paths, then `make verify` | Plan checkboxes complete, tests green |
 | **4. Test** | Every increment; before claiming done | `verifier-loop` | `verifier` (fresh context) | `make verify` exits 0 | Git pre-commit: `make verify`; git pre-push: `make eval`; CI `ai-evals.yml` | `verifier` verdict `pass` |
-| **5. Deploy** | Branch ready for PR | `pr-review`; `adversarial-review` (diff pass) | `verifier` | `REVIEW.md` severities | CI `ai-pr-review.yml`, `artifact-integrity.yml`; guard blocks `gh pr merge --squash/--rebase` | PR merged with `--merge`; plan `status: shipped` + SHA |
-| **6. Maintain** | Post-merge, refactor, metric anomaly | `drift-report`; `intent-capture` (incident) | `verifier` | — | CI evals; manual `python3 scripts/check-control-bands.py` | Spec amendment or new intent |
+| **5. Deploy** | Branch ready for PR | `pr-review`; `adversarial-review` (diff pass) | `verifier` | `REVIEW.md` severities | CI `ai-pr-review.yml`, `artifact-integrity.yml`; guard blocks `gh pr merge --squash/--rebase/-s/-r` | Plan stamped `status: shipped` + `shipped: <sha>` on the branch, then PR merged with `--merge` |
+| **6. Maintain** | Post-merge, refactor, metric anomaly | `drift-report`; `intent-capture` (incident) | `verifier`; `product-owner` (incident intent) | — | CI evals; manual `python3 scripts/check-control-bands.py` | Spec amendment or new intent |
 
 ---
 
@@ -52,6 +52,8 @@ This is the single rulebook for every coding agent in this repository: Google An
 | Skills | `.claude/skills` (symlink) | `.agents/skills/` | `.agents/skills/` | `.agents/skills/` | `.agents/skills/` | `.agents/skills/` |
 | Subagents | `.claude/agents` (symlink) | spawn a subagent with the body of `.agents/agents/<name>.md` | `.codex/agents/<name>.toml` (generated) | `.claude/agents` (native) | `.github/agents/<name>.agent.md` (generated) | `subagent` tool with `.agents/agents/<name>.md` |
 | Agent-side guard | `.claude/settings.json` | `.agents/hooks.json` | git hooks + CI | git hooks + CI | git hooks + CI | git hooks + CI |
+
+**Enforcement without an agent-side guard**: Codex, Cursor, GitHub Copilot, and DSH have no edit-time guard. They rely on the git pre-commit hook (branch check, active plan and zero draft specs for staged code paths, `make verify`), the pre-push hook (`make eval`), and CI. `--no-verify` skips both hooks, which is why the rules forbid it.
 
 **Where to edit**: only `AGENTS.md`, `.agents/skills/`, `.agents/agents/`, `.agents/hooks.json`, and `.claude/settings.json`. Symlinks and generated adapters are rebuilt with `python3 scripts/agent_surfaces.py sync` (add `--tools codex,copilot` to create adapters). Never hand-edit generated files. Symlinks need `git config core.symlinks true` (default on macOS and Linux).
 
@@ -67,7 +69,7 @@ Companion plugins are optional; `make verify`, `make eval`, git hooks, and CI ne
 | :--- | :--- | :--- | :--- | :--- |
 | 1. Intent | `brainstorming` may run the interview; output goes to `docs/intent/` via `intent-capture` | — | — | `/egm:egm-brainstorm` |
 | 2a. Spec | `brainstorming` design output goes to `docs/specs/YYYY-MM-DD-<slug>-design.md` at `status: draft`, never the plugin's default specs folder | Prefer Baseline web APIs in specs touching web UI | — | `/egm:egm-review` + `/egm:egm-resolve` |
-| 2b. Plan | `writing-plans` output goes to `docs/plans/YYYY-MM-DD-<slug>-plan.md` with the repo plan template at `status: draft`, never the plugin's default plans folder | — | — | `/egm:egm-review` (plan) |
+| 2b. Plan | `writing-plans` output goes to `docs/plans/YYYY-MM-DD-<slug>-plan.md` with the repo plan template at `status: draft`, never the plugin's default plans folder | — | — | `/egm:egm-review` (plan) + `/egm:egm-resolve` |
 | 3. Build | `using-git-worktrees` on a `feat/` branch; `subagent-driven-development` / `executing-plans` under `engineer`; `test-driven-development` follows `tdd`; `systematic-debugging` | Apply its guides when writing HTML, CSS, JS | Debug UI behavior, console, network | — |
 | 4. Test | `verification-before-completion` plus `verifier-loop`; `make verify` stays the gate | — | Live browser checks of changed UI; performance and accessibility traces | — |
 | 5. Deploy | `requesting-code-review` / `receiving-code-review` plus `pr-review`; `finishing-a-development-branch` opens a PR and merges with `--merge` | — | — | — |
@@ -81,7 +83,7 @@ When a plugin skill overlaps a repository skill (`test-driven-development` vs `t
 
 If `.codegraph/` exists or the `codegraph_explore` MCP tool is available:
 1. **Before editing or refactoring**: query `codegraph_explore` for callers, callees, and blast radius instead of manual grepping.
-2. **Stage 2 and Stage 3**: use it to fill "Affected Callers & Blast Radius" in the plan.
+2. **Stage 2b and Stage 3**: record the affected callers and blast radius in `## 1. Scope & Strategy` of the plan.
 3. **Stage 5**: cross-check diffs for breaking signature changes.
 
 See `docs/architecture/SCALING_AND_CODEGRAPH.md`.

@@ -127,7 +127,15 @@ class TestAgentGuard(unittest.TestCase):
         self.assertEqual(evaluate_pre_tool_use(ok_push, repo_root=self.repo)["decision"], "allow")
 
     def test_block_pr_merge_squash_and_rebase_allow_merge_commit(self):
-        for cmd in ("gh pr merge --squash", "gh pr merge 42 --rebase", "gh pr merge --auto --squash"):
+        for cmd in (
+            "gh pr merge --squash",
+            "gh pr merge 42 --rebase",
+            "gh pr merge --auto --squash",
+            "gh pr merge 42 -s",
+            "gh pr merge 42 -r",
+            "gh pr merge 42 -sd",
+            "gh pr merge 42 -ds",
+        ):
             payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
             res = evaluate_pre_tool_use(payload, repo_root=self.repo)
             self.assertEqual(res["decision"], "deny", f"Expected deny for: {cmd}")
@@ -135,11 +143,22 @@ class TestAgentGuard(unittest.TestCase):
         for cmd in (
             "gh pr merge --merge",
             "gh pr merge 42 --merge",
+            "gh pr merge 42 -m",
+            "gh pr merge 42 --auto --merge",
+            "gh pr merge 42 --merge --delete-branch",
             'git commit -m "ban gh pr merge --squash in docs"',
         ):
             payload = {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}
             res = evaluate_pre_tool_use(payload, repo_root=self.repo)
             self.assertEqual(res["decision"], "allow", f"Expected allow for: {cmd}")
+
+    def test_claude_notebook_edit_uses_notebook_path(self):
+        payload = {
+            "tool_name": "NotebookEdit",
+            "tool_input": {"notebook_path": str(self.repo / "src" / "analysis.ipynb"), "new_source": "x = 1"},
+        }
+        res = evaluate_pre_tool_use(payload, repo_root=self.repo)
+        self.assertEqual(res["decision"], "deny", res)
 
     def test_hard_pause_plan_creation_and_code_edit_gates(self):
         plans_dir = self.repo / "docs" / "plans"

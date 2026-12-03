@@ -80,7 +80,8 @@ _GIT_COMMIT_ALL = re.compile(
 _COAUTHOR = re.compile(r"co-authored-by\s*:", re.IGNORECASE)
 _PR_CREATE = re.compile(r"(?:\A|[\n;&|(`])\s*gh\s+pr\s+create\b")
 _PR_MERGE_REWRITE = re.compile(
-    rf"(?:\A|[\n;&|(`])\s*gh\s+pr\s+merge\b[^|;&\n]*?\s(--squash|--rebase)(?={_FLAG_END}|$)"
+    rf"(?:\A|[\n;&|(`])\s*gh\s+pr\s+merge\b[^|;&\n]*?\s"
+    rf"(--squash|--rebase|(?<!-)-[A-Za-z]*[sr][A-Za-z]*)(?={_FLAG_END}|$)"
 )
 _GIT_COMMIT_CMD = re.compile(r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*commit\b")
 _GIT_PUSH_CMD = re.compile(r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*push\b")
@@ -909,7 +910,12 @@ def evaluate_pre_tool_use(
         return check_write(
             path_text, str(args.get("content") or ""), _read_existing(path_text), root, cfg
         )
-    if tool in ("Edit", "NotebookEdit"):
+    if tool == "NotebookEdit":
+        path_text = str(args.get("notebook_path") or args.get("file_path") or "")
+        if not path_text:
+            return {"decision": "allow"}
+        return check_write(path_text, str(args.get("new_source") or ""), "", root, cfg)
+    if tool == "Edit":
         path_text = str(args.get("file_path") or "")
         if not path_text:
             return {"decision": "allow"}

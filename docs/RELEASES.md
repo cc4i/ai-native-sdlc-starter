@@ -45,7 +45,7 @@ We strictly adhere to [Semantic Versioning 2.0.0](https://semver.org/):
 ### Method A: Release via Git Tag (Recommended)
 
 1. **Verify Active Milestones**:
-   - Check [`docs/plans/00-ROADMAP.md`](plans/00-ROADMAP.md). Ensure all milestones under the target release are marked `COMPLETED` with valid shipped commit hashes (`Shipped: <SHA>`).
+   - Check [`docs/plans/00-ROADMAP.md`](plans/00-ROADMAP.md). Ensure all milestones under the target release are marked `COMPLETED` with a valid hash in the Shipped Commit column (matching the plan's `shipped: <sha>` front matter).
 2. **Run Local Verification**:
    ```bash
    make verify && make eval

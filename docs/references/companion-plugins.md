@@ -23,7 +23,7 @@ Every registered optional companion entry specifies:
 - **Status in `project-start`**: **Active companion enabled for SDLC testing** (see Recipe 4 in `docs/references/operational-recipes.md`; still non-blocking and optional for downstream bootstrapped repos without `egm` installed)
 - **SDLC Stage Mapping**:
   - **Stage 1 (Intent Capture)**: `/egm:egm-brainstorm` for structured multi-perspective problem interrogation before drafting `docs/intent/`
-  - **Stage 2 & 3 (Design & Plan Review)**: `/egm:egm-review` (`"Feature spec only"` / `"Implementation plan only"`) and `/egm:egm-resolve` for stateless Goldfish comprehension, architectural alternatives challenge, and finding triage before Hard Confirm gates
+  - **Stage 2a & 2b (Spec & Plan Review)**: `/egm:egm-review` (`"Feature spec only"` / `"Implementation plan only"`) and `/egm:egm-resolve` for stateless Goldfish comprehension, architectural alternatives challenge, and finding triage before Hard Confirm gates
   - **Stage 6 (Post-Ship Hygiene)**: `/egm:egm-drift-report` to audit checked-in specs against implementation drift
 - **Install Commands**:
   - **Antigravity**:
@@ -47,7 +47,7 @@ Every registered optional companion entry specifies:
 - **Repository**: `https://github.com/colbymchenry/codegraph`
 - **Optionality**: Optional companion (automatically suggested by `verify.sh` once codebases exceed 25 files or 2,500 LOC)
 - **SDLC Stage Mapping**:
-  - **Stage 2, 3 & 5 (Impact & Blast Radius)**: Symbol-graph exploration via `.codegraph/` / `codegraph_explore` to inspect callers and cross-file dependencies before refactoring
+  - **Stage 2b, 3 & 5 (Impact & Blast Radius)**: Symbol-graph exploration via `.codegraph/` / `codegraph_explore` to inspect callers and cross-file dependencies before refactoring
 - **Install Command**:
   ```bash
   codegraph init

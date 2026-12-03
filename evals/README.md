@@ -1,15 +1,16 @@
 # Continuous AI Evaluation Suite (`evals/`)
 
-This directory contains regression evaluations that test coding agents' capability, prompt alignment, and adherence to project skills/rules.
+This directory contains regression evaluations that guard the artifact templates and the review engine that agents rely on.
 
-## 🎯 Why Continuous Evals?
-In the AI-Native SDLC, **evals are the equivalent of CI regression tests for AI agent instructions**. Whenever you update:
-- `AGENTS.md`
-- `.agents/skills/`
-- `.agents/agents/`
-- `REVIEW.md`
+## 🎯 What the Evals Check
+`evals/run_evals.py` reads `evals/eval-config.json` and runs two kinds of cases:
+- **Static cases** (default `type`): pick a target file from the case `id` (`intent` → `docs/templates/intent.template.md`, `spec` → `spec.template.md`, `plan` → `plan.template.md`, otherwise `AGENTS.md`) and fail when any entry in `required_sections` is missing (case-insensitive substring match).
+- **Functional cases** (`"type": "functional"`): run `ReviewAgent.review_code` on `input_snippet` and fail unless the verdict equals `expected_verdict` (for example `BLOCKED` for a hardcoded secret, `PASS` for clean code).
 
-The eval runner executes the suite non-interactively to ensure that agent outputs still meet required quality, security, and architectural standards.
+Run the suite whenever you change the templates, `AGENTS.md`, `REVIEW.md`, or the review engine in `src/`.
+
+## 🔒 Integrity Lock
+When `evals/manifest.json` exists, `make eval` first runs `scripts/audit_eval_integrity.py` (SHA-256 lock on the eval dataset) and `scripts/validate_eval_graders.py` (planted-mutant grader validation). Pass `--skip-integrity` to `run_evals.py` to skip them.
 
 ## 🏃 Running Evals
 ```bash
@@ -19,5 +20,8 @@ python3 evals/run_evals.py
 ```
 
 ## ➕ Adding New Eval Cases
-Edit `evals/eval-config.json` and add a new test scenario with expected assertion keywords, required file modifications, and scoring criteria.
-Whenever a production bug occurs (Stage 6), create an eval case to prevent recurrence!
+1. Edit `evals/eval-config.json`: add a static case with `id` and `required_sections`, or a functional case with `"type": "functional"`, `input_snippet`, and `expected_verdict`.
+2. Record the intentional dataset change: `python3 scripts/audit_eval_integrity.py --update-manifest`. Without this step `make eval` fails the integrity lock.
+3. Run `make eval`.
+
+When a production bug occurs (Stage 6) in the review engine, add a functional case that reproduces it.

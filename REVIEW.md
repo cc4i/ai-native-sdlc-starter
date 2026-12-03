@@ -63,7 +63,7 @@ Every review pass evaluates the following areas:
 - [ ] Tests verify behavior, not trivial mock setups.
 
 ### 4. Traceability & Documentation
-- [ ] PR description links to `intent.md`, `spec.md`, and `plan.md`.
+- [ ] PR description links to the intent (`docs/intent/YYYY-MM-DD-<slug>-intent.md`), spec (`docs/specs/YYYY-MM-DD-<slug>-design.md`), and plan (`docs/plans/YYYY-MM-DD-<slug>-plan.md`).
 - [ ] Any deviation from original plan is documented with rationale.
 
 ---
@@ -71,5 +71,5 @@ Every review pass evaluates the following areas:
 ## 🚦 Governance & Approval Gates
 
 - **AI Code Review**: Automated reviewers (the `verifier` subagent in `.agents/agents/verifier.md`, the `pr-review` skill, or CI `review-pr`) review every PR and post findings classified by severity tier. By default, semantic Pass 2 `"Consider"` findings publish as non-blocking advisory comments (pass `--strict-semantic-consider` to fail CI on `Consider`).
-- **Auto-Fix Loop**: When `@agent fix` is mentioned on a review thread, the AI agent applies fixes within a hard bound of `max 2` passes (1 full pass + 1 diff-only re-check, halting on churn or settled findings).
+- **Fix Loop**: Findings are fixed by the author or a coding agent on the same branch; re-run the review after each fix pass, at most 2 passes (1 full pass + 1 diff-only re-check), halting on churn or settled findings. No bot applies fixes automatically.
 - **Human Release Gate**: A human Code Owner must review and approve all PRs containing **Blocker** resolutions or impacting production systems.

@@ -9,8 +9,7 @@ status: proposed
 **Trigger Source**: [Automated Control Band Breach / Metric Alert / Sentry / Datadog / Cron]  
 **Severity**: [SEV-1 | SEV-2 | SEV-3]  
 **Detected At**: [YYYY-MM-DD HH:MM:SS UTC]  
-**Diagnosing Agent**: [Sidecar Diagnostics Agent / Antigravity]  
-**Status**: [Draft / Triaged / In Progress / Resolved]  
+**Drafted By**: [Agent or person who drafted this intent]  
 
 ---
 
@@ -49,6 +48,6 @@ status: proposed
 
 ## 5. Triage & Lifecycle Handover
 
-- **On-Call Engineer Action**: [ ] Fix Now (Escalate to Stage 2 `specs/`) | [ ] Schedule | [ ] Dismiss False Positive
+- **On-Call Engineer Action**: [ ] Fix Now (Escalate to Stage 2a `docs/specs/`) | [ ] Schedule | [ ] Dismiss False Positive
 - **Assigned To**: @[engineer or team]
-- **Next Artifact**: `specs/incident-INC-NNN-fix.md`
+- **Next Artifact**: `docs/specs/[YYYY-MM-DD]-incident-[inc-slug]-design.md`

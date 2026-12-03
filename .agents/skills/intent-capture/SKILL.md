@@ -1,6 +1,6 @@
 ---
 name: intent-capture
-description: "Stage 1 (Intent). Scaffold, interview, and formalize a raw idea, bug, or incident into docs/intent/YYYY-MM-DD-<slug>-intent.md. Use whenever a new feature, requirement, bug report, or metric anomaly arrives. Replaces the former /grill-me and /new-intent commands."
+description: "Stage 1 (Intent). Scaffold, interview, and formalize a raw idea, bug, or incident into docs/intent/YYYY-MM-DD-<slug>-intent.md. Use whenever a new feature, requirement, bug report, or metric anomaly arrives. Replaces the former grill-me and new-intent commands."
 ---
 
 # Intent Capture Skill
@@ -17,7 +17,8 @@ Use this skill when a user or team member brings an idea, problem, bug, or incid
    - What is explicitly OUT of scope for this iteration?
    - Which edge cases and data flows could break it?
 3. **Synthesize**: Fill every template section. Record unresolved items under `## 5. Open Questions & Assumptions`; never invent answers.
-4. **Handoff**: Ask the human to review and accept the intent (`status: accepted`). Only then move to Stage 2 (`spec-architect`).
+4. **Index**: regenerate `docs/INDEX.md` with `python3 scripts/generate_docs_index.py`; `make verify` fails while the index is stale.
+5. **Handoff**: Ask the human to review and accept the intent (`status: accepted`). Only then move to Stage 2a (`spec-architect`).
 
 ## Boundaries
 - No implementation design, library choices, or code in an intent.

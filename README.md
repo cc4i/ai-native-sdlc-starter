@@ -4,9 +4,8 @@
 [![Python 3.14+](https://img.shields.io/badge/python-3.14+-blue.svg)](https://www.python.org/downloads/)
 [![Packaging: uv](https://img.shields.io/badge/packaging-uv-purple.svg)](https://github.com/astral-sh/uv)
 [![CodeGraph Integrated](https://img.shields.io/badge/codegraph-integrated-orange.svg)](https://github.com/colbymchenry/codegraph)
-[![Agents: Multi-Agent](https://img.shields.io/badge/agents-DSH%20%7C%20Claude%20Code%20%7C%20Antigravity%20%7C%20Codex%20%7C%20Cursor-blueviolet.svg)](#-universal-multi-agent-support)
+[![Agents: Multi-Agent](https://img.shields.io/badge/agents-DSH%20%7C%20Claude%20Code%20%7C%20Antigravity%20%7C%20Codex%20%7C%20Cursor%20%7C%20Copilot-blueviolet.svg)](#-universal-multi-agent-support)
 [![SDLC: AI-Native](https://img.shields.io/badge/SDLC-AI--Native-brightgreen.svg)](#-the-6-stages-at-a-glance)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 > An enterprise-grade, stage-by-stage starter template for the **AI-Native Software Development Life Cycle (SDLC)**, adapted from Anthropic's AI-Native SDLC Playbook with first-class support for **DeepSeek Harness (DSH)**, **Anthropic Claude Code**, **Google Antigravity**, **OpenAI Codex**, **Cursor**, and **GitHub Copilot**.
 
@@ -27,41 +26,48 @@ Every stage produces a version-controlled, human-readable, and machine-actionabl
                    │                                                          │
                    ▼                                                          │
         ┌─────────────────────┐                                               │
-        │   01. PLAN STAGE    │                                               │
-        │ Capture `intent.md` │ ───► Human Approval / PO Gate                 │
+        │   1. INTENT         │                                               │
+        │ Capture intent      │ ───► Human accepts intent                     │
         └──────────┬──────────┘                                               │
                    │                                                          │
                    ▼                                                          │
         ┌─────────────────────┐                                               │
-        │   02. DESIGN STAGE  │                                               │
-        │ Produce `spec.md`   │ ───► 3-Skeptic Spec Gate (spec-validator)     │
+        │   2a. SPEC          │                                               │
+        │ Draft design spec   │ ───► adversarial-review (spec pass)           │
+        │                     │ ───► Human approves spec                      │
         └──────────┬──────────┘                                               │
                    │                                                          │
                    ▼                                                          │
         ┌─────────────────────┐                                               │
-        │   03. BUILD STAGE   │                                               │
-        │ Micro-step `plan.md`│ ───► Plan Gate (plan-validator)               │
-        │ TDD Code & Harness  │                                               │
+        │   2b. PLAN          │                                               │
+        │ Micro-stepped plan  │ ───► adversarial-review (plan pass)           │
+        │                     │ ───► Human approves plan                      │
         └──────────┬──────────┘                                               │
                    │                                                          │
                    ▼                                                          │
         ┌─────────────────────┐                                               │
-        │   04. TEST STAGE    │                                               │
-        │ Inner Feedback Loop │ ───► Auto-Verification (make verify)          │
-        │ Continuous Evals    │ ───► CI Regression Gates                      │
+        │   3. BUILD          │                                               │
+        │ TDD on feat/ branch │ ───► Agent guard + git pre-commit hook        │
         └──────────┬──────────┘                                               │
                    │                                                          │
                    ▼                                                          │
         ┌─────────────────────┐                                               │
-        │  05. DEPLOY STAGE   │                                               │
-        │ Bidirectional Review│ ───► Implementation Validator Gate            │
-        │ Scoped Tool Release │ ───► Human Code Owner Merge Gate              │
+        │   4. TEST           │                                               │
+        │ Inner feedback loop │ ───► make verify, verifier subagent           │
+        │ Continuous evals    │ ───► make eval, CI regression gates           │
         └──────────┬──────────┘                                               │
                    │                                                          │
                    ▼                                                          │
         ┌─────────────────────┐                                               │
-        │  06. MAINTAIN STAGE │                                               │
-        │ Metric Breach Alert │ ───► Auto-Diagnose Anomaly                    │
+        │   5. DEPLOY         │                                               │
+        │ PR review           │ ───► pr-review skill + CI review              │
+        │ Stamp plan shipped  │ ───► Human code owner merges (--merge)        │
+        └──────────┬──────────┘                                               │
+                   │                                                          │
+                   ▼                                                          │
+        ┌─────────────────────┐                                               │
+        │   6. MAINTAIN       │                                               │
+        │ Control bands, drift│ ───► New intent (incident or amendment)       │
         └──────────┬──────────┘                                               │
                    │                                                          │
                    └──────────────────────────────────────────────────────────┘
@@ -73,12 +79,13 @@ Every stage produces a version-controlled, human-readable, and machine-actionabl
 
 | Stage | Traditional SDLC | AI-Native SDLC (Multi-Agent) | Primary Artifact |
 | :--- | :--- | :--- | :--- |
-| **1. Plan** | Requirements gathered across weeks by committee | Originator brainstorms with AI via `/intent-capture` into a structured proto-spec | [`docs/intent/NNN-title.md`](docs/intent) |
-| **2. Design** | Analyst specs handed off to designers and architects | Requirements + Architecture compressed into one session with brand, UX & security skills | [`docs/specs/NNN-title.md`](docs/specs) |
-| **3. Build** | Developer starts coding blindly from tickets; tribal knowledge | Plan-first mode (`plan.md`), TDD execution, one shared rulebook in `AGENTS.md` | [`docs/plans/NNN-title.md`](docs/plans) + Code |
+| **1. Intent** | Requirements gathered across weeks by committee | Originator brainstorms with AI via `/intent-capture` into a structured proto-spec | [`docs/intent/YYYY-MM-DD-<slug>-intent.md`](docs/intent) |
+| **2a. Spec** | Analyst specs handed off to designers and architects | Requirements and architecture in one session with the `spec-architect` and `secure-api-design` skills | [`docs/specs/YYYY-MM-DD-<slug>-design.md`](docs/specs) |
+| **2b. Plan** | Estimation meetings and ticket breakdown | Zero-Decision, micro-stepped TDD plan via `/plan-author` | [`docs/plans/YYYY-MM-DD-<slug>-plan.md`](docs/plans) |
+| **3. Build** | Developer starts coding blindly from tickets; tribal knowledge | TDD execution of the approved plan, one shared rulebook in `AGENTS.md` | Code + tests |
 | **4. Test** | QA testing at release boundaries | Tight inner feedback loop (`make verify`), test-first bug reproduction, continuous CI evals | Test suites + [`evals/`](evals) |
-| **5. Deploy** | Humans manually review every line of agent diffs | Automated PR review in CI (`make review-pr`), policy in `REVIEW.md`, human release gate | [`REVIEW.md`](REVIEW.md) + [`docs/reviews/`](docs/reviews) |
-| **6. Maintain** | Reactive 3 AM on-call triage and stale postmortems | Statistical control bands (`bands.yaml`), metric anomaly detector triggers Stage 1 intent | [`bands.yaml`](bands.yaml) + `docs/intent/incident-NNN.md` |
+| **5. Deploy** | Humans manually review every line of agent diffs | Deterministic review (`make review-pr`), optional LLM review in CI, policy in `REVIEW.md`, human release gate | [`REVIEW.md`](REVIEW.md) + [`docs/reviews/`](docs/reviews) |
+| **6. Maintain** | Reactive 3 AM on-call triage and stale postmortems | Statistical control bands (`bands.yaml`) flag anomalies; an incident intent is drafted from the template; `/drift-report` finds spec drift | [`bands.yaml`](bands.yaml) + [`incident-intent.template.md`](docs/templates/incident-intent.template.md) |
 
 ---
 
@@ -100,10 +107,10 @@ One rulebook (`AGENTS.md`), one skill set (`.agents/skills/`, 9 skills), and one
 See the **SDLC Trigger Matrix** in [`AGENTS.md`](AGENTS.md) for exactly which skill, subagent, rule, and gate fires at each stage.
 
 All coding tools share the exact same SDLC contracts:
-1. **Unbroken Chain**: `intent.md ➔ spec.md ➔ plan.md` required before modifying `src/`.
+1. **Unbroken Chain**: accepted intent ➔ approved spec ➔ approved plan before modifying any `code_prefixes` path in `sdlc-guard.json` (`src/`, `scripts/`, and others).
 2. **Strict TDD**: Write failing tests before implementation; never weaken test assertions.
 3. **Single-Command Verification**: Run `make verify` before declaring any task complete.
-4. **Autonomous Review**: Run `make review-pr` using Claude, OpenAI, or Gemini backends.
+4. **PR Review**: `make review-pr` runs deterministic secret and AST checks; add `--spec` for spec compliance and `--semantic` or `--provider` (with an API key) for an LLM review.
 
 ---
 
@@ -112,11 +119,11 @@ All coding tools share the exact same SDLC contracts:
 Detailed operational guides, scalability patterns, and complete file anatomy:
 
 - 📖 **[Developer & Team Onboarding Guide](ONBOARDING.md)**: Role-by-role practical workflows, prompt recipes, and complete repository anatomy.
-- 🦖 **[End-to-End Walkthrough: Dinosaur Runner Case Study](ONBOARDING.md#4-end-to-end-walkthrough-the-dinosaur-runner-case-study)**: Real-world walkthrough showing greenfield build, feature expansion, bug fixing (reproducing test first), and telemetry remediation.
+- 🦖 **[Illustrative Walkthrough: Dinosaur Runner Case Study](ONBOARDING.md#4-illustrative-walkthrough-the-dinosaur-runner-case-study)**: Illustrative walkthrough (its code is not part of this repository) showing greenfield build, feature expansion, bug fixing (reproducing test first), and telemetry remediation.
 - 🧠 **[Codebase Intelligence & Scalability Guide](docs/architecture/SCALING_AND_CODEGRAPH.md)**: Integrating CodeGraph (`colbymchenry/codegraph`) to eliminate context bloat on large codebases.
 - 🗺️ **[Living Feature Map](docs/FEATURE-MAP.md)** & **[Generated Artifact Index](docs/INDEX.md)**: Surface-diff tracking (`scripts/check_feature_map.py`) and zero-conflict YAML initiative index (`scripts/generate_docs_index.py`).
 - 🧭 **[Lessons](docs/references/lessons.md)** & **[Operational Recipes](docs/references/operational-recipes.md)**: Post-mortems, `.env.example` parity tests, concurrent test-DB `flock` locking, offline CI credentials, and **Recipe 4 (EGM Companion Workflow, active in this repo)**.
-- 🧩 **[Optional Companion Plugins](docs/references/companion-plugins.md)**: Active EGM test-drive setup (`/egm:egm-brainstorm`, `/egm:egm-review`, `/egm:egm-resolve`, `/egm:egm-drift-report`), CodeGraph (`codegraph init`), Superpowers, Modern Web Guidance, and Chrome DevTools (opt-in install via `bootstrap.sh --install-plugins`).
+- 🧩 **[Optional Companion Plugins](docs/references/companion-plugins.md)**: Active EGM test-drive setup (`/egm:egm-brainstorm`, `/egm:egm-review`, `/egm:egm-resolve`, `/egm:egm-drift-report`), CodeGraph (set up with `codegraph init`), and Superpowers, Modern Web Guidance, and Chrome DevTools (opt-in install via `bootstrap.sh --install-plugins=<list>`).
 - 🚀 **[Release Management & Governance](docs/RELEASES.md)**: Semantic versioning, verification checklists, and release automation.
 - 🛡️ **[Code Review Policy (REVIEW.md)](REVIEW.md)**: PR review severity ladder (Blocker/Important/Nit) and human governance rules.
 
@@ -124,32 +131,36 @@ Detailed operational guides, scalability patterns, and complete file anatomy:
 
 ## 🛠️ Step-by-Step Walkthrough
 
-### 1. Stage 1: Planning (`intent.md`)
+### 1. Stage 1: Intent
 * **Goal**: Capture what is wanted, why, and under which constraints in the originator's own words.
 * **How to run**:
   1. Use `/intent-capture` (Claude Code, Cursor) or ask any agent to capture the intent; or invoke the `product-owner` subagent.
   2. Or run `make new-intent TITLE="My Feature Name"` (or `./scripts/new-intent.sh`).
   3. Brainstorm with your agent until scope, constraints, and success metrics are sharp.
-  4. Save to `docs/intent/00X-feature-name.md` and commit to Git on a feature branch.
-  5. Product Owner reviews and signs off.
+  4. Save to `docs/intent/YYYY-MM-DD-<slug>-intent.md`, regenerate `docs/INDEX.md` (`python3 scripts/generate_docs_index.py`), and commit on a feature branch.
+  5. Product Owner reviews and sets `status: accepted`.
 
-### 2. Stage 2: Design (`spec.md`)
-* **Goal**: Expand `intent.md` into an unambiguous, testable technical spec with Gherkin acceptance criteria.
+### 2. Stage 2a: Spec
+* **Goal**: Expand the intent into an unambiguous, testable technical spec with Gherkin acceptance criteria.
 * **How to run**:
-  1. Ask your agent: *"Read `docs/intent/00X-feature-name.md` and generate `docs/specs/00X-feature-name.md` using our spec-architect and secure-api-design skills."*
+  1. Use `/spec-architect` or ask your agent: *"Read `docs/intent/YYYY-MM-DD-<slug>-intent.md` and generate `docs/specs/YYYY-MM-DD-<slug>-design.md` using our spec-architect and secure-api-design skills."* The spec starts at `status: draft`.
   2. Run the `adversarial-review` skill (or the `verifier` subagent) to catch ambiguities and untestable requirements before planning.
-  3. Product Owner and Tech Lead approve `spec.md`.
+  3. A human promotes the spec to `status: approved`. While any spec is `draft`, plans and code edits are blocked.
 
-### 3. Stage 3: Build (`plan.md` + Code)
+### 3. Stage 2b: Plan
 * **Goal**: Plan before touching code. Write micro-stepped, test-driven tasks with safety harnesses.
 * **How to run**:
-  1. Use `/plan-author` or invoke the `architect` subagent: *"Read `docs/specs/00X-feature-name.md` and create `docs/plans/00X-feature-name.md`."*
+  1. Use `/plan-author` or invoke the `architect` subagent: *"Read `docs/specs/YYYY-MM-DD-<slug>-design.md` and create `docs/plans/YYYY-MM-DD-<slug>-plan.md`."* The plan starts at `status: draft`.
   2. Run the `adversarial-review` skill (plan pass) to ensure all codebase assumptions and file paths are valid.
-  3. Approve the plan and update `docs/plans/00-ROADMAP.md`.
-  4. Dispatch the `engineer` subagent to implement using **Strict TDD** (Red -> Green -> Refactor).
-  5. Update checkboxes in `docs/plans/00X-feature-name.md` as each step is completed.
+  3. A human promotes the plan to `status: approved`.
 
-### 4. Stage 4: Test (Feedback Loop & Continuous Evals)
+### 4. Stage 3: Build
+* **Goal**: Implement the approved plan test-first on a `feat/` branch.
+* **How to run**:
+  1. Dispatch the `engineer` subagent to implement using **Strict TDD** (Red -> Green -> Refactor).
+  2. Tick checkboxes in `docs/plans/YYYY-MM-DD-<slug>-plan.md` as each step is completed, running `make verify` after each.
+
+### 5. Stage 4: Test (Feedback Loop & Continuous Evals)
 * **Goal**: Give the agent a deterministic way to verify its own work before a human reviews it.
 * **How to run**:
   1. Run `make verify` (or `./scripts/verify.sh`). Runs YAML docs-chain checks (`scripts/check_docs_chain.py`), index freshness (`scripts/generate_docs_index.py`), directive drift checks (`scripts/check_agents_md.py`), agent surface consistency (`scripts/agent_surfaces.py`), Python layer boundaries (`scripts/check_boundaries.py`), feature-map checks (`scripts/check_feature_map.py`), `ruff`, and the full test suite.
@@ -157,23 +168,19 @@ Detailed operational guides, scalability patterns, and complete file anatomy:
   3. Run continuous evals via `make eval` (automatically enforces SHA-256 dataset locks via `scripts/audit_eval_integrity.py` and planted-mutant grader validation via `scripts/validate_eval_graders.py` when `evals/manifest.json` is present).
   4. Optional Tier 3 live verification gate: configure `live-suites.json` from `docs/templates/live-suites.template.json` and run `scripts/verify_live_receipt.py` alongside `enable_live_receipt_gate` in `sdlc-guard.json`.
 
-### 5. Stage 5: Deploy (Automated PR Review & Merge Gate)
-* **Goal**: Multi-perspective AI code review on PR diffs; human code owner makes the release decision.
+### 6. Stage 5: Deploy (PR Review & Merge Gate)
+* **Goal**: AI code review on PR diffs; a human code owner makes the release decision.
 * **How to run**:
-  1. Run local review on branch diff: `make review-pr` (or `python3 -m src.cli review-pr --base origin/main`).
-  2. Save persistent report to `docs/reviews/00X-feature-name.md`.
-  3. Open a Pull Request (`gh pr create`). GitHub Actions automatically runs `ReviewAgent` (Tier 1 deterministic security passes + Tier 2 multi-provider semantic review with Claude, OpenAI, or Gemini) and posts inline diff comments with 1-click suggestions.
-  4. Code owner approves and merges the Pull Request.
-  5. Record the merge commit hash in the plan: `Shipped: <COMMIT_SHA>`.
+  1. Run local review on the branch diff: `make review-pr` (deterministic secret and AST scan). For spec compliance run `python3 -m src.cli review-pr --base origin/main --spec docs/specs/YYYY-MM-DD-<slug>-design.md`; add `--semantic` or `--provider <gemini|claude|openai|auto>` with that provider's API key for an LLM review.
+  2. Save a formal report to `docs/reviews/YYYY-MM-DD-<slug>-review.md` using `docs/templates/review.template.md`.
+  3. On the `feat/` branch, set the plan to `status: shipped` with `shipped: <sha>` (the implementation commit) and commit. Commits on `main` are blocked, so this happens before the merge.
+  4. Open a Pull Request (`gh pr create`). CI runs `ReviewAgent` (deterministic secret and AST passes, plus a Gemini semantic review when the `GEMINI_API_KEY` secret is set) and posts inline diff comments with 1-click suggestions.
+  5. Code owner approves and merges with `gh pr merge --merge` (squash and rebase merges are blocked).
 
 > [!TIP]
 > **One-Time GitHub Configuration for Autonomous PR Reviews**:
 > ```bash
-> # 1. Set an LLM API key for semantic review (Anthropic Claude, OpenAI, or Gemini):
-> gh secret set ANTHROPIC_API_KEY --body "YOUR_ANTHROPIC_API_KEY"
-> # OR:
-> gh secret set OPENAI_API_KEY --body "YOUR_OPENAI_API_KEY"
-> # OR:
+> # 1. Set the Gemini API key used by CI semantic review (`ai-pr-review.yml` passes --use-gemini):
 > gh secret set GEMINI_API_KEY --body "YOUR_GEMINI_API_KEY"
 >
 > # 2. Ensure GitHub Actions has write access to PRs:
@@ -187,13 +194,13 @@ Detailed operational guides, scalability patterns, and complete file anatomy:
 > EOF
 > ```
 
-### 6. Stage 6: Maintain (Closing the Loop)
-* **Goal**: Production anomalies and metric breaches automatically generate new intent artifacts.
+### 7. Stage 6: Maintain (Closing the Loop)
+* **Goal**: Turn metric breaches and spec drift into new intent artifacts.
 * **How to run**:
-  1. Statistical control bands in `bands.yaml` monitor rolling baselines ($\sigma$ deviations).
-  2. Run `python3 scripts/check-control-bands.py` to evaluate metrics.
-  3. Tier 3 critical breaches ($\ge 3.0\sigma$) automatically draft a new Stage 1 intent (`docs/intent/incident-NNN.md`) using `docs/templates/incident-intent.template.md`.
-  4. On-call engineer triages the generated intent into Stage 2 (Design) or dismisses it.
+  1. `bands.yaml` defines statistical control bands ($\sigma$ deviations from a baseline).
+  2. Run `python3 scripts/check-control-bands.py` (or `make check-bands` in bootstrapped projects). It evaluates a sample metric against the bands and prints the tier, z-score, and recommended action; it writes no files. Wire your own metric source into it for real monitoring.
+  3. For a breach worth fixing, draft an incident intent by hand with `docs/templates/incident-intent.template.md` (save as `docs/intent/YYYY-MM-DD-incident-<slug>-intent.md`).
+  4. The on-call engineer triages it into Stage 2a (Spec) or dismisses it. Run `/drift-report` after merges or refactors to find spec-to-code drift.
 
 ---
 
@@ -216,7 +223,7 @@ cd /path/to/my-new-project
 make verify && make eval
 ```
 
-**Setup wizard**: in a terminal, `bootstrap.sh` (and `make update-sdlc`) first shows every option in a numbered table with its default and source (`default`, `detected`, `flag`). Press **Enter** to accept all, type a **row number** to change just that setting, **`c`** to walk every setting, or **`n`** to abort without writing anything. It then prints the equivalent one-line command with `--yes`. Runs with `--yes`/`-y`, `CI` set, or no terminal skip the prompts and use the defaults.
+**Setup wizard**: in a terminal, `bootstrap.sh` (and `make update-sdlc` inside a bootstrapped project) first shows every option in a numbered table with its default and source (`default`, `detected`, `flag`). Press **Enter** to accept all, type a **row number** to change just that setting, **`c`** to walk every setting, or **`n`** to abort without writing anything. It then prints the equivalent one-line command with `--yes`. Runs with `--yes`/`-y`, `CI` set, or no terminal skip the prompts and use the defaults.
 
 ```bash
 # Accept defaults without prompts and install companion plugins for agent CLIs found on PATH:

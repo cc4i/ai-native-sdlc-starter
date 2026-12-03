@@ -41,11 +41,27 @@ if [ -f "$TARGET_FILE" ]; then
     exit 1
 fi
 
-# Copy template and populate title, slug, and date
-sed -e "s/\[Short Feature \/ Improvement Title\]/${TITLE}/g" \
+if [ ! -f "$TEMPLATE_FILE" ]; then
+    echo "❌ Error: Template $TEMPLATE_FILE not found."
+    exit 1
+fi
+
+# Escape sed replacement metacharacters (\, /, &) so any title renders literally.
+sed_escape() {
+    printf '%s' "$1" | sed -e 's/[\\/&]/\\&/g'
+}
+TITLE_ESC="$(sed_escape "$TITLE")"
+
+# Render into a temp file in the same directory, then move it into place,
+# so a failure never leaves an empty or partial intent behind.
+TMP_FILE="$(mktemp "${INTENT_DIR}/.new-intent.XXXXXX")"
+trap 'rm -f "$TMP_FILE"' EXIT
+sed -e "s/\[Short Feature \/ Improvement Title\]/${TITLE_ESC}/g" \
     -e "s/\[feature-slug\]/${SLUG}/g" \
     -e "s/\[YYYY-MM-DD\]/${DATE_TODAY}/g" \
-    "$TEMPLATE_FILE" > "$TARGET_FILE"
+    "$TEMPLATE_FILE" > "$TMP_FILE"
+mv "$TMP_FILE" "$TARGET_FILE"
+trap - EXIT
 
 echo "✅ Created new intent artifact: $TARGET_FILE"
-echo "👉 Next Step: Open your AI agent and brainstorm requirements using /grill-me!"
+echo "👉 Next: refine it with the intent-capture skill (/intent-capture)."

@@ -7,10 +7,10 @@ status: final
 # PR Review Audit Report
 
 **Pull Request**: # [PR Number / Branch Name]  
-**Linked Plan**: [`plans/NNN-title.md`](../../plans)  
-**Reviewer**: [Auditor Agent / Implementation Validator / Human]  
+**Linked Plan**: [`YYYY-MM-DD-[feature-slug]-plan.md`](../plans/YYYY-MM-DD-[feature-slug]-plan.md)  
+**Reviewer**: [`verifier` subagent / `pr-review` skill / Human]  
 **Date**: [YYYY-MM-DD]  
-**Verdict**: [PASS | CHANGES REQUESTED | BLOCKED]  
+**Verdict**: [PASS | CHANGES_REQUESTED | BLOCKED]  
 
 ---
 
@@ -40,7 +40,7 @@ status: final
 
 ## 3. Plan & Spec Fidelity Matrix
 
-| Task from `plan.md` | Status | Evidence (file:line) |
+| Task from the plan | Status | Evidence (file:line) |
 | :--- | :--- | :--- |
 | Step 1.1: Unit test harness | Verified | `tests/unit/...` |
 | Step 1.2: Domain logic implementation | Verified | `src/domain/...` |
@@ -56,5 +56,5 @@ status: final
 ---
 
 ## 5. Decision & Release Gate
-- **AI Validator Status**: Approved on [Date]
+- **AI Review Verdict**: [PASS | CHANGES_REQUESTED | BLOCKED] on [Date]
 - **Human Code Owner Sign-off**: [ ] Approved by @[username]

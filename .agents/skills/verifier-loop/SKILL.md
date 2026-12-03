@@ -8,7 +8,7 @@ description: "Stage 3-4 (Build and Test). Run the inner verification loop (make 
 Give every agent a deterministic way to evaluate and prove its own work before a human reviews it. Invoke it as `/verifier-loop` in Claude Code or Cursor.
 
 ## 🎯 Process
-1. **Never Report Done Without Running Verification**: Always execute `make verify` (or `./scripts/verify.sh`). It runs the docs chain, index, directive, agent-surface, boundary, and feature-map checks, `ruff check`, and the full pytest suite.
+1. **Never Report Done Without Running Verification**: Always execute `make verify` (or `./scripts/verify.sh`). It runs the docs-chain and artifact checks, the configured lint and syntax checks, and the test suite.
 2. **Handle Failures Internally**:
    - If tests fail, diagnose the root cause in the implementation code.
    - **DO NOT modify the test assertions** to make a failing test pass unless the test was proven to contradict the approved spec.
