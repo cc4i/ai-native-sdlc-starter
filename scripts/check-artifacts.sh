@@ -5,8 +5,18 @@
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+else
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    SDLC_SCRIPTS_DIR="./scripts"
+fi
 cd "${ROOT_DIR}"
+if [ -d "./.sdlc/scripts" ]; then
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+fi
 
 echo "  - Checking directory structure..."
 
@@ -26,15 +36,15 @@ for dir in "${REQUIRED_DIRS[@]}"; do
 done
 
 # Strict YAML front-matter, state-machine, SHA reachability & citation checks
-if [ -f "./scripts/check_docs_chain.py" ]; then
+if [ -f "${SDLC_SCRIPTS_DIR}/check_docs_chain.py" ]; then
     echo "  - Running strict YAML docs-chain verification..."
-    python3 ./scripts/check_docs_chain.py
+    python3 "${SDLC_SCRIPTS_DIR}/check_docs_chain.py"
 fi
 
 # Check generated artifact index lockfile when present
-if [ -f "./scripts/generate_docs_index.py" ] && [ -f "${DOCS_PREFIX}INDEX.md" ]; then
+if [ -f "${SDLC_SCRIPTS_DIR}/generate_docs_index.py" ] && [ -f "${DOCS_PREFIX}INDEX.md" ]; then
     echo "  - Verifying docs/INDEX.md matches front matter..."
-    python3 ./scripts/generate_docs_index.py --check
+    python3 "${SDLC_SCRIPTS_DIR}/generate_docs_index.py" --check
 fi
 
 # Check CodeGraph knowledge index status

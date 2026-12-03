@@ -9,6 +9,7 @@ This directory houses all Stage 2 technical design and requirements specificatio
 4. **Mermaid Architecture & Sequence Diagrams**: Every new design spec must include a Mermaid architecture diagram (`flowchart`) in Section 3.1 and a Mermaid `sequenceDiagram` in Section 3.2 for complicated multi-step, async, cross-service, or branching flows (or state explicit `N/A` in Section 3.2 for trivial single-hop CRUD). `scripts/check_docs_chain.py` enforces this gate via `require_spec_mermaid` and `spec_mermaid_since` in `sdlc-guard.json`.
 5. **Institutional Skill Application**: Specs must apply corporate security, brand, and UX skills during generation.
 6. **Adversarial Spec Validation**: Run the `spec-validator` subagent (3-skeptic majority review) to detect ambiguities and holes before writing plans.
+7. **Optional Companion Plugins Convention**: Any future spec integrating an external plugin or optional CLI companion MUST register it in `docs/references/companion-plugins.md` (with install commands per agent and SDLC stage mapping), remain strictly non-blocking when absent, and surface install reminders via the standard `bootstrap.sh` completion banner and scaffolded `README.md` section rather than vendoring plugin code.
 
 ## 📄 File Naming Convention
 - `YYYY-MM-DD-<slug>-design.md` (Required for all new designs, e.g., `2026-12-01-claims-status-design.md`)

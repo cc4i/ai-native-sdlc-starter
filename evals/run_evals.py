@@ -105,11 +105,13 @@ def main():
     # Optional Tier 3 eval integrity & grader meta-validation when evals/manifest.json exists
     manifest_file = root_dir / "evals" / "manifest.json"
     if manifest_file.is_file() and "--skip-integrity" not in sys.argv:
-        for script_rel in (
-            "scripts/audit_eval_integrity.py",
-            "scripts/validate_eval_graders.py",
+        for script_name in (
+            "audit_eval_integrity.py",
+            "validate_eval_graders.py",
         ):
-            script_path = root_dir / script_rel
+            script_path = root_dir / ".sdlc" / "scripts" / script_name
+            if not script_path.is_file():
+                script_path = root_dir / "scripts" / script_name
             if script_path.is_file():
                 res = subprocess.run(
                     [sys.executable, str(script_path), "--repo", str(root_dir)],

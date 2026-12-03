@@ -19,7 +19,15 @@ import pathlib
 import sys
 from typing import Any
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
 
 
 @dataclasses.dataclass(frozen=True, order=True)
@@ -100,14 +108,20 @@ def scan_rule(repo: pathlib.Path, rule: dict[str, Any]) -> list[Violation]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check Python AST architectural boundaries.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
-    parser.add_argument("--config", default="boundaries.json", help="Relative path to config JSON")
+    parser.add_argument("--config", default=None, help="Relative path to config JSON")
     parser.add_argument("--check", action="store_true", help="Exit 1 on violations (default)")
     args = parser.parse_args(argv)
 
     repo = pathlib.Path(args.repo).resolve()
-    cfg_path = repo / args.config
+    if args.config:
+        config_rel = args.config
+    elif (repo / ".sdlc" / "boundaries.json").is_file():
+        config_rel = ".sdlc/boundaries.json"
+    else:
+        config_rel = "boundaries.json"
+    cfg_path = repo / config_rel
     if not cfg_path.is_file():
-        print(f"check-boundaries: {args.config} not found (skipping)")
+        print(f"check-boundaries: {config_rel} not found (skipping)")
         return 0
 
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))

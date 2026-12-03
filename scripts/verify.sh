@@ -8,8 +8,18 @@
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+else
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    SDLC_SCRIPTS_DIR="./scripts"
+fi
 cd "${ROOT_DIR}"
+if [ -d "./.sdlc/scripts" ]; then
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+fi
 
 # Enforce project-local UV cache to avoid touching external environment or ~/.cache
 export UV_CACHE_DIR="${ROOT_DIR}/.uv_cache"
@@ -30,44 +40,54 @@ if [ -d ".git" ] && [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
     HOOKS_PATH=$(git config --get core.hooksPath 2>/dev/null || true)
     if [ "$HOOKS_PATH" != ".githooks" ]; then
         echo "  ❌ Git hooks are not active (core.hooksPath='${HOOKS_PATH:-unset}', expected '.githooks')."
-        echo "     Remediation: Run 'make init' or 'bash ./scripts/install-hooks.sh' to activate SDLC hooks."
+        echo "     Remediation: Run 'make init' or 'bash ${SDLC_SCRIPTS_DIR}/install-hooks.sh' to activate SDLC hooks."
         exit 1
     fi
 fi
-if [ -f "./scripts/check-artifacts.sh" ]; then
-    bash ./scripts/check-artifacts.sh
+if [ -f "${SDLC_SCRIPTS_DIR}/check-artifacts.sh" ]; then
+    bash "${SDLC_SCRIPTS_DIR}/check-artifacts.sh"
 fi
-if [ -f "./scripts/check_agents_md.py" ]; then
-    python3 ./scripts/check_agents_md.py
+if [ -f "${SDLC_SCRIPTS_DIR}/check_agents_md.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_agents_md.py"
 fi
-if [ -f "./scripts/check_boundaries.py" ] && [ -f "./boundaries.json" ]; then
-    python3 ./scripts/check_boundaries.py --check
+if [ -f "${SDLC_SCRIPTS_DIR}/check_boundaries.py" ] && { [ -f "./.sdlc/boundaries.json" ] || [ -f "./boundaries.json" ]; }; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_boundaries.py" --check
 fi
-if [ -f "./scripts/check_feature_map.py" ] && [ -f "./sdlc-surface.json" ] && [ -f "./docs/FEATURE-MAP.md" ]; then
-    python3 ./scripts/check_feature_map.py
+if [ -f "${SDLC_SCRIPTS_DIR}/check_feature_map.py" ] && { [ -f "./.sdlc/surface.json" ] || [ -f "./sdlc-surface.json" ]; } && [ -f "./docs/FEATURE-MAP.md" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_feature_map.py"
 fi
 
 # 2. Syntax / Linting Checks
 echo "🧹 (2/4) Running code quality and syntax checks..."
-for script in scripts/*.sh; do
+for script in .sdlc/scripts/*.sh scripts/*.sh; do
     if [ -f "$script" ]; then
         bash -n "$script"
     fi
 done
 
-if [ "$USE_UV" = true ]; then
+if [ "$USE_UV" = true ] && [ -f "pyproject.toml" ]; then
     uv run ruff check .
 else
-    python3 -m py_compile $(git ls-files 'src/**/*.py' 'src/*.py' 'tests/**/*.py' 'tests/*.py')
+    for pyfile in .sdlc/scripts/*.py scripts/*.py evals/*.py; do
+        if [ -f "$pyfile" ]; then
+            python3 -m py_compile "$pyfile"
+        fi
+    done
+    PY_GIT=$(git ls-files 'src/**/*.py' 'src/*.py' 'tests/**/*.py' 'tests/*.py' 2>/dev/null || true)
+    if [ -n "$PY_GIT" ]; then
+        python3 -m py_compile $PY_GIT
+    fi
 fi
 echo "  ✓ Scripts and Python syntax valid."
 
 # 3. Automated Test Suite
 echo "🧪 (3/4) Executing automated test suite..."
-if [ "$USE_UV" = true ]; then
-    uv run pytest tests/ -v
-else
-    python3 -m unittest discover tests -v
+if [ -d "tests" ]; then
+    if [ "$USE_UV" = true ] && [ -f "pyproject.toml" ]; then
+        uv run pytest tests/ -v
+    else
+        python3 -m unittest discover tests -v
+    fi
 fi
 echo "  ✓ Test suite passed cleanly."
 
