@@ -57,6 +57,8 @@ BASE_CANDIDATES = ("origin/main", "main")
 DEFAULT_LEGACY_MAX_NUMBER = 12
 DEFAULT_REQUIRE_SPEC_MERMAID = True
 DEFAULT_SPEC_MERMAID_SINCE = "2026-12-02"
+DEFAULT_REQUIRE_SPEC_ALTERNATIVES = True
+DEFAULT_SPEC_ALTERNATIVES_SINCE = "2026-12-03"
 DEFAULT_CODE_PREFIXES: tuple[str, ...] = (
     "src/",
     "app/",
@@ -106,6 +108,12 @@ _SEQ_SECTION = re.compile(
     r"^#{2,4}\s+[^\n]*sequence\s+diagram[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
 )
+_ALT_SECTION = re.compile(
+    r"^#{2,4}\s+[^\n]*alternatives\s+considered[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_BRACKET_PLACEHOLDER = re.compile(r"\[[^\]]+\]")
 _NA_MARKER = re.compile(r"\bN/A\b", re.IGNORECASE)
 
 
@@ -524,6 +532,53 @@ def check_spec_mermaid_diagrams(
     return checked
 
 
+def check_spec_alternatives(
+    artifacts: list[Artifact],
+    repo: pathlib.Path,
+    problems: list[str],
+    *,
+    require_spec_alternatives: bool,
+    spec_alternatives_since: str,
+) -> int:
+    if not require_spec_alternatives:
+        return 0
+    checked = 0
+    for art in artifacts:
+        if art.kind != "spec" or art.status in (None, "superseded"):
+            continue
+        if spec_alternatives_since:
+            date_match = _DATED_PREFIX.match(art.name)
+            if not date_match or date_match.group(1) < spec_alternatives_since:
+                continue
+        checked += 1
+        text = (repo / art.rel).read_text(encoding="utf-8", errors="ignore")
+        match = _ALT_SECTION.search(text)
+        if match is None:
+            problems.append(
+                f"{art.rel}: missing required 'Alternatives Considered' section "
+                "(document declined architectural options and trade-offs)."
+            )
+            continue
+        body = _HTML_COMMENT.sub("", match.group(1) or "")
+        substantive = False
+        for raw_line in body.splitlines():
+            stripped = raw_line.strip()
+            if not stripped or all(ch in "-_* " for ch in stripped):
+                continue
+            if stripped.startswith("*") and stripped.endswith("*") and stripped.count("*") == 2:
+                continue
+            cleaned = _BRACKET_PLACEHOLDER.sub("", stripped)
+            if re.search(r"[A-Za-z]{2,}", cleaned):
+                substantive = True
+                break
+        if not substantive:
+            problems.append(
+                f"{art.rel}: 'Alternatives Considered' contains only empty template placeholders "
+                "(add substantive declined options and rationale)."
+            )
+    return checked
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify SDLC docs chain integrity.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
@@ -558,6 +613,17 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(spec_mermaid_since_raw, str)
         else DEFAULT_SPEC_MERMAID_SINCE
     )
+    require_spec_alternatives = bool(
+        guard_cfg.get("require_spec_alternatives", DEFAULT_REQUIRE_SPEC_ALTERNATIVES)
+    )
+    spec_alts_since_raw = guard_cfg.get(
+        "spec_alternatives_since", DEFAULT_SPEC_ALTERNATIVES_SINCE
+    )
+    spec_alternatives_since = (
+        str(spec_alts_since_raw)
+        if isinstance(spec_alts_since_raw, str)
+        else DEFAULT_SPEC_ALTERNATIVES_SINCE
+    )
     code_prefixes = tuple(str(p) for p in (guard_cfg.get("code_prefixes") or DEFAULT_CODE_PREFIXES))
     problems: list[str] = []
 
@@ -574,6 +640,13 @@ def main(argv: list[str] | None = None) -> int:
         problems,
         require_spec_mermaid=require_spec_mermaid,
         spec_mermaid_since=spec_mermaid_since,
+    )
+    spec_alternatives = check_spec_alternatives(
+        artifacts,
+        repo,
+        problems,
+        require_spec_alternatives=require_spec_alternatives,
+        spec_alternatives_since=spec_alternatives_since,
     )
     code_checked = 0
     if args.require_plan_for_code:
@@ -596,7 +669,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"docs-chain: {len(artifacts)} YAML artifacts, {citations} citations, "
         f"{commits} shipped commits, {boxes} shipped plans, {mapped} feature-map checks, "
-        f"{spec_diagrams} spec diagram check(s), {rules} cross-artifact rules{extra}, all consistent"
+        f"{spec_diagrams} spec diagram check(s), {spec_alternatives} spec alternatives check(s), "
+        f"{rules} cross-artifact rules{extra}, all consistent"
     )
     return 0
 

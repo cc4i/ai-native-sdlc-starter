@@ -91,12 +91,15 @@ class TestBootstrapE2E(unittest.TestCase):
                 ".sdlc/manifest.json",
                 ".claude/settings.json",
                 ".claude/agents/verifier.md",
+                ".claude/commands/drift-report.md",
                 ".gemini/hooks.json",
                 ".gemini/agents/auditor.md",
                 ".gemini/skills/tdd/SKILL.md",
                 ".gemini/skills/tdd/mocking.md",
                 ".gemini/skills/tdd/tests.md",
+                ".gemini/skills/drift-report/SKILL.md",
                 ".agents/skills/tdd/SKILL.md",
+                ".agents/skills/drift-report/SKILL.md",
                 ".sdlc/scripts/agent_guard.py",
                 ".sdlc/scripts/check_docs_chain.py",
                 ".sdlc/scripts/generate_docs_index.py",
@@ -156,8 +159,11 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertFalse(guard_cfg.get("enable_live_receipt_gate"))
             self.assertEqual(guard_cfg.get("legacy_max_number"), -1)
             self.assertTrue(guard_cfg.get("require_plan_before_code"))
+            self.assertFalse(guard_cfg.get("enforce_plan_file_boundary"))
             self.assertTrue(guard_cfg.get("require_spec_mermaid"))
             self.assertEqual(guard_cfg.get("spec_mermaid_since"), "")
+            self.assertTrue(guard_cfg.get("require_spec_alternatives"))
+            self.assertEqual(guard_cfg.get("spec_alternatives_since"), "")
             self.assertIn("app/", guard_cfg.get("code_prefixes", []))
             self.assertIn(".sdlc/scripts/", guard_cfg.get("code_prefixes", []))
 
@@ -169,9 +175,18 @@ class TestBootstrapE2E(unittest.TestCase):
                 "flowchart",
                 "Sequence Diagram",
                 "sequenceDiagram",
+                "Alternatives Considered",
+                "Risks, Failure Modes & Mitigations",
             ):
                 self.assertIn(token, spec_tpl)
             self.assertNotIn("\u2014", spec_tpl)
+
+            plan_tpl = (target / "docs" / "templates" / "plan.template.md").read_text(
+                encoding="utf-8"
+            )
+            for token in ("Create | Modify | Delete", "Zero-Decision"):
+                self.assertIn(token, plan_tpl)
+            self.assertNotIn("\u2014", plan_tpl)
 
             # Git hooks must be auto-activated & working tree clean after bootstrap git init
             hooks_path = _run(["git", "config", "--get", "core.hooksPath"], target)
@@ -225,6 +240,29 @@ class TestBootstrapE2E(unittest.TestCase):
             finally:
                 if bad_spec.exists():
                     bad_spec.unlink()
+
+            # check_docs_chain.py must also fail day-1 on a spec missing Alternatives Considered
+            bad_alts_spec = target / "docs" / "specs" / "2026-12-03-missing-alts-design.md"
+            try:
+                bad_alts_spec.write_text(
+                    "---\nslug: missing-alts\nkind: spec\nstatus: draft\n---\n"
+                    "# Spec Without Alternatives\n\n"
+                    "## 3.1 System Architecture Diagram\n\n"
+                    "```mermaid\nflowchart LR\n    Client --> Gateway\n```\n\n"
+                    "## 3.2 Sequence Diagram\n\n"
+                    "```mermaid\nsequenceDiagram\n    Client->>Gateway: GET\n```\n",
+                    encoding="utf-8",
+                )
+                chk_alts = _run(["python3", ".sdlc/scripts/check_docs_chain.py"], target)
+                self.assertEqual(
+                    chk_alts.returncode,
+                    1,
+                    "Expected check_docs_chain.py to reject spec missing Alternatives Considered",
+                )
+                self.assertIn("Alternatives Considered", chk_alts.stdout + chk_alts.stderr)
+            finally:
+                if bad_alts_spec.exists():
+                    bad_alts_spec.unlink()
 
             # Active pre-commit hook must block committing unplanned src/ code on a feature branch
             _run(["git", "checkout", "-b", "feat/unplanned"], target)

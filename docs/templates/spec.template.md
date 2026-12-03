@@ -114,7 +114,23 @@ sequenceDiagram
 
 ---
 
-## 4. Policy, Security & Quality Constraints
+## 4. Alternatives Considered & Trade-Offs
+*Document non-trivial architectural options evaluated before committing to the design above (up to 3 options). Never leave empty once authored.*
+
+1. **[Rejected Option Name]**: [Brief summary of alternative architecture, storage, or protocol].
+   - *Rejected by author*: [Concrete trade-off or failure risk explaining why this option was declined].
+
+---
+
+## 5. Risks, Failure Modes & Mitigations
+
+| Risk / Failure Mode | Impact | Mitigation |
+| :--- | :--- | :--- |
+| [External API timeout or schema drift] | [Service degradation or blocked deploy] | [Timeout, circuit breaker, or backward-compatible parser] |
+
+---
+
+## 6. Policy, Security & Quality Constraints
 
 - [ ] **Authentication & Access Control**: RBAC/ABAC verified on all routes.
 - [ ] **Input Validation**: Strict schema enforcement; reject unknown fields.
@@ -123,8 +139,8 @@ sequenceDiagram
 
 ---
 
-## 5. Adversarial Review & Sign-Off
+## 7. Adversarial Review & Sign-Off
 
-- **Spec Gate Verdict**: [ ] PASSED by `spec-validator` (2-of-3 skeptic majority)
+- **Spec Gate Verdict**: [ ] PASSED by `spec-validator` (stateless Goldfish review; 2-of-3 skeptic majority)
 - **Sign-off**: [ ] Tech Lead / Architect approval on YYYY-MM-DD
-- **Ready for Stage 3 (Build)**: `plans/[NNN-title].md`
+- **Ready for Stage 3 (Build)**: `docs/plans/YYYY-MM-DD-[feature-slug]-phase-1.md`

@@ -12,6 +12,7 @@ This directory houses all Stage 3 implementation plans and release roadmaps.
 7. **Feature-Map Accounting**: Once `docs/FEATURE-MAP.md` exists, every new `shipped` plan must account for it explicitly (either updating `docs/FEATURE-MAP.md` or noting `- [x] Update docs/FEATURE-MAP.md - N/A (<reason>)`).
 8. **Adversarial Plan Validation**: Run the `plan-validator` subagent to catch ordering bugs and false codebase assumptions.
 9. **Living Document**: Check off tasks as you complete them and stamp `status: shipped` + `shipped: <short-sha>` once the implementation commit lands.
+10. **File Change Map Scope & Zero-Decision Rule**: Declare every target file under `## 2. File Change Map` with `Create | Modify | Delete` change types and leave zero unresolved design decisions in the plan. When `enforce_plan_file_boundary: true` is set in `sdlc-guard.json` (`.sdlc/guard.json`), `scripts/agent_guard.py` enforces this map as an explicit `code_prefixes` write allowlist.
 
 ## 📄 File Naming Convention
 - `00-ROADMAP.md` (Release milestones and progress tracking)

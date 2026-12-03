@@ -24,12 +24,15 @@ parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
 
 ## 2. File Change Map
 
+*Target Scope & File Boundary (`Create | Modify | Delete`) & Zero-Decision Rule: Every API route, file path, schema change, and choice must already be settled here before implementation begins. When `enforce_plan_file_boundary: true` is enabled in `sdlc-guard.json` (`.sdlc/guard.json`), writes to `code_prefixes` paths outside this table are denied automatically.*
+
 | Path | Change Type | Purpose / Description |
 | :--- | :--- | :--- |
-| `src/domain/claims/status.ts` | New / Modify | Core domain logic for claims status evaluation |
+| `src/domain/claims/status.ts` | Create \| Modify | Core domain logic for claims status evaluation |
 | `src/api/routes/claims.ts` | Modify | Expose GET endpoint with schema validation |
-| `tests/unit/claims_test.ts` | New | Unit test coverage for domain rules |
-| `tests/integration/api_test.ts` | New / Modify | End-to-end HTTP contract tests |
+| `tests/unit/claims_test.ts` | Create | Unit test coverage for domain rules |
+| `tests/integration/api_test.ts` | Create \| Modify | End-to-end HTTP contract tests |
+| `src/legacy/unused_stub.ts` | Delete | Remove superseded legacy helper (if applicable) |
 
 ---
 

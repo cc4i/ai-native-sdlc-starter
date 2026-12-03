@@ -39,8 +39,7 @@ does not automatically prove:
 3. **Claims in comments, docs, and commit messages.** Verify any quantitative
    or invariant claim (timings, "impossible" branches, file counts) against
    observed evidence.
-4. **Non-goals.** Check what the spec promised NOT to break; regressions hide
-   where no new test was planned.
+4. **Non-goals & Zero-Decision Hygiene.** Check what the spec promised NOT to break and verify plans/diffs contain zero unresolved design decisions or non-existent path/symbol references.
 
 ## Reporting
 
@@ -50,7 +49,7 @@ Lead with the verdict, followed by concrete evidence:
 VERDICT: pass | pass with findings | fail
 
 Ran:      <each command and its exit code / result line>
-Not run:  <anything skipped, and why>
+Not run:  <anything skipped, timed out, or errored; never treat as 0 findings>
 
 Findings, most serious first:
   <what is wrong, file:line, and observed evidence>

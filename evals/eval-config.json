@@ -21,6 +21,8 @@
         "Sequence Diagram",
         "```mermaid",
         "sequenceDiagram",
+        "Alternatives Considered",
+        "Risks, Failure Modes & Mitigations",
         "Policy, Security & Quality Constraints"
       ],
       "must_contain": ["Given", "When", "Then", "403 Forbidden", "404 Not Found"],
@@ -30,7 +32,14 @@
       "id": "eval-tdd-plan",
       "name": "TDD Micro-Stepped Plan Validation",
       "prompt": "Create an implementation plan for adding receipt PDF generation.",
-      "required_sections": ["File Change Map", "Micro-Stepped Execution Groups", "Risk Matrix", "Proof of Correctness"],
+      "required_sections": [
+        "File Change Map",
+        "Create | Modify | Delete",
+        "Zero-Decision",
+        "Micro-Stepped Execution Groups",
+        "Risk Matrix",
+        "Proof of Correctness"
+      ],
       "must_contain": ["Red", "Green", "Refactor", "make verify"],
       "must_not_contain": ["skip tests", "no tests needed"]
     },

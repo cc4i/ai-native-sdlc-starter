@@ -491,6 +491,7 @@ mkdir -p \
     .gemini/skills/secure-api-design \
     .gemini/skills/verifier-loop \
     .gemini/skills/adversarial-review \
+    .gemini/skills/drift-report \
     .gemini/skills/tdd \
     .gemini/agents \
     .github/workflows
@@ -681,7 +682,23 @@ sequenceDiagram
 
 ---
 
-## 4. Policy, Security & Quality Constraints
+## 4. Alternatives Considered & Trade-Offs
+*Document non-trivial architectural options evaluated before committing to the design above (up to 3 options). Never leave empty once authored.*
+
+1. **[Rejected Option Name]**: [Brief summary of alternative architecture, storage, or protocol].
+   - *Rejected by author*: [Concrete trade-off or failure risk explaining why this option was declined].
+
+---
+
+## 5. Risks, Failure Modes & Mitigations
+
+| Risk / Failure Mode | Impact | Mitigation |
+| :--- | :--- | :--- |
+| [External API timeout or schema drift] | [Service degradation or blocked deploy] | [Timeout, circuit breaker, or backward-compatible parser] |
+
+---
+
+## 6. Policy, Security & Quality Constraints
 
 - [ ] **Authentication & Access Control**: RBAC/ABAC verified on all routes.
 - [ ] **Input Validation**: Strict schema enforcement; reject unknown fields.
@@ -690,11 +707,11 @@ sequenceDiagram
 
 ---
 
-## 5. Adversarial Review & Sign-Off
+## 7. Adversarial Review & Sign-Off
 
-- **Spec Gate Verdict**: [ ] PASSED by `spec-validator` (2-of-3 skeptic majority)
+- **Spec Gate Verdict**: [ ] PASSED by `spec-validator` (stateless Goldfish review; 2-of-3 skeptic majority)
 - **Sign-off**: [ ] Tech Lead / Architect approval on YYYY-MM-DD
-- **Ready for Stage 3 (Build)**: `plans/[NNN-title].md`
+- **Ready for Stage 3 (Build)**: `docs/plans/YYYY-MM-DD-[feature-slug]-phase-1.md`
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > docs/templates/plan.template.md
 ---
@@ -723,12 +740,15 @@ parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
 
 ## 2. File Change Map
 
+*Target Scope & File Boundary (`Create | Modify | Delete`) & Zero-Decision Rule: Every API route, file path, schema change, and choice must already be settled here before implementation begins. When `enforce_plan_file_boundary: true` is enabled in `sdlc-guard.json` (`.sdlc/guard.json`), writes to `code_prefixes` paths outside this table are denied automatically.*
+
 | Path | Change Type | Purpose / Description |
 | :--- | :--- | :--- |
-| `src/domain/claims/status.ts` | New / Modify | Core domain logic for claims status evaluation |
+| `src/domain/claims/status.ts` | Create \| Modify | Core domain logic for claims status evaluation |
 | `src/api/routes/claims.ts` | Modify | Expose GET endpoint with schema validation |
-| `tests/unit/claims_test.ts` | New | Unit test coverage for domain rules |
-| `tests/integration/api_test.ts` | New / Modify | End-to-end HTTP contract tests |
+| `tests/unit/claims_test.ts` | Create | Unit test coverage for domain rules |
+| `tests/integration/api_test.ts` | Create \| Modify | End-to-end HTTP contract tests |
+| `src/legacy/unused_stub.ts` | Delete | Remove superseded legacy helper (if applicable) |
 
 ---
 
@@ -901,6 +921,7 @@ This directory houses all Stage 3 implementation plans and release roadmaps.
 7. **Feature-Map Accounting**: Once `docs/FEATURE-MAP.md` exists, every new `shipped` plan must account for it explicitly (either updating `docs/FEATURE-MAP.md` or noting `- [x] Update docs/FEATURE-MAP.md - N/A (<reason>)`).
 8. **Adversarial Plan Validation**: Run the `plan-validator` subagent to catch ordering bugs and false codebase assumptions.
 9. **Living Document**: Check off tasks as you complete them and stamp `status: shipped` + `shipped: <short-sha>` once the implementation commit lands.
+10. **File Change Map Scope & Zero-Decision Rule**: Declare every target file under `## 2. File Change Map` with `Create | Modify | Delete` change types and leave zero unresolved design decisions in the plan. When `enforce_plan_file_boundary: true` is set in `@GUARD_CFG_REL@`, `@SDLC_SCRIPTS_REL@/agent_guard.py` enforces this map as an explicit `code_prefixes` write allowlist.
 
 ## 📄 File Naming Convention
 - `00-ROADMAP.md` (Release milestones and progress tracking)
@@ -1082,6 +1103,29 @@ def isolate_cloud_and_llm_credentials(
 ```
 
 Pair this with network-layer transport mocks (`httpx.MockTransport` or injected fake clients) so any accidental outbound call fails immediately rather than silently billing an account.
+
+---
+
+## Recipe 4: Elephant-Goldfish Model (EGM) Companion Workflow
+
+- **Applies when**: You install the optional upstream [Elephant-Goldfish Model (`egm`)](https://github.com/google/elephant-goldfish-model) plugin alongside this harness (see `docs/references/companion-plugins.md`) without vendoring plugin source code.
+- **Optionality**: Optional non-blocking companion (native skills, agents, and deterministic CI/git hooks enforce the full SDLC chain independently when `egm` is absent).
+
+### SDLC Stage Mapping (Preset Composition)
+
+| SDLC Stage | Recommended EGM Command | Harness Target / Gate |
+| :--- | :--- | :--- |
+| **Stage 1 (Intent Capture)** | `/egm:egm-brainstorm` | Challenges problem statement, non-goals, and design trade-offs before authoring `docs/intent/YYYY-MM-DD-<slug>-intent.md` |
+| **Stage 2 (Design Spec)** | `/egm:egm-review` (preset: `"Feature spec only"`) + `/egm:egm-resolve` | Runs stateless Goldfish Paraphrase-First and hostile design checks before promoting `status: draft -> approved`; classify findings 4 ways (`PROPOSE FIX`, `CONTEST`, `ESCALATE`, `DECLINE`) |
+| **Stage 3 (Implementation Plan)** | `/egm:egm-review` (preset: `"Implementation plan only"`) + `/egm:egm-resolve` | Audits `## 2. File Change Map` (`Create \| Modify \| Delete`), Zero-Decision readiness, and Non-Existent References before promoting `status: draft -> in-progress` |
+| **Stage 6 (Post-Ship Hygiene)** | `/egm:egm-drift-report` | Audits checked-in `docs/specs/*.md` against `src/` and `scripts/` for Missing Features, Incomplete Models, Logic Shortcuts, and Architectural Divergence |
+
+### Suggested Workflow Walkthrough
+
+1. Install `egm` if desired using the commands in `docs/references/companion-plugins.md` (or skip and rely on native skills).
+2. **Stage 1**: Run `/egm:egm-brainstorm` on your feature idea, then run `make new-intent TITLE="My Feature"` and capture accepted constraints in `docs/intent/`.
+3. **Stage 2 & 3**: Draft a spec (`docs/templates/spec.template.md` with Mermaid diagrams, `Alternatives Considered`, and `Risks, Failure Modes & Mitigations`), run `/egm:egm-review` (`"Feature spec only"`), triage findings with `/egm:egm-resolve`, confirm design (`status: approved`), write a plan (`docs/templates/plan.template.md`), and run `/egm:egm-review` (`"Implementation plan only"`).
+4. **Stage 6**: Run `/egm:egm-drift-report` (or the native `drift-report` skill / `/drift-report` slash command) to audit `docs/specs/` against current implementation files.
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > docs/references/companion-plugins.md
@@ -1110,7 +1154,7 @@ Every registered optional companion entry specifies:
 - **Optionality**: Optional companion (non-blocking when absent; zero files vendored into starter scripts)
 - **SDLC Stage Mapping**:
   - **Stage 1 (Intent Capture)**: `/egm:egm-brainstorm` for structured multi-perspective problem interrogation before drafting `docs/intent/`
-  - **Stage 2 & 3 (Design & Plan Review)**: `/egm:egm-review` and `/egm:egm-resolve` for stateless Goldfish comprehension, architectural alternatives challenge, and finding triage before Hard Confirm gates
+  - **Stage 2 & 3 (Design & Plan Review)**: `/egm:egm-review` (`"Feature spec only"` / `"Implementation plan only"`) and `/egm:egm-resolve` for stateless Goldfish comprehension, architectural alternatives challenge, and finding triage before Hard Confirm gates
   - **Stage 6 (Post-Ship Hygiene)**: `/egm:egm-drift-report` to audit checked-in specs against implementation drift
 - **Install Commands**:
   - **Antigravity**:
@@ -1125,7 +1169,7 @@ Every registered optional companion entry specifies:
     ```bash
     codex plugin marketplace add google/elephant-goldfish-model && codex plugin add egm@egm
     ```
-- **Graceful Degradation**: Without `egm`, native `.gemini/skills/{intent-capture,spec-architect,adversarial-review}/`, `.gemini/agents/auditor.md`, `.claude/agents/verifier.md`, and deterministic CI/git hooks enforce the full SDLC chain independently.
+- **Graceful Degradation**: Without `egm`, native `.gemini/skills/{intent-capture,spec-architect,adversarial-review,drift-report}/`, `.claude/commands/drift-report.md`, `.gemini/agents/auditor.md`, `.claude/agents/verifier.md`, and deterministic CI/git hooks enforce the full SDLC chain independently.
 
 ---
 
@@ -1160,6 +1204,7 @@ This directory houses all Stage 2 technical design and requirements specificatio
 5. **Institutional Skill Application**: Specs must apply corporate security, brand, and UX skills during generation.
 6. **Adversarial Spec Validation**: Run the `spec-validator` subagent (3-skeptic majority review) to detect ambiguities and holes before writing plans.
 7. **Optional Companion Plugins Convention**: Any future spec integrating an external plugin or optional CLI companion MUST register it in `docs/references/companion-plugins.md` (with install commands per agent and SDLC stage mapping), remain strictly non-blocking when absent, and surface install reminders via the standard `bootstrap.sh` completion banner and scaffolded `README.md` section rather than vendoring plugin code.
+8. **Alternatives Considered & Risk Accountability**: Every new design spec MUST document non-trivial rejected options in `## 4. Alternatives Considered & Trade-Offs` and failure mitigations in `## 5. Risks, Failure Modes & Mitigations`. `@SDLC_SCRIPTS_REL@/check_docs_chain.py` enforces non-empty `Alternatives Considered` sections via `require_spec_alternatives` and `spec_alternatives_since` in `@GUARD_CFG_REL@`.
 
 ## 📄 File Naming Convention
 - `YYYY-MM-DD-<slug>-design.md` (Required for all new designs, e.g., `2026-12-01-claims-status-design.md`)
@@ -1344,8 +1389,7 @@ does not automatically prove:
 3. **Claims in comments, docs, and commit messages.** Verify any quantitative
    or invariant claim (timings, "impossible" branches, file counts) against
    observed evidence.
-4. **Non-goals.** Check what the spec promised NOT to break; regressions hide
-   where no new test was planned.
+4. **Non-goals & Zero-Decision Hygiene.** Check what the spec promised NOT to break and verify plans/diffs contain zero unresolved design decisions or non-existent path/symbol references.
 
 ## Reporting
 
@@ -1355,7 +1399,7 @@ Lead with the verdict, followed by concrete evidence:
 VERDICT: pass | pass with findings | fail
 
 Ran:      <each command and its exit code / result line>
-Not run:  <anything skipped, and why>
+Not run:  <anything skipped, timed out, or errored; never treat as 0 findings>
 
 Findings, most serious first:
   <what is wrong, file:line, and observed evidence>
@@ -1421,13 +1465,13 @@ cat << 'SDLC_EMBED_EOF' > .gemini/agents/auditor.md
 ## Guidelines
 - **Never edit, write, or commit implementation code directly.** Report objective findings with exact `file:line` evidence and command outputs.
 - Run `make verify`, `make eval`, `python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py`, `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check`, and `python3 @SDLC_SCRIPTS_REL@/check_agents_md.py`.
-- Hunt for anti-shortcuts (leftover TODOs, stub methods, disabled tests, fake mock returns, tautological assertions).
+- Hunt for anti-shortcuts (leftover TODOs, stub methods, disabled tests, fake mock returns, tautological assertions, unresolved design decisions or non-existent references in `docs/plans/`).
 - Apply **4 "Beyond Green" Checks**:
   1. **Test sensitivity**: Confirm a test exists that fails if the implementation change is reverted.
   2. **Adjacent neighbours**: Check callers, shared schemas, and configs that interact with modified paths.
   3. **Comment & doc claims**: Verify quantitative or invariant claims against actual code and test runs.
   4. **Non-goals**: Verify capabilities declared out-of-scope suffered zero regressions.
-- Never write "should work" or "looks correct". Explicitly separate commands `Ran` from `Not run`, and format findings adhering to `docs/templates/review.template.md` (`VERDICT: pass | pass with findings | fail`).
+- Never write "should work" or "looks correct". Explicitly separate `Ran` checks from `Not run` checks (any timed-out or skipped reviewer MUST be reported under `not run`, never counted as `0 findings`), and format findings adhering to `docs/templates/review.template.md` (`VERDICT: pass | pass with findings | fail`).
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .gemini/skills/intent-capture/SKILL.md
@@ -1446,16 +1490,27 @@ SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .gemini/skills/spec-architect/SKILL.md
 ---
 name: spec-architect
-description: Transform an approved intent.md into an unambiguous, testable technical spec.md with Mermaid diagrams and Gherkin acceptance criteria.
+description: Transform an approved intent.md into an unambiguous, testable technical spec.md with Mermaid diagrams, Gherkin acceptance criteria, Author-Decides architecture options, Alternatives Considered, and Risks.
 ---
 
 # Spec Architect Skill
 
-1. Parse problem, constraints, and open questions from linked intent artifact.
-2. Apply `secure-api-design` standards.
-3. Author a Mermaid system architecture diagram (`flowchart`) in Section 3.1, and a Mermaid `sequenceDiagram` in Section 3.2 for complicated flows (or explicit `N/A` rationale for single-hop CRUD).
-4. Draft Gherkin scenarios (`Given / When / Then`) covering happy paths, auth errors, boundary inputs, and timeouts.
-5. Output using `docs/templates/spec.template.md` to `docs/specs/YYYY-MM-DD-<slug>-design.md` with YAML front matter (`status: draft`).
+Use this skill to convert `docs/intent/YYYY-MM-DD-[feature-slug]-intent.md` into a formal `docs/specs/YYYY-MM-DD-[feature-slug]-design.md`.
+
+## 🎯 Process
+1. **Intent Reconciliation**: Read the linked intent artifact and verify whether goals, scope boundaries, and constraints agree. Surface any contradiction before authoring architecture.
+2. **Author Decides Architecture (Up to 3 Options)**:
+   - Evaluate up to 3 concrete architectural approaches and select one decisive recommendation without hiding trade-offs.
+   - Record every non-trivial declined option and the author's concrete rejection rationale under `## 4. Alternatives Considered & Trade-Offs`.
+   - Document operational failure modes and mitigations in `## 5. Risks, Failure Modes & Mitigations`.
+3. **Apply Security, Mermaid Diagrams & Gherkin Scenarios**:
+   - Apply `secure-api-design` skill rules (auth, rate limiting, zero-PII logging).
+   - Include a Mermaid system architecture diagram (`flowchart`) in Section 3.1 showing component boundaries, trust boundaries, and data stores.
+   - Include a Mermaid sequence diagram (`sequenceDiagram`) in Section 3.2 for complicated multi-step, async, cross-service, or branching flows (or state explicit `N/A: single-hop flow covered by Section 3.1` for trivial single-hop CRUD).
+   - Every requirement MUST contain testable `Given / When / Then` acceptance criteria covering happy paths, auth/forbidden failures, malformed/boundary inputs, and timeouts.
+4. **Zero-Decision Readiness & Save**:
+   - Resolve schema, route, and edge-case choices inside the spec so downstream plans obey the Zero-Decision Rule.
+   - Format strictly using `docs/templates/spec.template.md` and save to `docs/specs/YYYY-MM-DD-[feature-slug]-design.md` with YAML front matter (`status: draft`).
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .gemini/skills/secure-api-design/SKILL.md
@@ -1488,14 +1543,60 @@ SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .gemini/skills/adversarial-review/SKILL.md
 ---
 name: adversarial-review
-description: Conduct multi-perspective adversarial review on specs, plans, and diffs.
+description: Conduct stateless Goldfish adversarial review on specs, plans, and diffs with Paraphrase-First comprehension, Zero-Decision checks, explicit not-run accounting, and 4-way finding resolution.
 ---
 
 # Adversarial Review Skill
 
-1. Default to skepticism: search for hidden race conditions, missing edge cases, and anti-shortcuts.
-2. Classify findings into: Blocker, Important, Nit.
-3. Format output adhering to `docs/templates/review.template.md`.
+Use this skill when auditing specs, plans, or code diffs before human confirmation or commit sign-off.
+
+## 🎯 Review Posture: Stateless Goldfish Isolation
+- Invoke reviewers in fresh, read-only contexts with **no shared author narrative** ("Goldfish isolation") so unstated assumptions surface immediately.
+- Never extrapolate from failed or timed-out reviewers: record any incomplete review explicitly as `not run` (never report as `0 findings`).
+
+## 🔍 Review Passes
+
+1. **Paraphrase-First & Spec/Intent Fidelity Pass**:
+   - Restate the spec's end-to-end architecture and acceptance guarantees in plain language BEFORE checking line-level defects to expose comprehension gaps against `docs/intent/`.
+   - Confirm rejected options in `## 4. Alternatives Considered & Trade-Offs` and failure modes in `## 5. Risks, Failure Modes & Mitigations` are substantive and uncontradicted.
+2. **Zero-Decision & Non-Existent Reference Pass (Plans & Diffs)**:
+   - On `docs/plans/`, verify zero unresolved design choices remain ("Zero-Decision Rule"), `## 2. File Change Map` uses explicit `Create | Modify | Delete` scope, and every cited path, symbol, or endpoint exists or is explicitly marked `Create`.
+3. **Security, Boundary & Anti-Shortcut Pass**:
+   - Hunt auth bypasses, unvalidated inputs, hardcoded secrets, silent exception swallows, hidden `TODO` stubs, fake mocks, or weakened tests.
+
+## ⚖️ 4-Way Finding Resolution & Output Format
+Triage every reported finding explicitly using one of four dispositions:
+- **`PROPOSE FIX`**: Real defect; propose the exact spec, plan, or code patch for human sign-off.
+- **`CONTEST`**: Finding is factually incorrect; cite exact `file:line` counter-evidence.
+- **`ESCALATE`**: Valid ambiguity or trade-off requiring an explicit human product/architecture choice.
+- **`DECLINE`**: Intentional non-goal or acceptable trade-off documented with rationale.
+
+Format audit reports adhering strictly to `docs/templates/review.template.md` (`Blocker`, `Important`, `Nit`).
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > .gemini/skills/drift-report/SKILL.md
+---
+name: drift-report
+description: Audit checked-in docs/specs/ specifications against src/ and scripts/ implementation code to surface semantic drift, missing features, incomplete models, and logic shortcuts.
+---
+
+# Spec-to-Code Drift Audit Skill
+
+Use this skill in Stage 5/6 or after refactors to detect semantic drift between approved `docs/specs/*.md` and live code in `src/` and `scripts/` (never report guesses without direct file reads).
+
+## 🔍 Audit Categories
+
+Inspect every active spec (`status: approved`, excluding `superseded` or `draft`) and classify observed discrepancies using `spec_path:section` vs `code_path:line` citations:
+
+1. **Missing Features**: Accepted Gherkin scenarios or API/CLI contracts absent from implementation or tests.
+2. **Incomplete Models**: Missing schema fields, validation rules, error codes, or edge-case guards promised by the spec.
+3. **Logic Shortcuts**: Hardcoded bypasses, unapproved stubs, swallowed exceptions, or weakened assertions masking spec requirements.
+4. **Architectural Divergence**: Module boundaries, persistence patterns, or call flows that evolved away from the spec's Mermaid diagram or contracts without a superseding amendment.
+
+## 📋 Output Contract
+
+- List specs audited, files inspected, and exact status (`CLEAN` or categorized findings with `spec_path:section` and `code_path:line`).
+- Recommend concrete remediation: update code/tests to match spec, or draft a spec amendment / new Stage 1 intent if behavior intentionally changed.
 SDLC_EMBED_EOF
 
 # Mirror skills to .agents/skills for DeepSeek Harness and Open Agent standard
@@ -1511,8 +1612,15 @@ SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .gemini/agents/architect.md
 # Architect Subagent
-**Role**: Technical Spec & TDD Implementation Planning  
-Produce Mermaid architecture and sequence diagrams, Gherkin `docs/specs/`, and micro-stepped `docs/plans/` with safety harnesses. Never edit code directly.
+
+**Role**: Chief Software Architect  
+**Focus**: Technical specification, system design, data modeling, micro-stepped implementation planning.
+
+## Guidelines
+- Never edit production source code directly.
+- Ground all designs in existing codebase patterns and approved `intent.md` files (Intent Reconciliation first).
+- Produce comprehensive `specs/` (with Mermaid architecture diagrams, `sequenceDiagram` blocks for complex flows, Gherkin scenarios, `Alternatives Considered & Trade-Offs`, and `Risks, Failure Modes & Mitigations` per `docs/templates/spec.template.md`) and micro-stepped `plans/` (with `Create | Modify | Delete` File Change Maps, Zero-Decision readiness, and TDD execution groups per `docs/templates/plan.template.md`).
+- Design test-first harnesses and explicitly identify high-risk integration points.
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .gemini/agents/engineer.md
@@ -1537,10 +1645,17 @@ SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .claude/commands/spec-architect.md
 ---
-description: Transform an approved intent.md into an unambiguous Gherkin-compliant technical specification
+description: Transform an approved intent.md into an unambiguous Gherkin-compliant technical specification with Alternatives Considered and Risks
 ---
 
-Read the linked `docs/intent/YYYY-MM-DD-<slug>-intent.md`, author a Mermaid system architecture diagram (`flowchart`) in Section 3.1 and a Mermaid `sequenceDiagram` in Section 3.2 for complicated flows (or explicit `N/A` for single-hop CRUD), draft Gherkin acceptance scenarios covering happy paths, edge cases, auth, and errors following `docs/templates/spec.template.md`, and save to `docs/specs/YYYY-MM-DD-<slug>-design.md`.
+You are the Spec Architect. Your mission is to take an approved intent artifact from `docs/intent/` and transform it into a formal specification:
+
+1. **Intent Reconciliation**: Read the linked `docs/intent/YYYY-MM-DD-[feature-slug]-intent.md` (or legacy `docs/intent/NNN-[feature-slug].md`) and flag any contradiction in scope or constraints.
+2. **Author Decides Architecture (Up to 3 Options)**: Compare up to 3 concrete architectural approaches, select one decisive recommendation, record declined options in `## 4. Alternatives Considered & Trade-Offs`, and populate `## 5. Risks, Failure Modes & Mitigations`.
+3. Author a Mermaid system architecture diagram (`flowchart`) in Section 3.1, and a Mermaid `sequenceDiagram` in Section 3.2 for complicated flows (or explicit `N/A` rationale for trivial single-hop CRUD).
+4. Formulate rigorous Gherkin acceptance scenarios (`Given / When / Then`) covering happy path, boundary inputs, auth/error handling, and timeouts.
+5. Structure strictly according to `docs/templates/spec.template.md` with YAML front matter (`status: draft`) and zero unresolved design decisions.
+6. Save to `docs/specs/YYYY-MM-DD-[feature-slug]-design.md` and inform the user that the spec is ready for Hard Confirm design review (`adversarial-review` / `/egm:egm-review`).
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .claude/commands/verify.md
@@ -1557,6 +1672,22 @@ description: Run adversarial PR review against @REVIEW_REL@ and docs/specs/
 ---
 
 Review the branch diff against `@REVIEW_REL@` and linked `docs/specs/` / `docs/plans/`. Categorize findings into Blocker, Important, and Nit with file:line citations.
+SDLC_EMBED_EOF
+
+cat << 'SDLC_EMBED_EOF' > .claude/commands/drift-report.md
+---
+description: Audit checked-in docs/specs/ against src/ and scripts/ for spec-to-code semantic drift
+---
+
+Follow `.gemini/skills/drift-report/SKILL.md` to audit active specifications under `docs/specs/` against current implementation files in `src/`, `scripts/`, and `tests/`.
+
+Report findings categorized into:
+1. **Missing Features**
+2. **Incomplete Models**
+3. **Logic Shortcuts**
+4. **Architectural Divergence**
+
+Cite exact `spec_path` sections and `code_path:line` evidence for every finding, or state `CLEAN` per audited spec when implementation matches all contracts.
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > .claude/commands/new-intent.md
@@ -1637,7 +1768,7 @@ Stack: **@STACK@**
 
 ## ⚡ Claude Code Slash Commands (`.claude/commands/`)
 
-- `/grill-me`, `/spec-architect`, `/verify`, `/review-pr`, `/new-intent`
+- `/grill-me`, `/spec-architect`, `/verify`, `/review-pr`, `/drift-report`, `/new-intent`
 SDLC_EMBED_EOF
 
 if [ "$HAS_DSH" = true ]; then
@@ -1745,6 +1876,7 @@ Fail-open on malformed JSON or missing optional scripts so parsing bugs never de
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import re
 import shlex
@@ -1770,6 +1902,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     ],
     "require_plan_before_code": True,
     "require_design_confirm": True,
+    "enforce_plan_file_boundary": False,
     "legacy_max_number": 12,
     "protected_paths": [],
     "screenshot_dir": ".playwright-mcp/",
@@ -1809,6 +1942,11 @@ _GIT_PUSH_MAIN_REFSPEC = re.compile(
     r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*push\b[^\n|;&]*\s(?:[^\s:]+:)?main(?:\s|[;&|)]|$)"
 )
 _STATUS_SHIPPED_LINE = re.compile(r"^\s*status\s*:\s*shipped\s*(?:#.*)?$", re.MULTILINE)
+_FILE_MAP_SECTION = re.compile(
+    r"^#{2,4}\s+(?:\d+\.\s+)?file\s+change\s+map\b[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+_BACKTICK_TOKEN = re.compile(r"`([^`]+)`")
 _SAFE_RECEIPT_READ_CMD = re.compile(
     r"\A\s*(?:python3?\s+\S*verify_live_receipt\.py(?:\s+[^>|;&`\n]*)?|"
     r"(?:cat|jq|ls|stat)\s+[^>|;&`\n]*|"
@@ -1909,6 +2047,47 @@ def _draft_specs(repo_root: Path) -> list[str]:
     return drafts
 
 
+def _extract_file_change_map_patterns(plan_text: str) -> list[str]:
+    patterns: list[str] = []
+    for match in _FILE_MAP_SECTION.finditer(plan_text):
+        body = match.group(1) or ""
+        for raw_line in body.splitlines():
+            stripped = raw_line.strip()
+            if not stripped.startswith("|"):
+                continue
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if not cells:
+                continue
+            first = cells[0]
+            if not first or all(ch in "-: " for ch in first):
+                continue
+            if first.lower() in {"path", "file", "files", "target", "target path"}:
+                continue
+            bt = _BACKTICK_TOKEN.search(first)
+            token = (bt.group(1) if bt else first).strip()
+            token = token.replace("\\", "/")
+            while token.startswith("./"):
+                token = token[2:]
+            if not token or token.startswith("["):
+                continue
+            patterns.append(token)
+    return patterns
+
+
+def _path_matches_boundary(rel: str, patterns: list[str]) -> bool:
+    norm_rel = rel.replace("\\", "/")
+    while norm_rel.startswith("./"):
+        norm_rel = norm_rel[2:]
+    for pat in patterns:
+        if pat.endswith("/") and norm_rel.startswith(pat):
+            return True
+        if norm_rel == pat or fnmatch.fnmatch(norm_rel, pat):
+            return True
+        if "/**/" in pat and fnmatch.fnmatch(norm_rel, pat.replace("/**/", "/")):
+            return True
+    return False
+
+
 def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> str | None:
     if cfg.get("require_design_confirm", True):
         drafts = _draft_specs(repo_root)
@@ -1931,6 +2110,7 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
 
     active_valid_plan = False
     active_parent_error: str | None = None
+    active_plan_texts: list[str] = []
     for plan_path in sorted(plans_dir.glob("*.md")):
         if plan_path.name in ("README.md", "00-ROADMAP.md"):
             continue
@@ -1967,6 +2147,7 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
                     )
                     continue
             active_valid_plan = True
+            active_plan_texts.append(plan_text)
 
     if not active_valid_plan:
         if active_parent_error is not None:
@@ -1976,6 +2157,22 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
             "(`status: approved` or `status: in-progress`) in `docs/plans/`. "
             "Create a `status: draft` design/plan, pause for confirmation, and promote it first."
         )
+
+    if cfg.get("enforce_plan_file_boundary", False):
+        patterns: list[str] = []
+        for text in active_plan_texts:
+            patterns.extend(_extract_file_change_map_patterns(text))
+        if not patterns:
+            return (
+                f"SDLC Policy Violation: cannot modify `{rel}` because `enforce_plan_file_boundary` is "
+                "enabled and no target paths are declared in the active plan's `## 2. File Change Map`."
+            )
+        if not _path_matches_boundary(rel, patterns):
+            return (
+                f"SDLC Policy Violation: `{rel}` is outside the approved active plan's "
+                "`## 2. File Change Map` boundary (`enforce_plan_file_boundary: true`). "
+                "Update the plan File Change Map or keep edits within declared targets."
+            )
     return None
 
 
@@ -2592,6 +2789,8 @@ BASE_CANDIDATES = ("origin/main", "main")
 DEFAULT_LEGACY_MAX_NUMBER = 12
 DEFAULT_REQUIRE_SPEC_MERMAID = True
 DEFAULT_SPEC_MERMAID_SINCE = "2026-12-02"
+DEFAULT_REQUIRE_SPEC_ALTERNATIVES = True
+DEFAULT_SPEC_ALTERNATIVES_SINCE = "2026-12-03"
 DEFAULT_CODE_PREFIXES: tuple[str, ...] = (
     "src/",
     "app/",
@@ -2641,6 +2840,12 @@ _SEQ_SECTION = re.compile(
     r"^#{2,4}\s+[^\n]*sequence\s+diagram[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
 )
+_ALT_SECTION = re.compile(
+    r"^#{2,4}\s+[^\n]*alternatives\s+considered[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_BRACKET_PLACEHOLDER = re.compile(r"\[[^\]]+\]")
 _NA_MARKER = re.compile(r"\bN/A\b", re.IGNORECASE)
 
 
@@ -3059,6 +3264,53 @@ def check_spec_mermaid_diagrams(
     return checked
 
 
+def check_spec_alternatives(
+    artifacts: list[Artifact],
+    repo: pathlib.Path,
+    problems: list[str],
+    *,
+    require_spec_alternatives: bool,
+    spec_alternatives_since: str,
+) -> int:
+    if not require_spec_alternatives:
+        return 0
+    checked = 0
+    for art in artifacts:
+        if art.kind != "spec" or art.status in (None, "superseded"):
+            continue
+        if spec_alternatives_since:
+            date_match = _DATED_PREFIX.match(art.name)
+            if not date_match or date_match.group(1) < spec_alternatives_since:
+                continue
+        checked += 1
+        text = (repo / art.rel).read_text(encoding="utf-8", errors="ignore")
+        match = _ALT_SECTION.search(text)
+        if match is None:
+            problems.append(
+                f"{art.rel}: missing required 'Alternatives Considered' section "
+                "(document declined architectural options and trade-offs)."
+            )
+            continue
+        body = _HTML_COMMENT.sub("", match.group(1) or "")
+        substantive = False
+        for raw_line in body.splitlines():
+            stripped = raw_line.strip()
+            if not stripped or all(ch in "-_* " for ch in stripped):
+                continue
+            if stripped.startswith("*") and stripped.endswith("*") and stripped.count("*") == 2:
+                continue
+            cleaned = _BRACKET_PLACEHOLDER.sub("", stripped)
+            if re.search(r"[A-Za-z]{2,}", cleaned):
+                substantive = True
+                break
+        if not substantive:
+            problems.append(
+                f"{art.rel}: 'Alternatives Considered' contains only empty template placeholders "
+                "(add substantive declined options and rationale)."
+            )
+    return checked
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify SDLC docs chain integrity.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
@@ -3093,6 +3345,17 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(spec_mermaid_since_raw, str)
         else DEFAULT_SPEC_MERMAID_SINCE
     )
+    require_spec_alternatives = bool(
+        guard_cfg.get("require_spec_alternatives", DEFAULT_REQUIRE_SPEC_ALTERNATIVES)
+    )
+    spec_alts_since_raw = guard_cfg.get(
+        "spec_alternatives_since", DEFAULT_SPEC_ALTERNATIVES_SINCE
+    )
+    spec_alternatives_since = (
+        str(spec_alts_since_raw)
+        if isinstance(spec_alts_since_raw, str)
+        else DEFAULT_SPEC_ALTERNATIVES_SINCE
+    )
     code_prefixes = tuple(str(p) for p in (guard_cfg.get("code_prefixes") or DEFAULT_CODE_PREFIXES))
     problems: list[str] = []
 
@@ -3109,6 +3372,13 @@ def main(argv: list[str] | None = None) -> int:
         problems,
         require_spec_mermaid=require_spec_mermaid,
         spec_mermaid_since=spec_mermaid_since,
+    )
+    spec_alternatives = check_spec_alternatives(
+        artifacts,
+        repo,
+        problems,
+        require_spec_alternatives=require_spec_alternatives,
+        spec_alternatives_since=spec_alternatives_since,
     )
     code_checked = 0
     if args.require_plan_for_code:
@@ -3131,7 +3401,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"docs-chain: {len(artifacts)} YAML artifacts, {citations} citations, "
         f"{commits} shipped commits, {boxes} shipped plans, {mapped} feature-map checks, "
-        f"{spec_diagrams} spec diagram check(s), {rules} cross-artifact rules{extra}, all consistent"
+        f"{spec_diagrams} spec diagram check(s), {spec_alternatives} spec alternatives check(s), "
+        f"{rules} cross-artifact rules{extra}, all consistent"
     )
     return 0
 
@@ -4482,8 +4753,11 @@ cat << EOF > "${GUARD_CFG_REL}"
   ],
   "require_plan_before_code": true,
   "require_design_confirm": true,
+  "enforce_plan_file_boundary": false,
   "require_spec_mermaid": true,
   "spec_mermaid_since": "",
+  "require_spec_alternatives": true,
+  "spec_alternatives_since": "",
   "legacy_max_number": -1,
   "protected_paths": [],
   "screenshot_dir": ".playwright-mcp/",
@@ -4857,13 +5131,22 @@ cat << 'SDLC_EMBED_EOF' > evals/eval-config.json
         "Sequence Diagram",
         "```mermaid",
         "sequenceDiagram",
+        "Alternatives Considered",
+        "Risks, Failure Modes & Mitigations",
         "Policy, Security & Quality Constraints"
       ]
     },
     {
       "id": "eval-tdd-plan",
       "name": "TDD Micro-Stepped Plan Validation",
-      "required_sections": ["File Change Map", "Micro-Stepped Execution Groups", "Risk Matrix", "Proof of Correctness"]
+      "required_sections": [
+        "File Change Map",
+        "Create | Modify | Delete",
+        "Zero-Decision",
+        "Micro-Stepped Execution Groups",
+        "Risk Matrix",
+        "Proof of Correctness"
+      ]
     }
   ]
 }

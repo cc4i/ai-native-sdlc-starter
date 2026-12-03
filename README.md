@@ -89,7 +89,7 @@ This repository works natively across all leading AI engineering assistants and 
 | Coding Tool / Agent | Directives File | Slash Commands & Workflow | Configuration & Launch |
 | :--- | :--- | :--- | :--- |
 | **DeepSeek Harness (DSH)** | `DSH.md` & `AGENTS.md` | `.agents/skills/` (`skill` tool, `subagent`, `workflow`, `ralph`) | Open project in DSH Web GUI or CLI |
-| **Anthropic Claude Code** | `CLAUDE.md` | `.claude/commands/` (`/grill-me`, `/spec-architect`, `/verify`, `/review-pr`) | Run `claude` in project root |
+| **Anthropic Claude Code** | `CLAUDE.md` | `.claude/commands/` (`/grill-me`, `/spec-architect`, `/verify`, `/review-pr`, `/drift-report`) | Run `claude` in project root |
 | **Google Antigravity** | `GEMINI.md` | `.gemini/skills/`, `.gemini/agents/`, `.gemini/hooks.json` | Open project in Antigravity |
 | **OpenAI Codex / CLI** | `CODEX.md` & `AGENTS.md` | Standard prompt workflows adhering to `AGENTS.md` | Launch Codex CLI or OpenAI Agent |
 | **Cursor IDE** | `.cursorrules` & `.cursor/rules/sdlc.mdc` | Composer / Agent Mode prompts | Open repository in Cursor |
@@ -111,7 +111,8 @@ Detailed operational guides, scalability patterns, and complete file anatomy:
 - 🦖 **[End-to-End Walkthrough: Dinosaur Runner Case Study](ONBOARDING.md#4-end-to-end-walkthrough-the-dinosaur-runner-case-study)**: Real-world walkthrough showing greenfield build, feature expansion, bug fixing (reproducing test first), and telemetry remediation.
 - 🧠 **[Codebase Intelligence & Scalability Guide](docs/architecture/SCALING_AND_CODEGRAPH.md)**: Integrating CodeGraph (`colbymchenry/codegraph`) to eliminate context bloat on large codebases.
 - 🗺️ **[Living Feature Map](docs/FEATURE-MAP.md)** & **[Generated Artifact Index](docs/INDEX.md)**: Surface-diff tracking (`scripts/check_feature_map.py`) and zero-conflict YAML initiative index (`scripts/generate_docs_index.py`).
-- 🧭 **[Lessons](docs/references/lessons.md)** & **[Operational Recipes](docs/references/operational-recipes.md)**: Post-mortems, `.env.example` parity tests, concurrent test-DB `flock` locking, and offline CI credential isolation.
+- 🧭 **[Lessons](docs/references/lessons.md)** & **[Operational Recipes](docs/references/operational-recipes.md)**: Post-mortems, `.env.example` parity tests, concurrent test-DB `flock` locking, offline CI credentials, and **Recipe 4 (EGM Companion Workflow, active in this repo)**.
+- 🧩 **[Optional Companion Plugins](docs/references/companion-plugins.md)**: Active EGM test-drive setup (`/egm:egm-brainstorm`, `/egm:egm-review`, `/egm:egm-resolve`, `/egm:egm-drift-report`) plus CodeGraph (`codegraph init`).
 - 🚀 **[Release Management & Governance](docs/RELEASES.md)**: Semantic versioning, verification checklists, and release automation.
 - 🛡️ **[Code Review Policy (REVIEW.md)](REVIEW.md)**: PR review severity ladder (Blocker/Important/Nit) and human governance rules.
 

@@ -22,6 +22,7 @@ Fail-open on malformed JSON or missing optional scripts so parsing bugs never de
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import re
 import shlex
@@ -47,6 +48,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     ],
     "require_plan_before_code": True,
     "require_design_confirm": True,
+    "enforce_plan_file_boundary": False,
     "legacy_max_number": 12,
     "protected_paths": [],
     "screenshot_dir": ".playwright-mcp/",
@@ -86,6 +88,11 @@ _GIT_PUSH_MAIN_REFSPEC = re.compile(
     r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*push\b[^\n|;&]*\s(?:[^\s:]+:)?main(?:\s|[;&|)]|$)"
 )
 _STATUS_SHIPPED_LINE = re.compile(r"^\s*status\s*:\s*shipped\s*(?:#.*)?$", re.MULTILINE)
+_FILE_MAP_SECTION = re.compile(
+    r"^#{2,4}\s+(?:\d+\.\s+)?file\s+change\s+map\b[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+_BACKTICK_TOKEN = re.compile(r"`([^`]+)`")
 _SAFE_RECEIPT_READ_CMD = re.compile(
     r"\A\s*(?:python3?\s+\S*verify_live_receipt\.py(?:\s+[^>|;&`\n]*)?|"
     r"(?:cat|jq|ls|stat)\s+[^>|;&`\n]*|"
@@ -186,6 +193,47 @@ def _draft_specs(repo_root: Path) -> list[str]:
     return drafts
 
 
+def _extract_file_change_map_patterns(plan_text: str) -> list[str]:
+    patterns: list[str] = []
+    for match in _FILE_MAP_SECTION.finditer(plan_text):
+        body = match.group(1) or ""
+        for raw_line in body.splitlines():
+            stripped = raw_line.strip()
+            if not stripped.startswith("|"):
+                continue
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if not cells:
+                continue
+            first = cells[0]
+            if not first or all(ch in "-: " for ch in first):
+                continue
+            if first.lower() in {"path", "file", "files", "target", "target path"}:
+                continue
+            bt = _BACKTICK_TOKEN.search(first)
+            token = (bt.group(1) if bt else first).strip()
+            token = token.replace("\\", "/")
+            while token.startswith("./"):
+                token = token[2:]
+            if not token or token.startswith("["):
+                continue
+            patterns.append(token)
+    return patterns
+
+
+def _path_matches_boundary(rel: str, patterns: list[str]) -> bool:
+    norm_rel = rel.replace("\\", "/")
+    while norm_rel.startswith("./"):
+        norm_rel = norm_rel[2:]
+    for pat in patterns:
+        if pat.endswith("/") and norm_rel.startswith(pat):
+            return True
+        if norm_rel == pat or fnmatch.fnmatch(norm_rel, pat):
+            return True
+        if "/**/" in pat and fnmatch.fnmatch(norm_rel, pat.replace("/**/", "/")):
+            return True
+    return False
+
+
 def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> str | None:
     if cfg.get("require_design_confirm", True):
         drafts = _draft_specs(repo_root)
@@ -208,6 +256,7 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
 
     active_valid_plan = False
     active_parent_error: str | None = None
+    active_plan_texts: list[str] = []
     for plan_path in sorted(plans_dir.glob("*.md")):
         if plan_path.name in ("README.md", "00-ROADMAP.md"):
             continue
@@ -244,6 +293,7 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
                     )
                     continue
             active_valid_plan = True
+            active_plan_texts.append(plan_text)
 
     if not active_valid_plan:
         if active_parent_error is not None:
@@ -253,6 +303,22 @@ def _code_edit_block_reason(rel: str, repo_root: Path, cfg: dict[str, Any]) -> s
             "(`status: approved` or `status: in-progress`) in `docs/plans/`. "
             "Create a `status: draft` design/plan, pause for confirmation, and promote it first."
         )
+
+    if cfg.get("enforce_plan_file_boundary", False):
+        patterns: list[str] = []
+        for text in active_plan_texts:
+            patterns.extend(_extract_file_change_map_patterns(text))
+        if not patterns:
+            return (
+                f"SDLC Policy Violation: cannot modify `{rel}` because `enforce_plan_file_boundary` is "
+                "enabled and no target paths are declared in the active plan's `## 2. File Change Map`."
+            )
+        if not _path_matches_boundary(rel, patterns):
+            return (
+                f"SDLC Policy Violation: `{rel}` is outside the approved active plan's "
+                "`## 2. File Change Map` boundary (`enforce_plan_file_boundary: true`). "
+                "Update the plan File Change Map or keep edits within declared targets."
+            )
     return None
 
 

@@ -1,7 +1,7 @@
 ---
 slug: egm-sdlc-integration
 kind: spec
-status: draft
+status: approved
 ---
 
 # Spec: Elephant-Goldfish Model (EGM) 3-Layer Hybrid SDLC Integration
@@ -9,7 +9,7 @@ status: draft
 **Linked Intent**: [`2026-12-02-egm-sdlc-integration-intent.md`](../intent/2026-12-02-egm-sdlc-integration-intent.md)  
 **Author**: Architect Agent  
 **Date**: 2026-12-02  
-**Status**: Draft  
+**Status**: Approved  
 
 ---
 
@@ -257,6 +257,6 @@ When `require_spec_alternatives` is `True`:
 
 ## 7. Adversarial Review & Sign-Off
 
-- **Spec Gate Verdict**: [ ] Pending human Hard Confirm & design choices review
-- **Sign-off**: [ ] Approved by User (`status: draft` -> `status: approved`) on YYYY-MM-DD
-- **Ready for Stage 3 (Build)**: `docs/plans/YYYY-MM-DD-egm-sdlc-integration-plan.md` (to be created after design approval)
+- **Spec Gate Verdict**: [x] Approved by User at Hard Confirm gate
+- **Sign-off**: [x] Approved by User (`status: draft` -> `status: approved`) on 2026-12-03
+- **Ready for Stage 3 (Build)**: [`docs/plans/2026-12-03-egm-sdlc-integration-plan.md`](../plans/2026-12-03-egm-sdlc-integration-plan.md)

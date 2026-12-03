@@ -147,3 +147,26 @@ def isolate_cloud_and_llm_credentials(
 ```
 
 Pair this with network-layer transport mocks (`httpx.MockTransport` or injected fake clients) so any accidental outbound call fails immediately rather than silently billing an account.
+
+---
+
+## Recipe 4: Elephant-Goldfish Model (EGM) Companion Workflow & `project-start` Test-Drive
+
+- **Applies when**: You install the optional upstream [Elephant-Goldfish Model (`egm`)](https://github.com/google/elephant-goldfish-model) plugin alongside `project-start` (see `docs/references/companion-plugins.md`) without vendoring plugin source code into `bootstrap.sh`.
+- **Status in `project-start`**: **Active** (ready for hands-on testing against this repository's SDLC workflow; non-blocking when absent elsewhere).
+
+### SDLC Stage Mapping (Preset Composition)
+
+| SDLC Stage | Recommended EGM Command | `project-start` Target / Gate |
+| :--- | :--- | :--- |
+| **Stage 1 (Intent Capture)** | `/egm:egm-brainstorm` | Challenges problem statement, non-goals, and design trade-offs before authoring `docs/intent/YYYY-MM-DD-<slug>-intent.md` |
+| **Stage 2 (Design Spec)** | `/egm:egm-review` (preset: `"Feature spec only"`) + `/egm:egm-resolve` | Runs stateless Goldfish Paraphrase-First and hostile design checks before promoting `status: draft -> approved`; classify findings 4 ways (`PROPOSE FIX`, `CONTEST`, `ESCALATE`, `DECLINE`) |
+| **Stage 3 (Implementation Plan)** | `/egm:egm-review` (preset: `"Implementation plan only"`) + `/egm:egm-resolve` | Audits `## 2. File Change Map` (`Create \| Modify \| Delete`), Zero-Decision readiness, and Non-Existent References before promoting `status: draft -> in-progress` |
+| **Stage 6 (Post-Ship Hygiene)** | `/egm:egm-drift-report` | Audits checked-in `docs/specs/*.md` against `src/` and `scripts/` for Missing Features, Incomplete Models, Logic Shortcuts, and Architectural Divergence |
+
+### Hands-On Test-Drive Walkthrough Inside `project-start`
+
+1. Verify `egm` is installed locally (for example `agy plugin list` or checking your local agent plugin manager; install instructions live in `docs/references/companion-plugins.md`).
+2. **Stage 1**: Run `/egm:egm-brainstorm` on a sample change idea, then scaffold `make new-intent TITLE="Sample Idea"` and capture accepted constraints in `docs/intent/`.
+3. **Stage 2 & 3**: Draft a spec (`docs/templates/spec.template.md` with Mermaid diagrams, `Alternatives Considered`, and `Risks, Failure Modes & Mitigations`), run `/egm:egm-review` choosing `"Feature spec only"`, triage output with `/egm:egm-resolve`, confirm design (`status: approved`), write a plan (`docs/templates/plan.template.md` with `Create | Modify | Delete` File Change Map), and run `/egm:egm-review` choosing `"Implementation plan only"`.
+4. **Stage 6**: Run `/egm:egm-drift-report` (or the native `drift-report` skill / `/drift-report` slash command when `egm` is absent) to audit `docs/specs/` against current `src/` and `scripts/`.
