@@ -655,7 +655,7 @@ class TestBootstrapE2E(unittest.TestCase):
             _run(["git", "commit", "-q", "-m", "stamp legacy feature map"], legacy)
 
             # Default --update creates missing scripts/update-sdlc.sh & companion-plugins.md, warns on pre-manifest diff, preserves root configs
-            upd_default = _run(["bash", str(BOOTSTRAP_ROOT), str(legacy), "--update"], Path(tmpdir))
+            upd_default = _run(["bash", str(BOOTSTRAP_ROOT), str(legacy), "--update", "--keep-layout"], Path(tmpdir))
             self.assertEqual(upd_default.returncode, 0, upd_default.stdout + upd_default.stderr)
             self.assertIn("Layout        : legacy", upd_default.stdout)
             self.assertFalse((legacy / ".sdlc" / "scripts").exists())
@@ -668,15 +668,20 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertEqual(manifest.get("layout"), "legacy")
 
             # --update --force backs up and upgrades legacy scripts inside scripts/ without clobbering sdlc-guard.json
-            upd_force = _run(["bash", str(BOOTSTRAP_ROOT), str(legacy), "--update", "--force"], Path(tmpdir))
+            upd_force = _run(["bash", str(BOOTSTRAP_ROOT), str(legacy), "--update", "--force", "--keep-layout"], Path(tmpdir))
             self.assertEqual(upd_force.returncode, 0, upd_force.stdout + upd_force.stderr)
             self.assertFalse((legacy / ".sdlc" / "scripts").exists())
             self.assertNotIn("# old v1 marker", (legacy / "scripts" / "agent_guard.py").read_text(encoding="utf-8"))
             guard_after = json.loads((legacy / "sdlc-guard.json").read_text(encoding="utf-8"))
             self.assertNotIn("require_spec_mermaid", guard_after)
-            backup_dirs = [p for p in (legacy / ".sdlc" / ".backup").iterdir() if p.is_dir()]
-            self.assertEqual(len(backup_dirs), 1)
-            self.assertTrue((backup_dirs[0] / "scripts" / "agent_guard.py").is_file())
+            # The default run may already back up files it recognised from past releases (spec §3.12);
+            # the --force run must back up the locally modified v1 guard before replacing it.
+            backup_dirs = sorted(p for p in (legacy / ".sdlc" / ".backup").iterdir() if p.is_dir())
+            self.assertGreaterEqual(len(backup_dirs), 1)
+            self.assertIn(
+                "# old v1 marker",
+                (backup_dirs[-1] / "scripts" / "agent_guard.py").read_text(encoding="utf-8"),
+            )
             ver_after = _run(["make", "verify"], legacy)
             self.assertEqual(ver_after.returncode, 0, ver_after.stdout + ver_after.stderr)
             eval_after = _run(["make", "eval"], legacy)
@@ -1005,6 +1010,79 @@ class TestBootstrapE2E(unittest.TestCase):
             )
             self.assertEqual(frc.returncode, 0, frc.stdout + frc.stderr)
             self.assertFalse((target2 / "DSH.md").exists())
+
+    def _old_release(self, sha: str, dest: Path) -> Path:
+        """Materialize bootstrap.sh from a past release commit (skips on shallow clones)."""
+        if _run(["git", "cat-file", "-e", f"{sha}:bootstrap.sh"], REPO_ROOT).returncode != 0:
+            self.skipTest(f"release {sha} not in local git history")
+        dest.write_text(_run(["git", "show", f"{sha}:bootstrap.sh"], REPO_ROOT).stdout, encoding="utf-8")
+        return dest
+
+    def test_update_cleans_repo_from_pre_manifest_root_layout_release(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old = self._old_release("10e955f", Path(tmpdir) / "old.sh")
+            target = Path(tmpdir) / "old-root"
+            res = _run(["bash", str(old), str(target), "--name=OldRoot", "--stack=python"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue((target / "sdlc-guard.json").is_file())
+
+            upd = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--tools=antigravity,claude"],
+                Path(tmpdir),
+            )
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            for gone in (
+                "GEMINI.md", "CODEX.md", "DSH.md", ".cursorrules", ".cursor", ".github/copilot-instructions.md",
+                ".gemini", ".claude/commands", "sdlc-guard.json", "sdlc-surface.json", "boundaries.json",
+                "bands.yaml", "REVIEW.md", "scripts",
+            ):
+                self.assertFalse((target / gone).exists(), f"{gone} should be cleaned up\n{upd.stdout}")
+            for present in (".sdlc/guard.json", ".sdlc/surface.json", ".sdlc/scripts/agent_guard.py", "docs/REVIEW.md"):
+                self.assertTrue((target / present).exists(), present)
+            guard = json.loads((target / ".sdlc" / "guard.json").read_text(encoding="utf-8"))
+            self.assertIn(".sdlc/scripts/", guard["code_prefixes"])
+            manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["layout"], "tidy")
+            self.assertNotIn("MANUAL MIGRATION", upd.stdout)
+            self.assertIn("agent-surfaces: consistent", upd.stdout)
+            verify = _run(["make", "verify"], target)
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+
+    def test_update_keep_layout_and_edited_legacy_file_stays_manual(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old = self._old_release("10e955f", Path(tmpdir) / "old.sh")
+            target = Path(tmpdir) / "old-keep"
+            res = _run(["bash", str(old), str(target), "--stack=python"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            (target / "CODEX.md").write_text("# Team Codex notes\n", encoding="utf-8")
+
+            upd = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--keep-layout", "--tools=antigravity,claude"],
+                Path(tmpdir),
+            )
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertTrue((target / "sdlc-guard.json").is_file())
+            self.assertTrue((target / "scripts" / "agent_guard.py").is_file())
+            self.assertFalse((target / ".sdlc" / "scripts").exists())
+            self.assertIn("[MANUAL MIGRATION] CODEX.md", upd.stdout)
+            self.assertEqual((target / "CODEX.md").read_text(encoding="utf-8"), "# Team Codex notes\n")
+            self.assertFalse((target / "GEMINI.md").exists())
+
+    def test_update_from_previous_tidy_release_is_clean(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old = self._old_release("9766f28", Path(tmpdir) / "old.sh")
+            target = Path(tmpdir) / "old-tidy"
+            res = _run(["bash", str(old), str(target), "--stack=python", "--tools=all"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            upd = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--tools=antigravity,claude"],
+                Path(tmpdir),
+            )
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            for gone in ("GEMINI.md", "CODEX.md", "DSH.md", ".cursorrules", ".cursor", ".gemini", ".claude/commands"):
+                self.assertFalse((target / gone).exists(), gone)
+            self.assertIn("agent-surfaces: consistent", upd.stdout)
+            self.assertEqual(_run(["make", "verify"], target).returncode, 0)
 
     def test_update_survives_non_utf8_living_doc_and_no_tty_skips_wizard(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

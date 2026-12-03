@@ -546,6 +546,15 @@ All companions stay optional: `make verify`, `make eval`, git hooks, and CI neve
 
 **Out of scope**: arrow-key or checkbox TUI; the wizard uses plain line prompts so it works in any POSIX terminal.
 
+### 3.12 Update Cleanup Amendment (maintainer decisions, 2026-12-03)
+
+Audit result that triggered this amendment: tidy-layout repos updated from the previous release end byte-identical in file set to a fresh bootstrap, but repos from pre-manifest releases kept `GEMINI.md`, `CODEX.md`, `.cursorrules`, `.cursor/rules/sdlc.mdc`, `.github/copilot-instructions.md`, `.gemini/hooks.json`, the root layout (`scripts/`, `sdlc-guard.json`, `sdlc-surface.json`, `boundaries.json`, `bands.yaml`, `REVIEW.md`), old managed scripts, and old `AGENTS.md`/`CLAUDE.md`/`.gitignore`, because nothing could be proven untouched.
+
+1. **Layout migration (default on).** On `--update`, a legacy root-layout repo migrates to the tidy `.sdlc/` layout after backup: SDLC scripts in `scripts/` move to `.sdlc/scripts/` (other files in `scripts/` stay), `sdlc-guard.json` → `.sdlc/guard.json`, `sdlc-surface.json` → `.sdlc/surface.json`, `boundaries.json` → `.sdlc/boundaries.json`, `bands.yaml` → `.sdlc/bands.yaml`, `live-suites.json` → `.sdlc/live-suites.json`, `REVIEW.md` → `docs/REVIEW.md`. Moved user-owned configs keep their content; `.sdlc/scripts/` is appended to `code_prefixes` when `scripts/` was listed. Exact SDLC path references (`scripts/<sdlc-script>`, `sdlc-guard.json`, `sdlc-surface.json`, root `REVIEW.md`, …) inside user-owned text files (`AGENTS.md`, `CLAUDE.md`, `DSH.md`, `README.md`, `Makefile`, `.claude/settings.json`, `.agents/hooks.json`, living docs) are rewritten after backup. The wizard shows a `Layout` row (`tidy` default, `legacy` keeps the old layout); `--keep-layout` declines non-interactively.
+2. **Historical template recognition.** When `.sdlc/manifest.json` has no baseline for a file, the updater treats the file as untouched if it equals what any past release of `bootstrap.sh` generated (rendered with the repo's detected project name, stack, layout, and any date). The release corpus is extracted once from this repository's git history and embedded in `bootstrap.sh` (verbatim bodies as SHA-256, templated bodies as compressed text). Untouched files follow the same rules as manifest-baseline matches: legacy surfaces are removed, entry files upgraded, managed files updated, all after backup; anything else stays a `MANUAL MIGRATION` item.
+3. **Bring old repos to a working baseline**: when missing, the updater generates `docs/INDEX.md`, stamps a newly created `docs/FEATURE-MAP.md` with the current `HEAD`, and sets `git config core.hooksPath .githooks` (what a fresh bootstrap does).
+4. **Acceptance**: an update of a repo created by the pre-manifest release `10e955f` (and by the previous tidy release `9766f28`), with no local edits, ends with no legacy surface, the tidy layout, `agent_surfaces.py check` consistent, and `make verify` green; a locally edited `CODEX.md` in the same repo remains and is reported.
+
 ---
 
 ## 4. Alternatives Considered & Trade-Offs
