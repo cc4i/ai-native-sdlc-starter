@@ -1,19 +1,31 @@
 ---
 name: adversarial-review
-description: Conduct multi-perspective adversarial review on specs, plans, and diffs. Categorize findings into Blocker, Important, and Nit per REVIEW.md.
+description: Conduct stateless Goldfish adversarial review on specs, plans, and diffs with Paraphrase-First comprehension, Zero-Decision checks, explicit not-run accounting, and 4-way finding resolution.
 ---
 
 # Adversarial Review Skill
 
-Use this skill when auditing specs, plans, or code diffs before human commit sign-off.
+Use this skill when auditing specs, plans, or code diffs before human confirmation or commit sign-off.
 
-## 🎯 Review Posture: Default to Skepticism
-Assume the proposed document or code change has hidden defects, missing edge cases, or false assumptions.
+## 🎯 Review Posture: Stateless Goldfish Isolation
+- Invoke reviewers in fresh, read-only contexts with **no shared author narrative** ("Goldfish isolation") so unstated assumptions surface immediately.
+- Never extrapolate from failed or timed-out reviewers: record any incomplete review explicitly as `not run` (never report as `0 findings`).
 
-## 🔍 Three Review Passes:
-1. **Spec / Intent Fidelity Pass**: Does the implementation satisfy all Gherkin acceptance criteria without omitting requirements?
-2. **Security & Boundary Pass**: Are there auth bypasses, unvalidated inputs, data leaks, or unhandled errors?
-3. **Anti-Shortcut Pass**: Are there hidden `TODO` comments, fake mock implementations in production paths, or disabled tests?
+## 🔍 Review Passes
 
-## 📊 Output Format
-Generate an audit report adhering strictly to `templates/review.template.md` with explicit severity classifications (`Blocker`, `Important`, `Nit`).
+1. **Paraphrase-First & Spec/Intent Fidelity Pass**:
+   - Restate the spec's end-to-end architecture and acceptance guarantees in plain language BEFORE checking line-level defects to expose comprehension gaps against `docs/intent/`.
+   - Confirm rejected options in `## 4. Alternatives Considered & Trade-Offs` and failure modes in `## 5. Risks, Failure Modes & Mitigations` are substantive and uncontradicted.
+2. **Zero-Decision & Non-Existent Reference Pass (Plans & Diffs)**:
+   - On `docs/plans/`, verify zero unresolved design choices remain ("Zero-Decision Rule"), `## 2. File Change Map` uses explicit `Create | Modify | Delete` scope, and every cited path, symbol, or endpoint exists or is explicitly marked `Create`.
+3. **Security, Boundary & Anti-Shortcut Pass**:
+   - Hunt auth bypasses, unvalidated inputs, hardcoded secrets, silent exception swallows, hidden `TODO` stubs, fake mocks, or weakened tests.
+
+## ⚖️ 4-Way Finding Resolution & Output Format
+Triage every reported finding explicitly using one of four dispositions:
+- **`PROPOSE FIX`**: Real defect; propose the exact spec, plan, or code patch for human sign-off.
+- **`CONTEST`**: Finding is factually incorrect; cite exact `file:line` counter-evidence.
+- **`ESCALATE`**: Valid ambiguity or trade-off requiring an explicit human product/architecture choice.
+- **`DECLINE`**: Intentional non-goal or acceptable trade-off documented with rationale.
+
+Format audit reports adhering strictly to `docs/templates/review.template.md` (`Blocker`, `Important`, `Nit`).

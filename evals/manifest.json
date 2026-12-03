@@ -3,7 +3,7 @@
   "datasets": [
     {
       "path": "evals/eval-config.json",
-      "sha256": "f4005a6025b5bba4b514b6bf968f0bfe85ba97847a22263ae92257a2b2e07abb",
+      "sha256": "bb378841138ca5e93bfcb931bcbc84fd57108c6f04d0405c024ea6504b0f250b",
       "split": "core",
       "description": "Continuous SDLC regression eval config"
     }

@@ -43,7 +43,8 @@ DSH automatically scans `.agents/skills/` (and `.dsh/skills/`) using `dsh-skill-
 - `intent-capture`: Conduct the Socratic "Grill Loop" to formulate `docs/intent/NNN-title.md`.
 - `spec-architect`: Transform approved intent into Gherkin-compliant `docs/specs/NNN-title.md`.
 - `secure-api-design`: Apply API security and schema validation patterns.
-- `adversarial-review`: Multi-perspective 3-skeptic review on specs, plans, and diffs.
+- `adversarial-review`: Multi-perspective Goldfish review on specs, plans, and diffs.
+- `drift-report`: Audit checked-in `docs/specs/` against implementation code for drift or shortcuts.
 - `verifier-loop`: Execute `make verify` and enforce zero regressions.
 - `tdd`: Behavioral TDD guidelines (public seams, vertical slices, boundary-only mocking).
 

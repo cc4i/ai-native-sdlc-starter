@@ -531,6 +531,93 @@ class TestAgentGuard(unittest.TestCase):
             evaluate_pre_tool_use(draft_plan, repo_root=self.repo)["decision"], "allow"
         )
 
+    def test_opt_in_enforce_plan_file_boundary_allows_listed_paths_and_blocks_weeds(self):
+        (self.repo / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "plans").mkdir(parents=True, exist_ok=True)
+        spec_rel = "docs/specs/" + "2026-12-03-billing-design.md"
+        (self.repo / spec_rel).write_text(
+            "---\nslug: billing\nkind: spec\nstatus: approved\n---\n# Billing\n",
+            encoding="utf-8",
+        )
+        plan_path = self.repo / "docs" / "plans" / "2026-12-03-billing-plan.md"
+        plan_path.write_text(
+            f"---\nslug: billing\nkind: plan\nstatus: in-progress\nparent: {spec_rel}\n---\n"
+            "# Plan\n\n"
+            "## 2. File Change Map\n\n"
+            "| Path | Change Type | Purpose |\n"
+            "| :--- | :--- | :--- |\n"
+            "| `src/billing/invoice.py` | Create | Core invoice module |\n"
+            "| `src/api/*.py` | Modify | API route updates |\n"
+            "| `./app/routes/` | Modify | Router wiring |\n",
+            encoding="utf-8",
+        )
+
+        outside_write = {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(self.repo / "src" / "auth" / "tokens.py"), "Content": "x = 1\n"},
+            }
+        }
+        # Default (enforce_plan_file_boundary: false) keeps unlisted code_prefixes writes allowed
+        self.assertEqual(evaluate_pre_tool_use(outside_write, repo_root=self.repo)["decision"], "allow")
+
+        # Opt-in boundary enabled: exact, glob, and prefix targets allowed; unlisted target blocked
+        (self.repo / "sdlc-guard.json").write_text(
+            json.dumps(
+                {
+                    "code_prefixes": ["src/", "app/"],
+                    "require_design_confirm": True,
+                    "require_plan_before_code": True,
+                    "enforce_plan_file_boundary": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+        for allowed_rel in ("src/billing/invoice.py", "src/api/v1.py", "app/routes/health.py"):
+            allowed_write = {
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": str(self.repo / allowed_rel), "Content": "x = 1\n"},
+                }
+            }
+            self.assertEqual(
+                evaluate_pre_tool_use(allowed_write, repo_root=self.repo)["decision"],
+                "allow",
+                f"Expected File Change Map boundary allow for {allowed_rel}",
+            )
+
+        res_outside = evaluate_pre_tool_use(outside_write, repo_root=self.repo)
+        self.assertEqual(res_outside["decision"], "deny")
+        self.assertIn("File Change Map", res_outside["reason"])
+
+        shell_outside = {
+            "toolCall": {
+                "name": "run_command",
+                "args": {"CommandLine": "echo 'x = 1' > src/auth/tokens.py"},
+            }
+        }
+        res_shell = evaluate_pre_tool_use(shell_outside, repo_root=self.repo)
+        self.assertEqual(res_shell["decision"], "deny")
+        self.assertIn("File Change Map", res_shell["reason"])
+
+        # Active plan with empty File Change Map denies writes cleanly with remediation guidance
+        plan_path.write_text(
+            f"---\nslug: billing\nkind: plan\nstatus: in-progress\nparent: {spec_rel}\n---\n"
+            "# Plan\n\n## 2. File Change Map\n\n| Path | Change Type |\n| :--- | :--- |\n",
+            encoding="utf-8",
+        )
+        empty_res = evaluate_pre_tool_use(
+            {
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": str(self.repo / "src" / "billing" / "invoice.py"), "Content": "x = 1\n"},
+                }
+            },
+            repo_root=self.repo,
+        )
+        self.assertEqual(empty_res["decision"], "deny")
+        self.assertIn("File Change Map", empty_res["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -362,6 +362,80 @@ class TestCheckDocsChain(unittest.TestCase):
         res_opt_out = _run_check(self.repo)
         self.assertEqual(res_opt_out.returncode, 0, res_opt_out.stdout + res_opt_out.stderr)
 
+    def test_spec_alternatives_gate_enforced_with_cutoff_and_placeholder_rejection(self):
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"require_spec_mermaid": true, "spec_mermaid_since": "2026-12-02", '
+            '"require_spec_alternatives": true, "spec_alternatives_since": "2026-12-03"}\n',
+            encoding="utf-8",
+        )
+        # 1. Pre-cutoff 2026-12-02 spec without Alternatives -> pass
+        pre_spec = self.repo / "docs" / "specs" / "2026-12-02-pre-alt-design.md"
+        pre_spec.write_text(
+            "---\nslug: pre-alt\nkind: spec\nstatus: approved\n---\n# Pre\n"
+            "```mermaid\nflowchart LR\n    A --> B\n```\n"
+            "```mermaid\nsequenceDiagram\n    A->>B: Call\n```\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(_run_check(self.repo).returncode, 0)
+
+        # 2. Spec dated 2026-12-03 missing Alternatives Considered -> fail
+        cur_spec = self.repo / "docs" / "specs" / "2026-12-03-alt-design.md"
+        cur_spec.write_text(
+            "---\nslug: alt\nkind: spec\nstatus: approved\n---\n# Alt Spec\n"
+            "```mermaid\nflowchart LR\n    A --> B\n```\n"
+            "```mermaid\nsequenceDiagram\n    A->>B: Call\n```\n",
+            encoding="utf-8",
+        )
+        res_missing = _run_check(self.repo)
+        self.assertEqual(res_missing.returncode, 1)
+        self.assertIn("Alternatives Considered", res_missing.stdout)
+
+        # 3. Spec with empty placeholder Alternatives section -> fail
+        cur_spec.write_text(
+            "---\nslug: alt\nkind: spec\nstatus: approved\n---\n# Alt Spec\n"
+            "```mermaid\nflowchart LR\n    A --> B\n```\n"
+            "```mermaid\nsequenceDiagram\n    A->>B: Call\n```\n"
+            "## 4. Alternatives Considered & Trade-Offs\n"
+            "*Document options.*\n"
+            "<!-- comment only -->\n"
+            "1. **[Rejected Option Name]**: [Brief summary].\n",
+            encoding="utf-8",
+        )
+        res_placeholder = _run_check(self.repo)
+        self.assertEqual(res_placeholder.returncode, 1)
+
+        # 4. Spec with substantive rejected option -> pass
+        cur_spec.write_text(
+            "---\nslug: alt\nkind: spec\nstatus: approved\n---\n# Alt Spec\n"
+            "```mermaid\nflowchart LR\n    A --> B\n```\n"
+            "```mermaid\nsequenceDiagram\n    A->>B: Call\n```\n"
+            "## 4. Alternatives Considered & Trade-Offs\n"
+            "1. Store state in an unindexed JSON blob: rejected due to slow query scans.\n",
+            encoding="utf-8",
+        )
+        res_ok = _run_check(self.repo)
+        self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+
+        # 5. Superseded spec without Alternatives -> pass
+        cur_spec.write_text(
+            "---\nslug: alt\nkind: spec\nstatus: superseded\n---\n# Old Alt\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(_run_check(self.repo).returncode, 0)
+
+        # 6. Opt-out via require_spec_alternatives: false -> pass
+        cur_spec.write_text(
+            "---\nslug: alt\nkind: spec\nstatus: approved\n---\n# Alt Spec\n"
+            "```mermaid\nflowchart LR\n    A --> B\n```\n"
+            "```mermaid\nsequenceDiagram\n    A->>B: Call\n```\n",
+            encoding="utf-8",
+        )
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"require_spec_mermaid": true, "spec_mermaid_since": "2026-12-02", "require_spec_alternatives": false}\n',
+            encoding="utf-8",
+        )
+        self.assertEqual(_run_check(self.repo).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

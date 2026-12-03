@@ -77,4 +77,5 @@ All project decisions are tracked in version-controlled Markdown artifacts under
 - **Do not modify test files during bug fixing** unless the test itself was proven to be incorrectly specified in `spec.md`.
 - **If a task touches generated files** or vendor dependencies, verify against schema definitions rather than manual edits.
 - **Keep `GEMINI.md` concise**: Route always-hold deterministic checks to `scripts/agent_guard.py`, recurring engineering invariants to skills under `.gemini/skills/`, and post-mortems to `docs/references/lessons.md`.
+- **Active EGM & Native Drift Audit**: Use `drift-report` (`.gemini/skills/drift-report/SKILL.md`) for spec-to-code drift checks, and run active EGM companion commands (`/egm:egm-brainstorm`, `/egm:egm-review`, `/egm:egm-resolve`, `/egm:egm-drift-report` per `docs/references/companion-plugins.md` and `docs/references/operational-recipes.md`) when `egm` is installed locally.
 - **YAML Front Matter & Index**: New artifacts use `YYYY-MM-DD-<slug>-<kind>.md` with YAML front matter (`slug`, `kind`, `status`, plus `parent`/`shipped` for plans). Regenerate `docs/INDEX.md` via `python3 scripts/generate_docs_index.py`.

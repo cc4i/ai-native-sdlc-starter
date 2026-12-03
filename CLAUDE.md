@@ -39,7 +39,17 @@ Custom slash commands are available under `.claude/commands/`:
 - `/spec-architect`: Transform approved `intent.md` into Gherkin-compliant `spec.md`.
 - `/verify`: Execute the full single-command verification suite (`make verify`).
 - `/review-pr`: Run multi-pass automated code review audit on current git diff.
+- `/drift-report`: Audit checked-in `docs/specs/` against implementation code for drift or logic shortcuts.
 - `/new-intent`: Scaffold a new feature intent document in `docs/intent/`.
+
+---
+
+## 🧩 Active Companion Plugin: Elephant-Goldfish Model (EGM)
+
+EGM workflow composition is active for testing on this repository (see `docs/references/companion-plugins.md` and Recipe 4 in `docs/references/operational-recipes.md`):
+- Stage 1: `/egm:egm-brainstorm` before drafting `docs/intent/`
+- Stage 2 & 3: `/egm:egm-review` (`"Feature spec only"` / `"Implementation plan only"`) and `/egm:egm-resolve` before Hard Confirm gates
+- Stage 6: `/egm:egm-drift-report` (falls back gracefully to native `/drift-report`, `adversarial-review`, and `spec-architect` if `egm` is not installed)
 
 ---
 

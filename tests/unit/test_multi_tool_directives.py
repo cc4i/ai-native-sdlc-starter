@@ -183,6 +183,52 @@ class TestMultiToolDirectives(unittest.TestCase):
             self.assertIn("mermaid", text, f"{guide_rel} missing mermaid requirement")
             self.assertIn("sequence", text, f"{guide_rel} missing sequence diagram guidance")
 
+    def test_egm_layer1_and_layer2_native_primitives_and_repo_enablement(self):
+        """Verifies drift-report, enhanced Goldfish/Zero-Decision skills/templates, and active EGM guidance."""
+        for rel in (
+            ".gemini/skills/drift-report/SKILL.md",
+            ".agents/skills/drift-report/SKILL.md",
+            ".claude/commands/drift-report.md",
+        ):
+            p = self.root_dir / rel
+            self.assertTrue(p.is_file(), f"Missing drift-report asset: {rel}")
+            txt = p.read_text(encoding="utf-8")
+            self.assertTrue(txt.startswith("---"), f"{rel} missing YAML frontmatter")
+            for cat in ("Missing Features", "Incomplete Models", "Logic Shortcuts", "Architectural Divergence"):
+                self.assertIn(cat, txt)
+
+        adv = (self.root_dir / ".gemini" / "skills" / "adversarial-review" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        for token in ("Paraphrase-First", "Zero-Decision", "not run", "PROPOSE FIX", "CONTEST", "ESCALATE", "DECLINE"):
+            self.assertIn(token, adv)
+
+        spec_arch = (self.root_dir / ".gemini" / "skills" / "spec-architect" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Intent Reconciliation", spec_arch)
+        self.assertIn("Alternatives Considered", spec_arch)
+
+        spec_tpl = (self.root_dir / "docs" / "templates" / "spec.template.md").read_text(encoding="utf-8")
+        self.assertIn("Alternatives Considered", spec_tpl)
+        self.assertIn("Risks, Failure Modes & Mitigations", spec_tpl)
+        self.assertNotIn("\u2014", spec_tpl)
+
+        plan_tpl = (self.root_dir / "docs" / "templates" / "plan.template.md").read_text(encoding="utf-8")
+        self.assertIn("Create | Modify | Delete", plan_tpl)
+        self.assertIn("Zero-Decision", plan_tpl)
+
+        recipes = (self.root_dir / "docs" / "references" / "operational-recipes.md").read_text(
+            encoding="utf-8"
+        )
+        for cmd in ("Recipe 4", "/egm:egm-brainstorm", "/egm:egm-review", "/egm:egm-resolve", "/egm:egm-drift-report"):
+            self.assertIn(cmd, recipes)
+
+        for doc_rel in ("README.md", "CLAUDE.md", "GEMINI.md"):
+            content = (self.root_dir / doc_rel).read_text(encoding="utf-8")
+            self.assertIn("drift-report", content, f"{doc_rel} should surface drift-report")
+            self.assertIn("/egm:egm-review", content, f"{doc_rel} should surface active EGM testing workflow")
+
 
 if __name__ == "__main__":
     unittest.main()
