@@ -32,4 +32,4 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 |---|---|---|---|
 | [2026-12-03-tidy-sdlc-layout-and-updater-intent.md](intent/2026-12-03-tidy-sdlc-layout-and-updater-intent.md) | intent | accepted | - |
 | [2026-12-03-tidy-sdlc-layout-and-updater-design.md](specs/2026-12-03-tidy-sdlc-layout-and-updater-design.md) | spec | approved | - |
-| [2026-12-03-tidy-sdlc-layout-and-updater-plan.md](plans/2026-12-03-tidy-sdlc-layout-and-updater-plan.md) | plan | in-progress | - |
+| [2026-12-03-tidy-sdlc-layout-and-updater-plan.md](plans/2026-12-03-tidy-sdlc-layout-and-updater-plan.md) | plan | shipped | 2219d1b |
