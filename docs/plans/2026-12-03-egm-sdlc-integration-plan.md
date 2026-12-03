@@ -1,7 +1,8 @@
 ---
 slug: egm-sdlc-integration
 kind: plan
-status: in-progress
+status: shipped
+shipped: 835c75b
 parent: docs/specs/2026-12-02-egm-sdlc-integration-design.md
 ---
 
@@ -10,7 +11,7 @@ parent: docs/specs/2026-12-02-egm-sdlc-integration-design.md
 **Linked Spec**: [`docs/specs/2026-12-02-egm-sdlc-integration-design.md`](../specs/2026-12-02-egm-sdlc-integration-design.md)  
 **Author**: Architect / Engineer Agent  
 **Date**: 2026-12-03  
-**Status**: In Progress  
+**Status**: Completed  
 
 ---
 
@@ -79,7 +80,7 @@ parent: docs/specs/2026-12-02-egm-sdlc-integration-design.md
 
 ### Execution Group 4: Verification, Commit, Shipped Stamp & Open PR #2
 - [x] **Step 4.1**: Run `make verify`, `make eval`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, and `uv run python -m src.cli review-pr --base main`.
-- [ ] **Step 4.2**: Commit implementation explicitly, stamp this plan `status: shipped` with `shipped: <sha>`, update `docs/FEATURE-MAP.md` & `docs/INDEX.md`, verify green, commit stamp, push branch, and create PR #2 via `gh` with CI checks green.
+- [x] **Step 4.2**: Commit implementation explicitly, stamp this plan `status: shipped` with `shipped: <sha>`, update `docs/FEATURE-MAP.md` & `docs/INDEX.md`, verify green, commit stamp, push branch, and create PR #2 via `gh` with CI checks green.
 
 ---
 
@@ -96,8 +97,8 @@ parent: docs/specs/2026-12-02-egm-sdlc-integration-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Sync**: `cmp -s bootstrap.sh scripts/bootstrap.sh` and `bash -n bootstrap.sh` exit 0.
-- [ ] **Verify**: `make verify` exits code 0 (`ruff check .`, docs chain, index, directive checks, boundaries, feature map, unit + E2E suite).
-- [ ] **Eval**: `make eval` exits code 0 (5/5 evals, SHA-256 manifest, reference + mutant graders).
-- [ ] **PR Review Gate**: `uv run python -m src.cli review-pr --base main` reports `Verdict: PASS`.
-- [ ] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits code 0.
+- [x] **Sync**: `cmp -s bootstrap.sh scripts/bootstrap.sh` and `bash -n bootstrap.sh` exit 0.
+- [x] **Verify**: `make verify` exits code 0 (`ruff check .`, docs chain, index, directive checks, boundaries, feature map, unit + E2E suite).
+- [x] **Eval**: `make eval` exits code 0 (5/5 evals, SHA-256 manifest, reference + mutant graders).
+- [x] **PR Review Gate**: `uv run python -m src.cli review-pr --base main` reports `Verdict: PASS`.
+- [x] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits code 0.
