@@ -1,7 +1,8 @@
 ---
 slug: docs-code-alignment
 kind: plan
-status: in-progress
+status: shipped
+shipped: 07befb0
 parent: docs/specs/2026-12-03-docs-code-alignment-design.md
 ---
 
@@ -80,7 +81,7 @@ parent: docs/specs/2026-12-03-docs-code-alignment-design.md
 
 ### Execution Group 6: Verification and Ship
 - [x] **Step 6.1**: `make verify`, `make eval`, `check_docs_chain.py --require-plan-for-code --base origin/main`.
-- [ ] **Step 6.2**: Commit with explicit paths; stamp `status: shipped` + `shipped: <sha>` on the branch; update `docs/FEATURE-MAP.md` stamp and `docs/INDEX.md`; push and open the PR on maintainer request.
+- [x] **Step 6.2**: Commit with explicit paths; stamp `status: shipped` + `shipped: <sha>` on the branch; update `docs/FEATURE-MAP.md` stamp and `docs/INDEX.md`; push and open the PR on maintainer request.
 
 ---
 
@@ -97,10 +98,10 @@ parent: docs/specs/2026-12-03-docs-code-alignment-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Command**: `make verify` exits 0.
-- [ ] **Eval**: `make eval` exits 0.
-- [ ] **Unit Tests**: new tests in `test_new_intent.py`, `test_docs_alignment.py`, and the modified guard/chain/index tests pass.
-- [ ] **Integration Tests**: bootstrap e2e passes.
-- [ ] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base origin/main` exits 0.
-- [ ] **Update docs/FEATURE-MAP.md**: stamp refreshed.
-- [ ] **Zero Anti-Shortcuts**: no `TODO`, `FIXME`, or stubs.
+- [x] **Command**: `make verify` exits 0.
+- [x] **Eval**: `make eval` exits 0.
+- [x] **Unit Tests**: new tests in `test_new_intent.py`, `test_docs_alignment.py`, and the modified guard/chain/index tests pass.
+- [x] **Integration Tests**: bootstrap e2e passes.
+- [x] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base origin/main` exits 0.
+- [x] **Update docs/FEATURE-MAP.md**: stamp refreshed.
+- [x] **Zero Anti-Shortcuts**: no `TODO`, `FIXME`, or stubs.
