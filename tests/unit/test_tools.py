@@ -38,6 +38,69 @@ class TestSecretScannerTool(unittest.TestCase):
         findings = self.scanner.scan(code, "mock_fixture.py")
         self.assertEqual(len(findings), 0)
 
+    def test_redacts_secrets_across_all_patterns_and_multi_secret_lines(self):
+        openai_val = "sk-proj-" + "1234567890abcdef1234567890abcdef1234"
+        aws_val = "AKIA" + "IOSFODNN7EXAMPLE"
+        pem_tail = "MIIEowIBAAKCAQEA0SECRET"
+        pw_val = "my_secret_pw_1234"
+        lines = [
+            f'OPENAI_KEY = "{openai_val}"',
+            f'KEY = "-----BEGIN RSA PRIVATE KEY-----\\n{pem_tail}"',
+            f'password = "{pw_val}"',
+            f'BOTH = "{openai_val}" + "{aws_val}"',
+        ]
+        findings = self.scanner.scan("\n".join(lines), "sample.py")
+        self.assertGreaterEqual(len(findings), 5)
+
+        for finding in findings:
+            self.assertIn("[REDACTED]", finding.message)
+            for raw in (openai_val, aws_val, pem_tail, pw_val):
+                self.assertNotIn(raw, finding.message)
+
+        pw_finding = next(f for f in findings if f.rule_id == "SEC-004")
+        self.assertIn("password", pw_finding.message)
+
+    def test_long_prefix_line_preserves_redacted_marker(self):
+        aws_val = "AKIA" + "IOSFODNN7EXAMPLE"
+        line = (
+            "very_long_descriptive_variable_name_for_production_configuration_object_here = "
+            f'"{aws_val}"'
+        )
+        findings = self.scanner.scan(line, "long_line.py")
+        self.assertEqual(len(findings), 1)
+        self.assertNotIn(aws_val, findings[0].message)
+        self.assertIn("[REDACTED]", findings[0].message)
+
+    def test_suppression_requires_explicit_comment_token_outside_strings(self):
+        openai_val = "sk-proj-" + "1234567890abcdef1234567890abcdef1234"
+        aws_val = "AKIA" + "IOSFODNN7EXAMPLE"
+        pem_tail = "MIIEowIBAAKCAQEA0SECRET"
+        pw_val = "my_nosec_password_1234"
+
+        code = "\n".join(
+            [
+                f'OPENAI_KEY = "{openai_val}"',
+                f'KEY = "-----BEGIN RSA PRIVATE KEY-----\\n{pem_tail}"',
+                f'nosec_token = "{aws_val}"',
+                f'password = "{pw_val}"',
+                f'NOTE = "{aws_val}  # nosec"',
+                f'AWS_KEY = "{aws_val}"  # nosecurity',
+                f'AWS_KEY2 = "{aws_val}"  # not nosec',
+                f'MOCK_KEY = "{openai_val}"  # pragma: allowlist secret',
+                f'MOCK_AWS = "{aws_val}"  # nosec',
+                f'MOCK_AWS2 = "{aws_val}"  # nosec: test fixture',
+                f'MOCK_AWS3 = "{aws_val}"  # nosec[SEC-002]',
+            ]
+        )
+        findings = self.scanner.scan(code, "sample.py")
+        detected_lines = {f.line_number for f in findings}
+        self.assertEqual(detected_lines, {1, 2, 3, 4, 5, 6, 7})
+
+        for finding in findings:
+            self.assertIn("[REDACTED]", finding.message)
+            for raw in (openai_val, aws_val, pem_tail, pw_val):
+                self.assertNotIn(raw, finding.message)
+
 
 class TestAstSecurityCheckerTool(unittest.TestCase):
     def setUp(self):
@@ -88,6 +151,44 @@ def add(a: int, b: int) -> int:
                     f"{finding.file_path}:{finding.line_number} [{finding.rule_id}] {finding.title}"
                 )
         self.assertEqual(violations, [], f"AST findings in scripts/: {violations}")
+
+    def test_skips_non_python_extensions(self):
+        cases = [
+            ("web/App.tsx", 'import { useState } from "react";\nexport const x: number = 1;'),
+            ("web/app.ts", 'import { x } from "y";\nexport const z = eval("1");'),
+            ("web/index.js", 'import fs from "fs";\nexport default 1;'),
+            ("cmd/main.go", 'package main\nimport "fmt"\nfunc main() { fmt.Println("ok") }'),
+        ]
+        for file_path, code in cases:
+            with self.subTest(file_path=file_path):
+                self.assertEqual(self.checker.scan(code, file_path), [])
+
+        upper_py_findings = self.checker.scan("def f(x):\n    return eval(x)\n", "src/Upper.PY")
+        self.assertTrue(any(f.rule_id == "AST-001" for f in upper_py_findings))
+
+    def test_empty_file_path_parses_explicit_python_snippets_only(self):
+        py_eval = self.checker.scan("def run(x):\n    return eval(x)", "")
+        self.assertTrue(
+            any(f.rule_id == "AST-001" and f.severity == Severity.BLOCKER for f in py_eval)
+        )
+
+        py_multi_import = self.checker.scan(
+            'import os, subprocess\nsubprocess.run("ls", shell=True)', ""
+        )
+        self.assertTrue(
+            any(f.rule_id == "AST-003" and f.severity == Severity.BLOCKER for f in py_multi_import)
+        )
+
+        self.assertEqual(self.checker.scan('import { x } from "y";', ""), [])
+        self.assertEqual(self.checker.scan('import fs from "fs";\nexport default 1;', ""), [])
+        self.assertEqual(self.checker.scan('package main\nimport "fmt"\nfunc main() {}', ""), [])
+
+    def test_python_file_syntax_error_emits_ast_000(self):
+        findings = self.checker.scan("def bad(:", "src/broken.py")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].rule_id, "AST-000")
+        self.assertEqual(findings[0].severity, Severity.BLOCKER)
+        self.assertIn("Syntax Error", findings[0].title)
 
 
 class TestSpecComplianceTool(unittest.TestCase):

@@ -40,6 +40,14 @@ No design spec (`parent: none`).
 | [2026-12-02-egm-sdlc-integration-design.md](specs/2026-12-02-egm-sdlc-integration-design.md) | spec | approved | - |
 | [2026-12-03-egm-sdlc-integration-plan.md](plans/2026-12-03-egm-sdlc-integration-plan.md) | plan | shipped | 835c75b |
 
+## p0-guard-and-review-hardening
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-04-p0-guard-and-review-hardening-intent.md](intent/2026-12-04-p0-guard-and-review-hardening-intent.md) | intent | accepted | - |
+| [2026-12-04-p0-guard-and-review-hardening-design.md](specs/2026-12-04-p0-guard-and-review-hardening-design.md) | spec | approved | - |
+| [2026-12-04-p0-guard-and-review-hardening-plan.md](plans/2026-12-04-p0-guard-and-review-hardening-plan.md) | plan | in-progress | - |
+
 ## sdlc-codahive-graduation
 
 | Artifact | Kind | Status | Shipped |

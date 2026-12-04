@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import fnmatch
 import json
 import pathlib
 import re
@@ -122,6 +123,65 @@ _CITATION_SKIP = re.compile(
     r"|\.(?:test|spec)\.(?:ts|tsx|js|jsx|mts|cts)$"
     r"|^docs/reviews/"
 )
+_FILE_MAP_SECTION = re.compile(
+    r"^#{2,4}\s+(?:\d+\.\s+)?file\s+change\s+map\b[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+_BACKTICK_TOKEN = re.compile(r"`([^`]+)`")
+
+
+def _strip_dot_slash(path_text: str) -> str:
+    s = path_text.replace("\\", "/")
+    while s.startswith("./"):
+        s = s[2:]
+    return s
+
+
+def _matches_path_rule(rel: str, rule: str) -> bool:
+    norm_rule = _strip_dot_slash(rule)
+    norm_rel = _strip_dot_slash(rel)
+    if not norm_rule:
+        return False
+    if norm_rule.endswith("/"):
+        return norm_rel.startswith(norm_rule) or norm_rel == norm_rule.rstrip("/")
+    return norm_rel == norm_rule or norm_rel.startswith(norm_rule + "/")
+
+
+def _extract_file_change_map_patterns(plan_text: str) -> list[str]:
+    patterns: list[str] = []
+    for match in _FILE_MAP_SECTION.finditer(plan_text):
+        body = match.group(1) or ""
+        for raw_line in body.splitlines():
+            stripped = raw_line.strip()
+            if not stripped.startswith("|"):
+                continue
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if not cells:
+                continue
+            first = cells[0]
+            if not first or all(ch in "-: " for ch in first):
+                continue
+            if first.lower() in {"path", "file", "files", "target", "target path"}:
+                continue
+            bt = _BACKTICK_TOKEN.search(first)
+            token = (bt.group(1) if bt else first).strip()
+            token = _strip_dot_slash(token)
+            if not token or token.startswith("["):
+                continue
+            patterns.append(token)
+    return patterns
+
+
+def _path_matches_boundary(rel: str, patterns: list[str]) -> bool:
+    norm_rel = _strip_dot_slash(rel)
+    for pat in patterns:
+        if pat.endswith("/") and norm_rel.startswith(pat):
+            return True
+        if norm_rel == pat or fnmatch.fnmatch(norm_rel, pat):
+            return True
+        if "/**/" in pat and fnmatch.fnmatch(norm_rel, pat.replace("/**/", "/")):
+            return True
+    return False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -315,7 +375,7 @@ def _branch_context(
         merge_base = _git(repo, "merge-base", resolved_base, "HEAD").stdout.strip()
         head = _git(repo, "rev-parse", "HEAD").stdout.strip()
         if merge_base and merge_base != head:
-            diff_out = _git(repo, "diff", "--name-only", f"{merge_base}..HEAD").stdout
+            diff_out = _git(repo, "diff", "--name-only", "--no-renames", f"{merge_base}..HEAD").stdout
             changed.update(line.strip() for line in diff_out.splitlines() if line.strip())
 
     status_out = _git(repo, "status", "--porcelain").stdout
@@ -323,9 +383,17 @@ def _branch_context(
         if len(line) >= 4:
             path = line[3:].strip()
             if " -> " in path:
-                path = path.split(" -> ", 1)[1].strip()
-            if path:
-                changed.add(path)
+                old_path, new_path = path.split(" -> ", 1)
+                old_clean = old_path.strip().strip('"')
+                new_clean = new_path.strip().strip('"')
+                if old_clean:
+                    changed.add(old_clean)
+                if new_clean:
+                    changed.add(new_clean)
+            else:
+                cleaned = path.strip('"')
+                if cleaned:
+                    changed.add(cleaned)
     return changed, (merge_base or None), branch
 
 
@@ -335,7 +403,9 @@ def _changed_files(
     if _git(repo, "rev-parse", "--git-dir").returncode != 0:
         return set(), None
     if staged:
-        out = _git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACMR").stdout
+        out = _git(
+            repo, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=ACMRD"
+        ).stdout
         return {line.strip() for line in out.splitlines() if line.strip()}, None
 
     changed, merge_base, _ = _branch_context(repo, base)
@@ -350,10 +420,22 @@ def check_code_changes_have_plan(
     staged: bool,
     base: str | None,
     problems: list[str],
+    protected_paths: tuple[str, ...] = (),
+    enforce_plan_file_boundary: bool = False,
 ) -> int:
     changed, merge_base = _changed_files(repo, staged=staged, base=base)
+    scope_label = "staged diff" if staged else "branch diff"
+
+    if protected_paths:
+        for path in sorted(changed):
+            if any(_matches_path_rule(path, p) for p in protected_paths):
+                problems.append(
+                    f"{scope_label} modifies `{path}`, which matches `protected_paths` "
+                    "in guard config."
+                )
+
     changed_code = sorted(
-        path for path in changed if any(path == p or path.startswith(p) for p in code_prefixes)
+        path for path in changed if any(_matches_path_rule(path, p) for p in code_prefixes)
     )
     if not changed_code:
         return 0
@@ -366,41 +448,63 @@ def check_code_changes_have_plan(
         )
         return len(changed_code)
 
-    active_plans = [a for a in artifacts if a.kind == "plan" and a.status in ACTIVE_PLAN]
-    if active_plans:
+    authorizing_plans = [a for a in artifacts if a.kind == "plan" and a.status in ACTIVE_PLAN]
+
+    if not authorizing_plans:
+        # Allow a branch PR (both branch diff and staged follow-up commits) whose plan was
+        # stamped `shipped` ON THIS BRANCH (not inherited from main).
+        branch_changed, branch_merge_base, current_branch = _branch_context(repo, base)
+        eff_merge_base = merge_base or branch_merge_base
+        if current_branch not in ("main", "master") and eff_merge_base:
+            has_head = _git(repo, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
+            for art in artifacts:
+                if art.kind != "plan" or art.status != "shipped" or art.rel not in branch_changed:
+                    continue
+                if not art.shipped or not _SHA.fullmatch(art.shipped):
+                    continue
+                if (
+                    not has_head
+                    or _git(repo, "cat-file", "-e", f"{art.shipped}^{{commit}}").returncode != 0
+                ):
+                    continue
+                if _git(repo, "merge-base", "--is-ancestor", art.shipped, "HEAD").returncode != 0:
+                    continue
+                if (
+                    _git(repo, "merge-base", "--is-ancestor", art.shipped, eff_merge_base).returncode
+                    == 0
+                ):
+                    continue
+                authorizing_plans.append(art)
+
+    if not authorizing_plans:
+        sample = ", ".join(changed_code[:5])
+        if len(changed_code) > 5:
+            sample += f" (+{len(changed_code) - 5} more)"
+        problems.append(
+            f"{scope_label} modifies code ({sample}) without an active (`approved` or `in-progress`) "
+            "or newly branch-shipped YAML plan in `docs/plans/`. Historical `shipped` plans and "
+            "legacy artifacts do not authorize new code changes."
+        )
         return len(changed_code)
 
-    # Allow a branch PR (both branch diff and staged follow-up commits) whose plan was
-    # stamped `shipped` ON THIS BRANCH (not inherited from main).
-    branch_changed, branch_merge_base, current_branch = _branch_context(repo, base)
-    eff_merge_base = merge_base or branch_merge_base
-    if current_branch not in ("main", "master") and eff_merge_base:
-        has_head = _git(repo, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
-        branch_shipped: list[Artifact] = []
-        for art in artifacts:
-            if art.kind != "plan" or art.status != "shipped" or art.rel not in branch_changed:
-                continue
-            if not art.shipped or not _SHA.fullmatch(art.shipped):
-                continue
-            if not has_head or _git(repo, "cat-file", "-e", f"{art.shipped}^{{commit}}").returncode != 0:
-                continue
-            if _git(repo, "merge-base", "--is-ancestor", art.shipped, "HEAD").returncode != 0:
-                continue
-            if _git(repo, "merge-base", "--is-ancestor", art.shipped, eff_merge_base).returncode == 0:
-                continue
-            branch_shipped.append(art)
-        if branch_shipped:
-            return len(changed_code)
+    if enforce_plan_file_boundary:
+        patterns: list[str] = []
+        for plan in authorizing_plans:
+            text = (repo / plan.rel).read_text(encoding="utf-8", errors="ignore")
+            patterns.extend(_extract_file_change_map_patterns(text))
+        if not patterns:
+            problems.append(
+                f"{scope_label} modifies code while `enforce_plan_file_boundary` is enabled, "
+                "but no target paths are declared in the active plan's `## 2. File Change Map`."
+            )
+        else:
+            for path in changed_code:
+                if not _path_matches_boundary(path, patterns):
+                    problems.append(
+                        f"{scope_label} modifies `{path}`, which is outside the active plan's "
+                        "`## 2. File Change Map` boundary (`enforce_plan_file_boundary: true`)."
+                    )
 
-    scope_label = "staged diff" if staged else "branch diff"
-    sample = ", ".join(changed_code[:5])
-    if len(changed_code) > 5:
-        sample += f" (+{len(changed_code) - 5} more)"
-    problems.append(
-        f"{scope_label} modifies code ({sample}) without an active (`approved` or `in-progress`) "
-        "or newly branch-shipped YAML plan in `docs/plans/`. Historical `shipped` plans and "
-        "legacy artifacts do not authorize new code changes."
-    )
     return len(changed_code)
 
 
@@ -648,6 +752,8 @@ def main(argv: list[str] | None = None) -> int:
         else DEFAULT_SPEC_ALTERNATIVES_SINCE
     )
     code_prefixes = tuple(str(p) for p in (guard_cfg.get("code_prefixes") or DEFAULT_CODE_PREFIXES))
+    protected_paths = tuple(str(p) for p in (guard_cfg.get("protected_paths") or ()))
+    enforce_plan_file_boundary = bool(guard_cfg.get("enforce_plan_file_boundary", False))
     problems: list[str] = []
 
     artifacts = read_artifacts(docs, repo, problems, legacy_max_number=legacy_max_number)
@@ -680,6 +786,8 @@ def main(argv: list[str] | None = None) -> int:
             staged=args.staged,
             base=args.base,
             problems=problems,
+            protected_paths=protected_paths,
+            enforce_plan_file_boundary=enforce_plan_file_boundary,
         )
 
     if problems:

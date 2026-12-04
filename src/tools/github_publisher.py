@@ -6,7 +6,7 @@ Constructs batch inline comments and summary payloads for GitHub's Pull Request 
 from typing import Any, Dict, List, Optional
 
 from src.models.review import Finding, ReviewReport, Severity
-from src.tools.diff_parser import DiffParser
+from src.tools.diff_parser import DiffParser, _normalize_diff_path
 
 
 class GitHubReviewPublisher:
@@ -34,7 +34,7 @@ class GitHubReviewPublisher:
             elif f.severity == Severity.NIT:
                 nit_count += 1
 
-        capped_nits = min(nit_count, self.nit_cap)
+        capped_nits = min(nit_count, max(0, self.nit_cap))
         return {
             "important": important_count,
             "consider": consider_count,
@@ -74,16 +74,32 @@ class GitHubReviewPublisher:
         """
         inline_findings, summary_findings = diff_parser.partition_findings(report.findings)
 
+        remaining_nits = max(0, self.nit_cap)
         comments: List[Dict[str, Any]] = []
         for f in inline_findings:
+            if f.severity == Severity.NIT:
+                if remaining_nits <= 0:
+                    continue
+                remaining_nits -= 1
+            resolved_path = diff_parser.resolve_diff_path(f.file_path) or _normalize_diff_path(
+                f.file_path
+            )
             comments.append(
                 {
-                    "path": f.file_path.lstrip("./"),
+                    "path": resolved_path,
                     "line": f.line_number,
                     "side": "RIGHT",
                     "body": self.build_inline_comment_body(f),
                 }
             )
+
+        capped_summary: List[Finding] = []
+        for sf in summary_findings:
+            if sf.severity == Severity.NIT:
+                if remaining_nits <= 0:
+                    continue
+                remaining_nits -= 1
+            capped_summary.append(sf)
 
         # Build main review body
         tally_line = self.format_tally_line(report.findings)
@@ -98,9 +114,9 @@ class GitHubReviewPublisher:
             "",
         ]
 
-        if summary_findings:
+        if capped_summary:
             body_lines.append("## Additional Findings (File / Global Scope)")
-            for sf in summary_findings:
+            for sf in capped_summary:
                 sev_icon = (
                     "🚨"
                     if sf.severity == Severity.BLOCKER

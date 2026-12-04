@@ -3,9 +3,24 @@ Python AST Security and Code Quality Inspector.
 """
 
 import ast
+import re
+from pathlib import Path
 from typing import List
 
 from src.models.review import Finding, Severity
+
+_PYTHON_SNIPPET_RE = re.compile(
+    r"^\s*(?:"
+    r"def\s+[A-Za-z_]\w*\s*\(|"
+    r"async\s+def\s+[A-Za-z_]\w*\s*\(|"
+    r"class\s+[A-Za-z_]\w*\s*[:(]|"
+    r"from\s+[A-Za-z_][\w.]*\s+import\s+|"
+    r"import\s+[A-Za-z_][\w.]*(?:\s+as\s+[A-Za-z_]\w*)?(?:\s*,\s*[A-Za-z_][\w.]*(?:\s+as\s+[A-Za-z_]\w*)?)*\s*(?:#.*)?$|"
+    r"try\s*:|"
+    r"(?:eval|exec)\s*\("
+    r")",
+    re.MULTILINE,
+)
 
 DANGEROUS_CALLS = {
     "eval": (
@@ -84,12 +99,11 @@ class AstSecurityCheckerTool:
     """Inspects Python source code AST for security vulnerabilities and anti-patterns."""
 
     def scan(self, content: str, file_path: str = "") -> List[Finding]:
-        if (
-            not file_path.endswith(".py")
-            and not content.startswith("def ")
-            and "import " not in content
-        ):
-            # Non-python content, skip AST inspection
+        cleaned_path = file_path.strip()
+        if cleaned_path:
+            if Path(cleaned_path).suffix.lower() != ".py":
+                return []
+        elif not _PYTHON_SNIPPET_RE.search(content):
             return []
 
         try:

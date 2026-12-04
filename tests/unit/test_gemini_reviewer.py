@@ -1,5 +1,8 @@
+import contextlib
+import io
 import json
 import unittest
+import urllib.error
 from unittest.mock import MagicMock, patch
 
 from src.agent.gemini_reviewer import GEMINI_REVIEW_SYSTEM_PROMPT, GeminiReviewer
@@ -100,6 +103,106 @@ class TestGeminiReviewer(unittest.TestCase):
         prompt = GEMINI_REVIEW_SYSTEM_PROMPT.lower()
         self.assertIn("claim-minimality", prompt)
         self.assertIn("speculative", prompt)
+
+    @patch("urllib.request.urlopen")
+    def test_review_diff_sends_api_key_in_header_not_url(self, mock_urlopen):
+        test_key = "".join(["AIzaSy", "TestSecretKey123456"])
+        reviewer = GeminiReviewer(api_key=test_key)
+        mock_response_data = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "text": json.dumps(
+                                    {"summary": "Clean", "verdict": "PASS", "findings": []}
+                                )
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+        mock_cm = MagicMock()
+        mock_cm.read.return_value = json.dumps(mock_response_data).encode("utf-8")
+        mock_urlopen.return_value.__enter__.return_value = mock_cm
+
+        report = reviewer.review_diff("diff --git a/a.py b/a.py\n+x = 1\n")
+        self.assertIsNotNone(report)
+
+        req = mock_urlopen.call_args[0][0]
+        self.assertEqual(
+            req.full_url,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.7-flash:generateContent",
+        )
+        self.assertNotIn("?key=", req.full_url)
+        self.assertNotIn(test_key, req.full_url)
+        headers_lower = {k.lower(): v for k, v in req.header_items()}
+        self.assertEqual(headers_lower.get("x-goog-api-key"), test_key)
+
+    @patch("urllib.request.urlopen")
+    def test_invalid_model_name_returns_none_without_network_call(self, mock_urlopen):
+        test_key = "".join(["AIzaSy", "TestSecretKey123456"])
+        for bad_model in (
+            "gemini-3.7-flash?key=injected",
+            "gemini-3.7-flash#fragment",
+            "gemini-3.7-flash&x=1",
+            "gemini 3.7 flash",
+            "   ",
+        ):
+            with self.subTest(bad_model=bad_model):
+                reviewer = GeminiReviewer(model=bad_model, api_key=test_key)
+                self.assertIsNone(reviewer.review_diff("diff --git a/a.py b/a.py\n+x = 1\n"))
+        mock_urlopen.assert_not_called()
+
+    @patch("urllib.request.urlopen")
+    def test_error_logging_redacts_api_key_urls_and_tokens(self, mock_urlopen):
+        test_key = "".join(["AIzaSy", "TestSecretKey123456"])
+        reviewer = GeminiReviewer(api_key=test_key)
+
+        cases = [
+            (
+                "http_error",
+                urllib.error.HTTPError(
+                    url=f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.7-flash:generateContent?key={test_key}",
+                    code=403,
+                    msg=f"Forbidden for {test_key}",
+                    hdrs=None,
+                    fp=None,
+                ),
+                [test_key, "generativelanguage.googleapis.com", "?key="],
+                ["HTTP 403", "[REDACTED]"],
+            ),
+            (
+                "url_error",
+                urllib.error.URLError(
+                    reason=f"Proxy failed at https://proxy.internal/v1?token=supersecret999 with x-goog-api-key: {test_key}"
+                ),
+                [test_key, "supersecret999", "proxy.internal"],
+                ["[REDACTED_URL]", "[REDACTED]"],
+            ),
+            (
+                "generic_exception",
+                RuntimeError(
+                    f"Auth failed Bearer bearer_secret_xyz and x-api-key=other_secret_val on ?api_key={test_key}"
+                ),
+                [test_key, "bearer_secret_xyz", "other_secret_val"],
+                ["[REDACTED]"],
+            ),
+        ]
+
+        for label, exc, forbidden_substrings, required_substrings in cases:
+            with self.subTest(case=label):
+                mock_urlopen.side_effect = exc
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    res = reviewer.review_diff("diff --git a/a.py b/a.py\n+x = 1\n")
+                self.assertIsNone(res)
+                logged = buf.getvalue()
+                for forbidden in forbidden_substrings:
+                    self.assertNotIn(forbidden, logged)
+                for required in required_substrings:
+                    self.assertIn(required, logged)
 
 
 if __name__ == "__main__":

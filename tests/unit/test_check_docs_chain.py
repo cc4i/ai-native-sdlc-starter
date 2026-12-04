@@ -45,6 +45,8 @@ class TestCheckDocsChain(unittest.TestCase):
         self._tmp.cleanup()
 
     def _write_valid_chain(self, plan_status: str = "shipped", boxes: str = "- [x] Done\n") -> None:
+        for sub in ("intent", "specs", "plans", "reports"):
+            (self.repo / "docs" / sub).mkdir(parents=True, exist_ok=True)
         (self.repo / "docs" / "intent" / "2026-11-30-alpha-intent.md").write_text(
             "---\nslug: alpha\nkind: intent\nstatus: accepted\n---\n# Alpha\n",
             encoding="utf-8",
@@ -598,6 +600,213 @@ class TestCheckDocsChain(unittest.TestCase):
         _git(self.repo, "add", "--", "src/main_edit.py")
         res_main_detached = _run_check(self.repo, "--require-plan-for-code", "--staged")
         self.assertEqual(res_main_detached.returncode, 1)
+
+    def test_require_plan_for_code_enforces_protected_paths_for_modify_delete_and_rename(self):
+        # Seed main with protected files (outside code_prefixes) and guard config
+        (self.repo / "tests").mkdir(exist_ok=True)
+        (self.repo / "tests" / "conftest.py").write_text("# conftest\n", encoding="utf-8")
+        (self.repo / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+        (self.repo / ".github" / "workflows" / "ci.yml").write_text("name: CI\n", encoding="utf-8")
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"protected_paths": ["tests/conftest.py", ".github/workflows/"]}\n',
+            encoding="utf-8",
+        )
+        _git(self.repo, "add", "--", "tests/conftest.py", ".github/workflows/ci.yml", "sdlc-guard.json")
+        _git(self.repo, "commit", "-m", "seed protected files")
+
+        # Branch off with an active in-progress plan
+        _git(self.repo, "checkout", "-b", "feat/prot-modify")
+        self._write_valid_chain(plan_status="in-progress", boxes="- [ ] Task\n")
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "add active plan")
+
+        # 1. Modifying protected_paths outside code_prefixes MUST fail both --staged and --base main
+        (self.repo / "tests" / "conftest.py").write_text("# modified\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "tests/conftest.py")
+        res_mod_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_mod_staged.returncode, 1)
+        self.assertIn("protected_paths", res_mod_staged.stdout)
+        self.assertIn("tests/conftest.py", res_mod_staged.stdout)
+
+        _git(self.repo, "commit", "-m", "modify protected")
+        res_mod_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_mod_base.returncode, 1)
+        self.assertIn("protected_paths", res_mod_base.stdout)
+        self.assertIn("tests/conftest.py", res_mod_base.stdout)
+
+        # 2. Staged deletion (git rm) of protected_paths MUST fail both --staged and --base main
+        _git(self.repo, "checkout", "main")
+        _git(self.repo, "checkout", "-b", "feat/prot-delete")
+        self._write_valid_chain(plan_status="in-progress", boxes="- [ ] Task\n")
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "add active plan")
+        _git(self.repo, "rm", "--", "tests/conftest.py")
+        res_del_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_del_staged.returncode, 1)
+        self.assertIn("protected_paths", res_del_staged.stdout)
+        self.assertIn("tests/conftest.py", res_del_staged.stdout)
+
+        _git(self.repo, "commit", "-m", "delete protected")
+        res_del_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_del_base.returncode, 1)
+        self.assertIn("protected_paths", res_del_base.stdout)
+        self.assertIn("tests/conftest.py", res_del_base.stdout)
+
+        # 3. Rename (git mv) of protected_paths MUST fail both --staged, dirty --base, and committed --base
+        _git(self.repo, "checkout", "main")
+        _git(self.repo, "checkout", "-b", "feat/prot-rename")
+        self._write_valid_chain(plan_status="in-progress", boxes="- [ ] Task\n")
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "add active plan")
+        _git(self.repo, "mv", "tests/conftest.py", "tests/moved.py")
+        res_mv_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_mv_staged.returncode, 1)
+        self.assertIn("protected_paths", res_mv_staged.stdout)
+        self.assertIn("tests/conftest.py", res_mv_staged.stdout)
+
+        res_mv_dirty_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_mv_dirty_base.returncode, 1)
+        self.assertIn("protected_paths", res_mv_dirty_base.stdout)
+        self.assertIn("tests/conftest.py", res_mv_dirty_base.stdout)
+
+        _git(self.repo, "commit", "-m", "rename protected")
+        res_mv_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_mv_base.returncode, 1)
+        self.assertIn("protected_paths", res_mv_base.stdout)
+        self.assertIn("tests/conftest.py", res_mv_base.stdout)
+
+        # 4. Directory protected_paths rule (.github/workflows/) also enforced
+        _git(self.repo, "checkout", "main")
+        _git(self.repo, "checkout", "-b", "feat/prot-dir")
+        self._write_valid_chain(plan_status="in-progress", boxes="- [ ] Task\n")
+        (self.repo / ".github" / "workflows" / "ci.yml").write_text("name: Evil\n", encoding="utf-8")
+        _git(self.repo, "add", "--", ".github/workflows/ci.yml")
+        res_dir = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_dir.returncode, 1)
+        self.assertIn("protected_paths", res_dir.stdout)
+        self.assertIn(".github/workflows/ci.yml", res_dir.stdout)
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "modify protected dir")
+
+        # 5. Modifying non-protected code with active plan while protected files stay untouched -> PASS
+        _git(self.repo, "checkout", "main")
+        _git(self.repo, "checkout", "-b", "feat/prot-clean")
+        self._write_valid_chain(plan_status="in-progress", boxes="- [ ] Task\n")
+        (self.repo / "src").mkdir(exist_ok=True)
+        (self.repo / "src" / "clean.py").write_text("ok = True\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "docs", "src/clean.py")
+        res_clean_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(
+            res_clean_staged.returncode, 0, res_clean_staged.stdout + res_clean_staged.stderr
+        )
+        _git(self.repo, "commit", "-m", "clean change")
+        res_clean_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_clean_base.returncode, 0, res_clean_base.stdout + res_clean_base.stderr)
+
+    def test_require_plan_for_code_enforces_plan_file_boundary_active_shipped_and_empty(self):
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"protected_paths": ["tests/conftest.py"], "enforce_plan_file_boundary": true}\n',
+            encoding="utf-8",
+        )
+        _git(self.repo, "add", "--", "sdlc-guard.json")
+        _git(self.repo, "commit", "-m", "enable boundary")
+
+        _git(self.repo, "checkout", "-b", "feat/boundary")
+        (self.repo / "docs" / "intent" / "2026-11-30-alpha-intent.md").write_text(
+            "---\nslug: alpha\nkind: intent\nstatus: accepted\n---\n# Alpha\n",
+            encoding="utf-8",
+        )
+        (self.repo / "docs" / "specs" / "2026-11-30-alpha-design.md").write_text(
+            "---\nslug: alpha\nkind: spec\nstatus: approved\n---\n# Alpha Spec\n",
+            encoding="utf-8",
+        )
+        spec_rel = "docs/specs/" + "2026-11-30-alpha-design.md"
+        plan_path = self.repo / "docs" / "plans" / "2026-11-30-alpha-phase-1.md"
+        plan_body = (
+            "# Alpha Plan\n\n"
+            "## 2. File Change Map\n\n"
+            "| Path | Change Type | Purpose |\n"
+            "| :--- | :--- | :--- |\n"
+            "| `src/billing/invoice.py` | Create | Invoice core |\n"
+            "| `src/api/*.py` | Modify | API routes |\n"
+            "| `app/routes/` | Create | Router |\n\n"
+        )
+        plan_path.write_text(
+            f"---\nslug: alpha\nkind: plan\nstatus: in-progress\nparent: {spec_rel}\n---\n"
+            f"{plan_body}- [ ] Task\n",
+            encoding="utf-8",
+        )
+
+        # 1. Listed exact, glob, and directory targets -> PASS (--staged and --base main)
+        (self.repo / "src" / "billing").mkdir(parents=True, exist_ok=True)
+        (self.repo / "src" / "api").mkdir(parents=True, exist_ok=True)
+        (self.repo / "app" / "routes").mkdir(parents=True, exist_ok=True)
+        (self.repo / "src" / "billing" / "invoice.py").write_text("x = 1\n", encoding="utf-8")
+        (self.repo / "src" / "api" / "v1.py").write_text("y = 2\n", encoding="utf-8")
+        (self.repo / "app" / "routes" / "health.py").write_text("z = 3\n", encoding="utf-8")
+        _git(
+            self.repo,
+            "add",
+            "--",
+            "docs",
+            "src/billing/invoice.py",
+            "src/api/v1.py",
+            "app/routes/health.py",
+        )
+        res_ok_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_ok_staged.returncode, 0, res_ok_staged.stdout + res_ok_staged.stderr)
+        _git(self.repo, "commit", "-m", "implement allowed files")
+        res_ok_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_ok_base.returncode, 0, res_ok_base.stdout + res_ok_base.stderr)
+
+        # 2. Unlisted code path -> FAIL (--staged and --base main)
+        (self.repo / "src" / "other").mkdir(parents=True, exist_ok=True)
+        (self.repo / "src" / "other" / "unrelated.py").write_text("bad = 1\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "src/other/unrelated.py")
+        res_bad_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_bad_staged.returncode, 1)
+        self.assertIn("File Change Map", res_bad_staged.stdout)
+        self.assertIn("src/other/unrelated.py", res_bad_staged.stdout)
+        res_bad_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_bad_base.returncode, 1)
+        self.assertIn("File Change Map", res_bad_base.stdout)
+        self.assertIn("src/other/unrelated.py", res_bad_base.stdout)
+
+        # Clean up unlisted file
+        _git(self.repo, "reset", "HEAD", "--", "src/other/unrelated.py")
+        (self.repo / "src" / "other" / "unrelated.py").unlink()
+
+        # 3. Active plan with empty File Change Map -> FAIL citing missing File Change Map target paths
+        plan_path.write_text(
+            f"---\nslug: alpha\nkind: plan\nstatus: in-progress\nparent: {spec_rel}\n---\n"
+            "# Alpha Plan\n\n## 2. File Change Map\n\n| Path | Change Type |\n| :--- | :--- |\n\n- [ ] Task\n",
+            encoding="utf-8",
+        )
+        res_empty = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_empty.returncode, 1)
+        self.assertIn("File Change Map", res_empty.stdout)
+
+        # 4. Branch-shipped plan with File Change Map: listed follow-up passes, unlisted fails
+        impl_sha = _git(self.repo, "rev-parse", "--short", "HEAD").stdout.strip()
+        plan_path.write_text(
+            f"---\nslug: alpha\nkind: plan\nstatus: shipped\nparent: {spec_rel}\n"
+            f"shipped: {impl_sha}\n---\n{plan_body}- [x] Task\n",
+            encoding="utf-8",
+        )
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "stamp shipped")
+
+        (self.repo / "src" / "billing" / "invoice.py").write_text("x = 2\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "src/billing/invoice.py")
+        res_shipped_ok = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_shipped_ok.returncode, 0, res_shipped_ok.stdout + res_shipped_ok.stderr)
+
+        (self.repo / "src" / "other" / "unrelated.py").write_text("bad = 2\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "src/other/unrelated.py")
+        res_shipped_bad = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_shipped_bad.returncode, 1)
+        self.assertIn("File Change Map", res_shipped_bad.stdout)
+        self.assertIn("src/other/unrelated.py", res_shipped_bad.stdout)
 
 
 if __name__ == "__main__":

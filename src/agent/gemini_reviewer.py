@@ -4,6 +4,7 @@ Autonomous Semantic Code Reviewer powered by Gemini 3.7 Flash.
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional
@@ -11,6 +12,36 @@ from typing import Any, Dict, List, Optional
 from src.models.review import Finding, ReviewReport, Severity, Verdict
 
 DEFAULT_GEMINI_MODEL = "gemini-3.7-flash"
+
+_INVALID_MODEL_RE = re.compile(r"[?#&\s]")
+_QUERY_SECRET_RE = re.compile(
+    r"(?i)([?&](?:key|api_key|apikey|token|access_token|secret|auth)=)[^&\s'\"]+"
+)
+_URL_RE = re.compile(r"https?://[^\s'\"]+")
+_AUTH_HEADER_RE = re.compile(
+    r"(?i)((?:bearer\s+|x-goog-api-key[:=]\s*|x-api-key[:=]\s*))[^\s,'\"]+"
+)
+
+
+def _redact_error(exc: Exception, api_key: Optional[str] = None) -> str:
+    """Format an exception message without leaking API keys, URLs, query params, or auth headers."""
+    if isinstance(exc, urllib.error.HTTPError):
+        msg = f"HTTP {exc.code}: {exc.reason}"
+    elif isinstance(exc, urllib.error.URLError):
+        msg = f"URLError: {exc.reason}"
+    else:
+        msg = f"{type(exc).__name__}: {exc}"
+
+    if api_key:
+        for secret in dict.fromkeys((api_key, api_key.strip())):
+            if secret:
+                msg = msg.replace(secret, "[REDACTED]")
+
+    msg = _QUERY_SECRET_RE.sub(r"\1[REDACTED]", msg)
+    msg = _URL_RE.sub("[REDACTED_URL]", msg)
+    msg = _AUTH_HEADER_RE.sub(r"\1[REDACTED]", msg)
+    return msg
+
 
 GEMINI_REVIEW_SYSTEM_PROMPT = """You are an expert autonomous software reviewer performing an adversarial code review of a pull request diff against REVIEW.md.
 Follow REVIEW.md strictly:
@@ -70,6 +101,10 @@ class GeminiReviewer:
         if not self.is_available() or not diff_text.strip():
             return None
 
+        safe_model = (self.model or "").strip()
+        if not safe_model or _INVALID_MODEL_RE.search(safe_model):
+            return None
+
         prompt = f"""### REVIEW POLICY (from REVIEW.md):
 {review_policy or "Standard AI-Native SDLC Review Standard: Pass 1 Correctness, Pass 2 Security, Pass 3 Plan Compliance."}
 
@@ -84,7 +119,9 @@ class GeminiReviewer:
 Perform the 3-pass review and return JSON.
 """
 
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
+        endpoint = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent"
+        )
 
         payload = {
             "system_instruction": {"parts": [{"text": GEMINI_REVIEW_SYSTEM_PROMPT}]},
@@ -99,7 +136,10 @@ Perform the 3-pass review and return JSON.
             req = urllib.request.Request(
                 endpoint,
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": (self.api_key or "").strip(),
+                },
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=30) as resp:
@@ -115,7 +155,8 @@ Perform the 3-pass review and return JSON.
 
         except Exception as e:
             # Gracefully log without crashing CI pipeline
-            print(f"⚠️  [Gemini Reviewer] Notice: Cloud review skipped due to: {e}")
+            safe_err = _redact_error(e, self.api_key)
+            print(f"⚠️  [Gemini Reviewer] Notice: Cloud review skipped due to: {safe_err}")
             return None
 
     def _parse_json_result(self, result: Dict[str, Any]) -> ReviewReport:
