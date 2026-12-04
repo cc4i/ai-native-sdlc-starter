@@ -13,7 +13,7 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 |---|---|---|---|
 | [2026-12-04-bootstrap-packer-and-fast-ci-intent.md](intent/2026-12-04-bootstrap-packer-and-fast-ci-intent.md) | intent | accepted | - |
 | [2026-12-04-bootstrap-packer-and-fast-ci-design.md](specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md) | spec | approved | - |
-| [2026-12-04-bootstrap-packer-and-fast-ci-plan.md](plans/2026-12-04-bootstrap-packer-and-fast-ci-plan.md) | plan | in-progress | - |
+| [2026-12-04-bootstrap-packer-and-fast-ci-plan.md](plans/2026-12-04-bootstrap-packer-and-fast-ci-plan.md) | plan | shipped | 748d0d2 |
 
 ## bounded-validation-loops
 

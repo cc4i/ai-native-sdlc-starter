@@ -1,7 +1,8 @@
 ---
 slug: bootstrap-packer-and-fast-ci
 kind: plan
-status: in-progress
+status: shipped
+shipped: 748d0d2
 parent: docs/specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md
 ---
 
@@ -274,7 +275,7 @@ parent: docs/specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md
 - [x] **Step 10.1**: Apply the §3.3.E docs edits to `AGENTS.md` (commands table and Trigger Matrix wording only; no "Python <major>.<minor>" literal other than 3.14), `README.md`, `ONBOARDING.md`, `.agents/skills/pr-review/SKILL.md`, and `docs/RELEASES.md`. Update `docs/FEATURE-MAP.md` §2–§4. In §4, the "Dual-Harness PreToolUse Guard" bullet gains this clause: "this repository sets `block_self_promotion: false` in `sdlc-guard.json`, so agents may promote `draft` artifacts on explicit human instruction; the guard default stays `true`".
 - [x] **Step 10.2**: Rebuild (`python3 scripts/build_bootstrap.py build` then `--check`), because `pr-review/SKILL.md` is tokenized row 18. Regenerate `docs/INDEX.md`.
 - [x] **Step 10.3**: Record `git status --porcelain > /tmp/p2-status-before.txt`. Run the full gates, then record `git status --porcelain > /tmp/p2-status-after.txt` and `diff /tmp/p2-status-before.txt /tmp/p2-status-after.txt` (must be empty; proof for Scenario 2.4). Full gates: `make verify`, `make eval`, `make verify-fast`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `python3 scripts/check_feature_map.py`, and `python3 scripts/agent_surfaces.py check`. All must exit 0. Record `/usr/bin/time -p make verify-fast` (< 15 s target) and `/usr/bin/time -p make verify` (vs the 154.5 s baseline).
-- [ ] **Step 10.4**: Run Stage 5 `pr-review`: `make review-pr`, an `adversarial-review` diff pass, and a fresh `verifier`. Resolve findings. Commit with explicit `git add -- <paths>`, tick all boxes, stamp `status: shipped` + `shipped: <sha>` on `feat/bootstrap-packer-and-fast-ci`, add the Phase 2 shipped row to `docs/plans/00-ROADMAP.md` (same format as the Phase 1 row), refresh `docs/INDEX.md` and the FEATURE-MAP stamp, and confirm `make verify && make eval` exit 0. Open the PR only after the Phase 1 PR merges (spec §3.3.K.3); merge with `gh pr merge --merge`. After merge, the maintainer cuts a release so `releases/latest` hosts `bootstrap.sh` + `SHA256SUMS`.
+- [x] **Step 10.4** (local part done: verifier audit #73 pass, commit `748d0d2`, ship stamp; PR open/merge and release cut follow after the Phase 1 PR merges): Run Stage 5 `pr-review`: `make review-pr`, an `adversarial-review` diff pass, and a fresh `verifier`. Resolve findings. Commit with explicit `git add -- <paths>`, tick all boxes, stamp `status: shipped` + `shipped: <sha>` on `feat/bootstrap-packer-and-fast-ci`, add the Phase 2 shipped row to `docs/plans/00-ROADMAP.md` (same format as the Phase 1 row), refresh `docs/INDEX.md` and the FEATURE-MAP stamp, and confirm `make verify && make eval` exit 0. Open the PR only after the Phase 1 PR merges (spec §3.3.K.3); merge with `gh pr merge --merge`. After merge, the maintainer cuts a release so `releases/latest` hosts `bootstrap.sh` + `SHA256SUMS`.
 
 *After the final checkbox, set the front matter to `status: shipped` and add `shipped: <sha>` (the implementation commit) on the feature branch before merging.*
 
@@ -299,15 +300,15 @@ parent: docs/specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Full Verification**: `make verify` exits 0 (test count ≥ 277 baseline plus new tests, all parallel under `-n auto --dist load`).
-- [ ] **Fast Verification**: `make verify-fast` exits 0 in < 15 s wall-clock on ≥ 4 cores (`/usr/bin/time -p` recorded).
-- [ ] **AI Evals**: `make eval` exits 0.
-- [ ] **Packer In Sync**: `python3 scripts/build_bootstrap.py --check` exits 0, and `bash -n bootstrap.sh scripts/bootstrap.sh` exits 0.
-- [ ] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `python3 scripts/generate_docs_index.py --check`, `python3 scripts/check_feature_map.py`, and `python3 scripts/agent_surfaces.py check` exit 0.
-- [ ] **Track A Tests**: `tests/unit/test_build_bootstrap.py`, `test_bootstrap_embed_parity.py`, `test_bootstrap_cli.py`, `test_agent_surfaces.py`, and `tests/integration/test_bootstrap_e2e.py` pass.
-- [ ] **Track B Tests**: `tests/unit/test_workflows.py`, `test_update_sdlc.py`, `test_py39_compat.py`, `test_verify_harness.py`, `test_check_agents_md.py`, `test_check_boundaries.py`, and `tests/integration/test_pr_review.py` / `test_hooks.py` pass.
+- [x] **Full Verification**: `make verify` exits 0 (test count ≥ 277 baseline plus new tests, all parallel under `-n auto --dist load`).
+- [x] **Fast Verification**: `make verify-fast` exits 0 in < 15 s wall-clock on ≥ 4 cores (`/usr/bin/time -p` recorded).
+- [x] **AI Evals**: `make eval` exits 0.
+- [x] **Packer In Sync**: `python3 scripts/build_bootstrap.py --check` exits 0, and `bash -n bootstrap.sh scripts/bootstrap.sh` exits 0.
+- [x] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `python3 scripts/generate_docs_index.py --check`, `python3 scripts/check_feature_map.py`, and `python3 scripts/agent_surfaces.py check` exit 0.
+- [x] **Track A Tests**: `tests/unit/test_build_bootstrap.py`, `test_bootstrap_embed_parity.py`, `test_bootstrap_cli.py`, `test_agent_surfaces.py`, and `tests/integration/test_bootstrap_e2e.py` pass.
+- [x] **Track B Tests**: `tests/unit/test_workflows.py`, `test_update_sdlc.py`, `test_py39_compat.py`, `test_verify_harness.py`, `test_check_agents_md.py`, `test_check_boundaries.py`, and `tests/integration/test_pr_review.py` / `test_hooks.py` pass.
 - [x] **Python 3.9 Runtime**: local `/usr/bin/python3` 3.9.6 replay of the `compat-py39` job green (#73); CI confirmation pending on PR.
-- [ ] **Zero Anti-Shortcuts**: no `TODO`, `FIXME`, skipped or weakened tests, or placeholder implementations.
+- [x] **Zero Anti-Shortcuts**: no `TODO`, `FIXME`, skipped or weakened tests, or placeholder implementations.
 
 ---
 
