@@ -42,6 +42,12 @@ jobs:
       - name: Verify Release Health
         run: bash scripts/verify.sh
 
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          sha256sum bootstrap.sh > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Publish GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -52,12 +58,12 @@ jobs:
           echo "Publishing GitHub Release for ${TAG_NAME}..."
 
           if git rev-parse "${TAG_NAME}" >/dev/null 2>&1; then
-            gh release create "${TAG_NAME}" \
+            gh release create "${TAG_NAME}" bootstrap.sh SHA256SUMS \
               --title "Release ${TAG_NAME}" \
               --generate-notes \
               --verify-tag
           else
-            gh release create "${TAG_NAME}" \
+            gh release create "${TAG_NAME}" bootstrap.sh SHA256SUMS \
               --target "${TARGET_COMMIT}" \
               --title "Release ${TAG_NAME}" \
               --generate-notes

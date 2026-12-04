@@ -4,6 +4,8 @@ CLI Utility to inspect operational metrics against Stage 6 Control Bands.
 Reads bands.yaml and evaluates metrics against rolling historical data.
 """
 
+from __future__ import annotations
+
 import sys
 from pathlib import Path
 

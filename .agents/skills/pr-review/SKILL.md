@@ -13,7 +13,7 @@ Use this skill when a branch is ready for a pull request. Invoke it as `/pr-revi
    - `make review-pr` runs `python3 -m src.cli review-pr --base origin/main`: secret and credential scanning plus AST security and anti-pattern analysis (`eval`, `exec`, shell injection). It is deterministic and needs no API key.
    - Add `--spec <spec path>` to check Gherkin acceptance criteria from the spec.
    - Add `--semantic` or `--provider <gemini|claude|openai|auto>` (with that provider's API key set) for an LLM review.
-   - CI `ai-pr-review.yml` runs the review with `--use-gemini` when the `GEMINI_API_KEY` secret is set.
+   - In the starter repository, CI `ci.yml` (`ai-review` job) runs the review with `--use-gemini` when the `GEMINI_API_KEY` secret is set; generated projects have no CI AI-review job.
 3. **Diff review**: run the `adversarial-review` skill (diff pass) or the `verifier` subagent for an independent read.
 4. **Report**: verdict (`PASS`, `CHANGES_REQUESTED`, `BLOCKED`) and findings by severity (`Blocker`, `Important`, `Nit`) per `REVIEW.md`. Save formal reports with `docs/templates/review.template.md` under `docs/reviews/`.
 5. **Ship**: on the `feat/` branch, set the plan to `status: shipped` with `shipped: <sha>` (the implementation commit), regenerate `docs/INDEX.md`, and commit. Commits on `main` are blocked, so this stamp must land before the merge. Open the PR, then merge only with `gh pr merge --merge`; the guard blocks `--squash`, `--rebase`, `-s`, and `-r` so plan `shipped:` SHAs stay reachable on `main`.

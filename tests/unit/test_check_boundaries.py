@@ -92,6 +92,53 @@ class TestCheckBoundaries(unittest.TestCase):
         )
         self.assertEqual(self._run().returncode, 1)
 
+    def _write_config(self, payload: str) -> None:
+        (self.repo / "boundaries.json").write_text(payload, encoding="utf-8")
+
+    def _rules_json(self) -> list[dict[str, object]]:
+        return [
+            {
+                "name": "tools-no-cli",
+                "source_roots": ["src/tools"],
+                "forbidden_prefixes": ["src.cli"],
+            }
+        ]
+
+    def test_empty_list_allowlist_is_tolerated(self):
+        self._write_config(json.dumps({"rules": self._rules_json(), "allowlist": []}))
+        (self.repo / "src" / "tools" / "bad.py").write_text("import src.cli\n", encoding="utf-8")
+        violated = self._run()
+        self.assertEqual(violated.returncode, 1, violated.stdout + violated.stderr)
+        self.assertIn("src/tools/bad.py:1", violated.stdout)
+        self.assertNotIn("Traceback", violated.stderr)
+
+        (self.repo / "src" / "tools" / "bad.py").unlink()
+        clean = self._run()
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+
+    def test_malformed_configs_exit_1_with_schema_message(self):
+        rules = self._rules_json()
+        cases = {
+            "allowlist list of strings": json.dumps({"rules": rules, "allowlist": ["x"]}),
+            "allowlist value not an object": json.dumps({"rules": rules, "allowlist": {"a.py": 1}}),
+            "negative count": json.dumps({"rules": rules, "allowlist": {"a.py": {"src.cli": -1}}}),
+            "boolean count": json.dumps({"rules": rules, "allowlist": {"a.py": {"src.cli": True}}}),
+            "rules object": json.dumps({"rules": {}, "allowlist": {}}),
+            "invalid JSON": '{"rules": [',
+            "top-level list": json.dumps([{"rules": []}]),
+        }
+        for label, payload in cases.items():
+            with self.subTest(case=label):
+                self._write_config(payload)
+                res = self._run()
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertNotIn("Traceback", res.stdout + res.stderr)
+                lines = [line for line in (res.stdout + res.stderr).splitlines() if line.strip()]
+                self.assertEqual(len(lines), 1, lines)
+                self.assertTrue(
+                    lines[0].startswith("check-boundaries: invalid boundaries.json: "), lines[0]
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

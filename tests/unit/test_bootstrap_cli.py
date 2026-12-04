@@ -39,6 +39,91 @@ class TestBootstrapAndMakefileCli(unittest.TestCase):
             for opt in ("--tools=", "--update", "--dry-run", "--interactive"):
                 self.assertIn(opt, res.stdout)
 
+    def test_bootstrap_help_lists_ci_flags_and_rejects_combining_them(self):
+        """--help documents --no-ci/--with-ci; combining them exits 1 before creating the target (Scenario 4.3)."""
+        res = subprocess.run(
+            ["bash", str(self.bootstrap_script), "--help"],
+            cwd=str(self.root_dir),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("--no-ci", res.stdout)
+        self.assertIn("--with-ci", res.stdout)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "never-created"
+            res = subprocess.run(
+                ["bash", str(self.bootstrap_script), str(target), "--no-ci", "--with-ci"],
+                cwd=tmpdir,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("--no-ci and --with-ci cannot be combined.", res.stderr)
+            self.assertFalse(target.exists())
+
+    def test_refuses_python_older_than_3_9(self):
+        """A python3 older than 3.9 is refused before the target is created (Scenario 6.2)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_bin = Path(tmpdir) / "bin"
+            fake_bin.mkdir()
+            fake_python = fake_bin / "python3"
+            fake_python.write_text(
+                "#!/bin/sh\n"
+                'case "$*" in\n'
+                '  *"sys.exit("*) exit 1 ;;\n'
+                '  *"print("*) echo 3.8.18; exit 0 ;;\n'
+                "esac\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            fake_python.chmod(0o755)
+            env = dict(os.environ, PATH=f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}")
+            target = Path(tmpdir) / "never-created"
+            res = subprocess.run(
+                ["bash", str(self.bootstrap_script), str(target), "--stack=python", "--yes"],
+                cwd=tmpdir,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("Error: python3 >= 3.9 is required (found 3.8.18).", res.stderr)
+            self.assertFalse(target.exists())
+            help_res = subprocess.run(
+                ["bash", str(self.bootstrap_script), "--help"], capture_output=True, text=True, env=env
+            )
+            self.assertEqual(help_res.returncode, 0)
+            self.assertIn("Usage: bootstrap.sh <target-directory>", help_res.stdout)
+
+    def test_refuses_missing_python3(self):
+        """No python3 on PATH is refused before the target is created (Scenario 6.2)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            restricted = Path(tmpdir) / "bin"
+            restricted.mkdir()
+            for tool in ("bash", "dirname", "basename", "tr", "cat", "mkdir", "env"):
+                found = shutil.which(tool)
+                self.assertIsNotNone(found, tool)
+                (restricted / tool).symlink_to(found)
+            env = dict(os.environ, PATH=str(restricted))
+            bash = shutil.which("bash")
+            target = Path(tmpdir) / "never-created"
+            res = subprocess.run(
+                [bash, str(self.bootstrap_script), str(target), "--stack=python", "--yes"],
+                cwd=tmpdir,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("Error: python3 (>= 3.9) is required but was not found on PATH.", res.stderr)
+            self.assertFalse(target.exists())
+            help_res = subprocess.run(
+                [bash, str(self.bootstrap_script), "--help"], capture_output=True, text=True, env=env
+            )
+            self.assertEqual(help_res.returncode, 0)
+            self.assertIn("Usage: bootstrap.sh <target-directory>", help_res.stdout)
+
     def test_bootstrap_rejects_unknown_tools_token(self):
         """Passing an unrecognized --tools value must exit 1 cleanly."""
         res = subprocess.run(

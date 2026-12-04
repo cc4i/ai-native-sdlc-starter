@@ -151,7 +151,7 @@ parent: docs/specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md
 *Parallel Execution Note: Groups 1–4 (Track A) and 5–8 (Track B) run in parallel once this plan is `status: approved`. Track B's done criteria never run `scripts/verify.sh`, `make verify`, or `test_bootstrap_sources_are_py39_compatible`, and Track B's ruff check is scoped to Track B files (reviewer residual Nit, board #44). Group 9 starts only after Track B posts done. Group 10 runs last.*
 
 ### Track A — Execution Group 1: Packer Skeleton & Round-Trip Extraction (TDD)
-- [ ] **Step 1.1 (Red)**: Create `tests/unit/test_build_bootstrap.py` with failing tests, each running against a temporary copy of the packer inputs:
+- [x] **Step 1.1 (Red)**: Create `tests/unit/test_build_bootstrap.py` with failing tests, each running against a temporary copy of the packer inputs:
   - `test_build_is_idempotent_and_sets_mode`
   - `test_check_detects_drift_and_never_writes`
   - `test_validation_errors_exit_2`, a subTest per Scenario 1.6 error kind (9 kinds)
@@ -160,25 +160,25 @@ parent: docs/specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md
   - `test_refresh_corpus_is_deterministic_union_only_and_refuses_shallow`, using a temporary 2-commit fixture repository with a fake `bootstrap.sh`
 
   Run `uv run pytest tests/unit/test_build_bootstrap.py -v` and confirm they fail with `ModuleNotFoundError` / missing file.
-- [ ] **Step 1.2 (Green)**: Create `scripts/build_bootstrap.py` (stdlib, Python ≥ 3.9, `from __future__ import annotations`, no `shell=True`, no bare `except: pass`) implementing §3.3.B exactly.
-- [ ] **Step 1.3 (Green)**: Extract `scripts/bootstrap/template.sh`, `embeds.json` (69 rows, §3.3.A.3), all 23 `scripts/bootstrap/templates/*` files (bodies copied unchanged from the current heredocs), and `corpus.json` (canonical decode of the current `RELEASE_CORPUS_B64`).
+- [x] **Step 1.2 (Green)**: Create `scripts/build_bootstrap.py` (stdlib, Python ≥ 3.9, `from __future__ import annotations`, no `shell=True`, no bare `except: pass`) implementing §3.3.B exactly.
+- [x] **Step 1.3 (Green)**: Extract `scripts/bootstrap/template.sh`, `embeds.json` (69 rows, §3.3.A.3), all 23 `scripts/bootstrap/templates/*` files (bodies copied unchanged from the current heredocs), and `corpus.json` (canonical decode of the current `RELEASE_CORPUS_B64`).
   - Temporary sources: the packer accepts only repo-relative sources, so no step ever uses an out-of-repo path. During Steps 1.3–3.2, `embeds.json` temporarily has 71 entries instead of 69. Spec §3.3.A.5 ("`templates/` holds the 23 templates and nothing else") applies from Step 3.2 onward. For the round trip, these 7 temporary files hold today's embedded bodies verbatim; none is ever committed:
     - `scripts/bootstrap/templates/tmp-legacy-agent_guard.py` (row 35), `tmp-legacy-check_docs_chain.py` (row 36), `tmp-legacy-install-hooks.sh` (row 51), and `tmp-legacy-pre-push` (row 53). Step 1.4 deletes these 4.
     - `scripts/bootstrap/templates/tmp-legacy-ai-evals.yml`, `tmp-legacy-ai-pr-review.yml`, and `tmp-legacy-artifact-integrity.yml`, each a temporary `template` entry (ids `tmp-legacy-ai-evals`, `tmp-legacy-ai-pr-review`, `tmp-legacy-artifact-integrity`). Step 3.2 deletes these 3.
   - Prove the round trip: `python3 scripts/build_bootstrap.py build` reproduces today's `bootstrap.sh` byte-for-byte except line 2. Check with `git diff --stat -- bootstrap.sh`, which must show only line 2 added.
-- [ ] **Step 1.4 (Green)**: Point rows 35/36/51/53 at `scripts/agent_guard.py`, `scripts/check_docs_chain.py`, `scripts/install-hooks.sh`, and `.githooks/pre-push`, then delete the 4 `tmp-legacy-*` files for those rows. Rebuild, and confirm the `bootstrap.sh` diff is exactly those 4 bodies plus line 2. Replace `scripts/bootstrap.sh` with the wrapper (via `build`).
-- [ ] **Step 1.5 (Refactor & Verify)**: Run `python3 scripts/build_bootstrap.py build` immediately before these checks (Track B may have edited a verbatim-embedded file since the last build). Then run `uv run pytest tests/unit/test_build_bootstrap.py -v`, `uv run ruff check scripts/build_bootstrap.py tests/unit/test_build_bootstrap.py scripts/bootstrap/templates/`, `bash -n scripts/bootstrap/template.sh`, `bash -n bootstrap.sh`, and `python3 scripts/build_bootstrap.py --check`. All must exit 0.
+- [x] **Step 1.4 (Green)**: Point rows 35/36/51/53 at `scripts/agent_guard.py`, `scripts/check_docs_chain.py`, `scripts/install-hooks.sh`, and `.githooks/pre-push`, then delete the 4 `tmp-legacy-*` files for those rows. Rebuild, and confirm the `bootstrap.sh` diff is exactly those 4 bodies plus line 2. Replace `scripts/bootstrap.sh` with the wrapper (via `build`).
+- [x] **Step 1.5 (Refactor & Verify)**: Run `python3 scripts/build_bootstrap.py build` immediately before these checks (Track B may have edited a verbatim-embedded file since the last build). Then run `uv run pytest tests/unit/test_build_bootstrap.py -v`, `uv run ruff check scripts/build_bootstrap.py tests/unit/test_build_bootstrap.py scripts/bootstrap/templates/`, `bash -n scripts/bootstrap/template.sh`, `bash -n bootstrap.sh`, and `python3 scripts/build_bootstrap.py --check`. All must exit 0.
 
 ### Track A — Execution Group 2: Parity, Allowlist & Wrapper Tests (TDD)
-- [ ] **Step 2.1 (Red)**: In `tests/unit/test_bootstrap_embed_parity.py`, derive `_parity_set()` from `embeds.json` and add `test_build_bootstrap_check_passes`.
+- [x] **Step 2.1 (Red)**: In `tests/unit/test_bootstrap_embed_parity.py`, derive `_parity_set()` from `embeds.json` and add `test_build_bootstrap_check_passes`.
   - In `tests/unit/test_agent_surfaces.py`, add `scripts/build_bootstrap.py` and `scripts/bootstrap/template.sh` to `test_historical_records_are_allowlisted`.
   - In `tests/integration/test_bootstrap_e2e.py`, replace `test_bootstrap_copies_are_byte_identical_and_valid_bash` with `test_bootstrap_is_packed_and_wrapper_forwards` (Scenario 1.5) and add `test_phase1_hardening_is_packed` (Scenario 1.3).
   - Confirm the `agent_surfaces` test fails.
-- [ ] **Step 2.2 (Green)**: Add `"scripts/build_bootstrap.py"` and `TOKEN_SCAN_ALLOWLIST_PREFIXES = ("scripts/bootstrap/",)` to `scripts/agent_surfaces.py`, applied in the Rule 8 scan. Rebuild, because `agent_surfaces.py` is verbatim row 39.
-- [ ] **Step 2.3 (Verify)**: Run `python3 scripts/build_bootstrap.py build` immediately before. Then run `uv run pytest tests/unit/test_bootstrap_embed_parity.py tests/unit/test_agent_surfaces.py tests/unit/test_multi_tool_directives.py -v` and `uv run pytest tests/integration/test_bootstrap_e2e.py -k "packed or phase1" -v`. Both must exit 0.
+- [x] **Step 2.2 (Green)**: Add `"scripts/build_bootstrap.py"` and `TOKEN_SCAN_ALLOWLIST_PREFIXES = ("scripts/bootstrap/",)` to `scripts/agent_surfaces.py`, applied in the Rule 8 scan. Rebuild, because `agent_surfaces.py` is verbatim row 39.
+- [x] **Step 2.3 (Verify)**: Run `python3 scripts/build_bootstrap.py build` immediately before. Then run `uv run pytest tests/unit/test_bootstrap_embed_parity.py tests/unit/test_agent_surfaces.py tests/unit/test_multi_tool_directives.py -v` and `uv run pytest tests/integration/test_bootstrap_e2e.py -k "packed or phase1" -v`. Both must exit 0.
 
 ### Track A — Execution Group 3: Bootstrapped CI, `--no-ci` / `--with-ci` & Updater Migration (TDD)
-- [ ] **Step 3.1 (Red)**: Add failing tests:
+- [x] **Step 3.1 (Red)**: Add failing tests:
   - `tests/unit/test_bootstrap_cli.py`: help contains `--no-ci` and `--with-ci`; `--no-ci --with-ci` exits 1 with the message and an uncreated target (Scenario 4.3).
   - `tests/integration/test_bootstrap_e2e.py`:
     - `test_default_scaffold_emits_only_sdlc_ci` (Scenario 4.1, including both job names and `with_ci: true`).
@@ -188,7 +188,7 @@ parent: docs/specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md
     - `test_update_no_ci_prunes_only_pristine_sdlc_ci` (Scenario 4.6).
 
   Confirm they fail.
-- [ ] **Step 3.2 (Green)**: Write `scripts/bootstrap/templates/sdlc-ci.yml` from §3.3.G and replace the 3 workflow embeds with row 65 inside `if [ "$WITH_CI" = true ]`. Update `apply_layout_tokens` targets. Apply §3.3.G items 1–6 in `template.sh`:
+- [x] **Step 3.2 (Green)**: Write `scripts/bootstrap/templates/sdlc-ci.yml` from §3.3.G and replace the 3 workflow embeds with row 65 inside `if [ "$WITH_CI" = true ]`. Update `apply_layout_tokens` targets. Apply §3.3.G items 1–6 in `template.sh`:
   - Flags, conflict check, and usage.
   - `PY_INSPECT` `WITH_CI`.
   - `SDLC_WITH_CI` env for `write_manifest_file`/`run_safe_update`, and `with_ci` in the manifest.
@@ -196,37 +196,37 @@ parent: docs/specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md
   - `LEGACY_WORKFLOWS` Phase A steps 8 and 9, and the Phase C tuple adding `sdlc-ci.yml`.
 
   Update the `templates/AGENTS.md` and `templates/README.md` CI wording. Delete the 3 `tmp-legacy-*.yml` workflow templates and their temporary `embeds.json` entries, so `embeds.json` has exactly 69 entries and `templates/` exactly 23 files. Rebuild.
-- [ ] **Step 3.3 (Verify)**: Run `python3 scripts/build_bootstrap.py refresh-corpus --until d023aca`, then `build` (immediately before the checks below), then `--check`. Keep any union additions to `corpus.json` in the working tree; no intermediate commit. Run serially, because pytest-xdist arrives only with Track B's Step 5.2: `uv run pytest tests/unit/test_bootstrap_cli.py tests/unit/test_bootstrap_embed_parity.py -v` and `uv run pytest tests/integration/test_bootstrap_e2e.py -k "packed or phase1 or sdlc_ci or no_ci or legacy_workflow or default_python_scaffold" -v` (Track A-scoped). All must exit 0. If a failure traces to one of the 5 Track B verbatim-embedded files mid-edit, record it and re-check in Group 9, which runs the full E2E and parity suites and is the authoritative gate.
+- [x] **Step 3.3 (Verify)**: Run `python3 scripts/build_bootstrap.py refresh-corpus --until d023aca`, then `build` (immediately before the checks below), then `--check`. Keep any union additions to `corpus.json` in the working tree; no intermediate commit. Run serially, because pytest-xdist arrives only with Track B's Step 5.2: `uv run pytest tests/unit/test_bootstrap_cli.py tests/unit/test_bootstrap_embed_parity.py -v` and `uv run pytest tests/integration/test_bootstrap_e2e.py -k "packed or phase1 or sdlc_ci or no_ci or legacy_workflow or default_python_scaffold" -v` (Track A-scoped). All must exit 0. If a failure traces to one of the 5 Track B verbatim-embedded files mid-edit, record it and re-check in Group 9, which runs the full E2E and parity suites and is the authoritative gate.
 
 ### Track A — Execution Group 4: Bootstrapper Python ≥ 3.9 & Boundaries Template (TDD)
-- [ ] **Step 4.1 (Red)**: Add failing tests:
+- [x] **Step 4.1 (Red)**: Add failing tests:
   - `tests/unit/test_bootstrap_cli.py`: `test_refuses_python_older_than_3_9` (a fake `python3` exits 1 on the version probe and prints `3.8.18`) and `test_refuses_missing_python3` (restricted `PATH`) (Scenario 6.2). Both expect exit 1, the exact message, and an uncreated target. `--help` still exits 0.
   - `tests/integration/test_bootstrap_e2e.py`: assert `.sdlc/boundaries.json == {"rules": [], "allowlist": {}}` in the default scaffold test (Scenario 7.1).
 
   Confirm they fail.
-- [ ] **Step 4.2 (Green)**: In `template.sh`:
+- [x] **Step 4.2 (Green)**: In `template.sh`:
   - Insert the interpreter check after `parse_plugins "$INSTALL_PLUGINS_ARG"` (§3.3.I).
   - Use `dt.timezone.utc` in `PY_MANIFEST` and `PY_UPDATE` (2 sites).
   - Add `from __future__ import annotations` as the first statement of `PY_CORPUS_MOD` and `PY_UPDATE`.
 
   Add the future import to `templates/check-control-bands.py` and `templates/run_evals.py`, and set `templates/boundaries.json` to `"allowlist": {}`. Rebuild.
-- [ ] **Step 4.3 (Verify)**: Run `python3 scripts/build_bootstrap.py build` immediately before. Then run `uv run pytest tests/unit/test_bootstrap_cli.py -v`, `uv run pytest tests/integration/test_bootstrap_e2e.py -k "default_python_scaffold" -v` (serial), `uv run ruff check scripts/bootstrap/templates/ scripts/build_bootstrap.py`, `bash -n scripts/bootstrap/template.sh`, and `python3 scripts/build_bootstrap.py --check`. All must exit 0.
+- [x] **Step 4.3 (Verify)**: Run `python3 scripts/build_bootstrap.py build` immediately before. Then run `uv run pytest tests/unit/test_bootstrap_cli.py -v`, `uv run pytest tests/integration/test_bootstrap_e2e.py -k "default_python_scaffold" -v` (serial), `uv run ruff check scripts/bootstrap/templates/ scripts/build_bootstrap.py`, `bash -n scripts/bootstrap/template.sh`, and `python3 scripts/build_bootstrap.py --check`. All must exit 0.
 
 ### Track B — Execution Group 5: Fast Verification, xdist & Test Isolation (TDD)
-- [ ] **Step 5.1 (Red)**: Add failing tests:
+- [x] **Step 5.1 (Red)**: Add failing tests:
   - `tests/integration/test_pr_review.py`: rewrite both output tests to use `tempfile.TemporaryDirectory()`, and assert `git status --porcelain -- docs/reviews` is unchanged.
   - `tests/integration/test_hooks.py`: rewrite `test_install_hooks_script_runs_cleanly` to use a temporary git repository and assert `core.hooksPath == .githooks` there.
   - New `tests/unit/test_verify_harness.py::test_verify_rejects_unknown_arguments` (exit 2 + usage) and `test_pre_commit_prefers_verify_fast_when_defined`. The latter runs `.githooks/pre-commit` in a temporary git repository on a feature branch, with a fake `make` that logs its targets, once with a Makefile defining `verify-fast` and once without (Scenario 2.3).
 
   Confirm the new verify and pre-commit tests fail.
-- [ ] **Step 5.2 (Green)**:
+- [x] **Step 5.2 (Green)**:
   - Apply §3.3.D to `scripts/verify.sh`: argument parsing, the guarded `--check` step, xdist commands, fallback commands, and banners.
   - Update the `Makefile` (`verify-fast`, `build-bootstrap`, xdist `test`) and `.githooks/pre-commit` (exact §3.3.D block).
   - Add `pytest-xdist>=3.6.0` to `pyproject.toml` and run `uv lock`.
-- [ ] **Step 5.3 (Verify)**: Run `bash -n scripts/verify.sh .githooks/pre-commit`, `uv run pytest tests/integration/test_pr_review.py tests/integration/test_hooks.py tests/unit/test_verify_harness.py tests/unit/test_sdlc_layout_resolution.py tests/unit/test_multi_tool_directives.py tests/unit/test_growth_detector.py -n auto --dist load -v`, and `uv run ruff check tests/integration/test_pr_review.py tests/integration/test_hooks.py tests/unit/test_verify_harness.py`. All must exit 0.
+- [x] **Step 5.3 (Verify)**: Run `bash -n scripts/verify.sh .githooks/pre-commit`, `uv run pytest tests/integration/test_pr_review.py tests/integration/test_hooks.py tests/unit/test_verify_harness.py tests/unit/test_sdlc_layout_resolution.py tests/unit/test_multi_tool_directives.py tests/unit/test_growth_detector.py -n auto --dist load -v`, and `uv run ruff check tests/integration/test_pr_review.py tests/integration/test_hooks.py tests/unit/test_verify_harness.py`. All must exit 0.
 
 ### Track B — Execution Group 6: Repository CI Consolidation & Release Checksums (TDD)
-- [ ] **Step 6.1 (Red)**: Create `tests/unit/test_workflows.py` (PyYAML; `on` read as `data.get("on", data.get(True))`) asserting:
+- [x] **Step 6.1 (Red)**: Create `tests/unit/test_workflows.py` (PyYAML; `on` read as `data.get("on", data.get(True))`) asserting:
   - The workflow set is exactly `{ci.yml, release.yml}`.
   - The 5 job names and `if:` conditions.
   - The concurrency expression includes `github.event_name`.
@@ -237,11 +237,11 @@ parent: docs/specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md
   - `release.yml` has the `Generate SHA256SUMS` step and `bootstrap.sh SHA256SUMS` in both `gh release create` calls.
 
   Confirm it fails.
-- [ ] **Step 6.2 (Green)**: Create `.github/workflows/ci.yml` exactly as in §3.3.F, copying today's `ai-pr-review.yml` lines 37–121 verbatim into `ai-review`. Delete the 3 legacy workflows. Edit `release.yml` per §3.3.F.
-- [ ] **Step 6.3 (Verify)**: Run `uv run pytest tests/unit/test_workflows.py -v` and `uv run ruff check tests/unit/test_workflows.py`. Both must exit 0.
+- [x] **Step 6.2 (Green)**: Create `.github/workflows/ci.yml` exactly as in §3.3.F, copying today's `ai-pr-review.yml` lines 37–121 verbatim into `ai-review`. Delete the 3 legacy workflows. Edit `release.yml` per §3.3.F.
+- [x] **Step 6.3 (Verify)**: Run `uv run pytest tests/unit/test_workflows.py -v` and `uv run ruff check tests/unit/test_workflows.py`. Both must exit 0.
 
 ### Track B — Execution Group 7: Verified Updater (TDD)
-- [ ] **Step 7.1 (Red)**: Create `tests/unit/test_update_sdlc.py`. A fake `curl` placed first on `PATH` logs its argv to a file and copies fixtures by URL suffix (`*/SHA256SUMS` or `*/bootstrap.sh`), honoring `-o`. Tests:
+- [x] **Step 7.1 (Red)**: Create `tests/unit/test_update_sdlc.py`. A fake `curl` placed first on `PATH` logs its argv to a file and copies fixtures by URL suffix (`*/SHA256SUMS` or `*/bootstrap.sh`), honoring `-o`. Tests:
   - `test_rejects_non_https_sources` (`http://`, `file://`, `ftp://`, for both `--from` and `SDLC_BOOTSTRAP_URL`; curl never called).
   - `test_verified_download_runs_bootstrap` (argv includes `--proto =https --proto-redir =https --tlsv1.2 -fsSL`; sibling `SHA256SUMS` URL).
   - `test_mismatch_missing_entry_duplicate_entry_or_missing_file_fail_closed`.
@@ -253,27 +253,27 @@ parent: docs/specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md
   - `test_local_source_forwards_no_ci_and_with_eval_integrity`.
 
   Confirm they fail.
-- [ ] **Step 7.2 (Green)**: Rewrite `scripts/update-sdlc.sh` per §3.3.H (Bash 3.2, `set -euo pipefail`, no `exec`, the empty-array branch kept).
-- [ ] **Step 7.3 (Verify)**: Run `bash -n scripts/update-sdlc.sh`, `uv run pytest tests/unit/test_update_sdlc.py tests/unit/test_bootstrap_cli.py -v`, and `uv run ruff check tests/unit/test_update_sdlc.py`. All must exit 0. `test_bootstrap_cli.py` must stay green without edits from Track B.
+- [x] **Step 7.2 (Green)**: Rewrite `scripts/update-sdlc.sh` per §3.3.H (Bash 3.2, `set -euo pipefail`, no `exec`, the empty-array branch kept).
+- [x] **Step 7.3 (Verify)**: Run `bash -n scripts/update-sdlc.sh`, `uv run pytest tests/unit/test_update_sdlc.py tests/unit/test_bootstrap_cli.py -v`, and `uv run ruff check tests/unit/test_update_sdlc.py`. All must exit 0. `test_bootstrap_cli.py` must stay green without edits from Track B.
 
 ### Track B — Execution Group 8: Standalone Scripts on Python ≥ 3.9 & Boundaries Schema (TDD)
-- [ ] **Step 8.1 (Red)**: Add failing tests:
+- [x] **Step 8.1 (Red)**: Add failing tests:
   - `tests/unit/test_py39_compat.py` with exactly `test_shipped_scripts_are_py39_compatible`, `test_bootstrap_sources_are_py39_compatible`, and `test_rules_detect_negative_fixtures`. The first fails on `check-control-bands.py`, `check_agents_md.py`, and `verify_live_receipt.py`.
   - `tests/unit/test_check_agents_md.py::test_pins_checked_without_tomllib`: a subprocess with `sys.modules["tomllib"] = None; sys.modules["tomli"] = None` runs the script via `runpy` against a pyproject containing comments, arrays, and `[[tool.uv.index]]`. It must produce the same pass and mismatch outcomes (Scenario 6.3).
   - `tests/unit/test_check_boundaries.py`: `test_empty_list_allowlist_is_tolerated` (regression guard, green already) and `test_malformed_configs_exit_1_with_schema_message`. The latter has subTests for `["x"]`, `{"a.py": 1}`, `{"a.py": {"src.cli": -1}}`, `{"a.py": {"src.cli": true}}`, `"rules": {}`, invalid JSON, and a top-level list, each asserting exit 1, a single `check-boundaries: invalid` line, and no `Traceback`.
 
   Confirm the Red tests fail.
-- [ ] **Step 8.2 (Green, one step)**: In a single step, apply the `pyproject.toml` `per-file-target-version = { "scripts/**/*.py" = "py39" }` edit and the `scripts/check_agents_md.py` `tomllib` fallback + `_parse_toml_subset`, so ruff I001 never goes red (§3.3.I). Then fix `scripts/check-control-bands.py` (future import) and `scripts/verify_live_receipt.py` (`dt.timezone.utc`), and apply the §3.3.J schema guard in `scripts/check_boundaries.py`.
-- [ ] **Step 8.3 (Verify)**: Run `uv run pytest tests/unit/test_py39_compat.py -k "not bootstrap_sources" tests/unit/test_check_agents_md.py tests/unit/test_check_boundaries.py tests/unit/test_verify_live_receipt.py tests/unit/test_packaging.py -v`. Then run `uv run ruff check scripts/check_agents_md.py scripts/check-control-bands.py scripts/verify_live_receipt.py scripts/check_boundaries.py tests/unit/test_py39_compat.py tests/unit/test_check_agents_md.py tests/unit/test_check_boundaries.py`. Then run `/usr/bin/python3 scripts/check_agents_md.py` and `/usr/bin/python3 scripts/check-control-bands.py --help`, where available locally (macOS system 3.9). All must exit 0. Track B then posts done.
+- [x] **Step 8.2 (Green, one step)**: In a single step, apply the `pyproject.toml` `per-file-target-version = { "scripts/**/*.py" = "py39" }` edit and the `scripts/check_agents_md.py` `tomllib` fallback + `_parse_toml_subset`, so ruff I001 never goes red (§3.3.I). Then fix `scripts/check-control-bands.py` (future import) and `scripts/verify_live_receipt.py` (`dt.timezone.utc`), and apply the §3.3.J schema guard in `scripts/check_boundaries.py`.
+- [x] **Step 8.3 (Verify)**: Run `uv run pytest tests/unit/test_py39_compat.py -k "not bootstrap_sources" tests/unit/test_check_agents_md.py tests/unit/test_check_boundaries.py tests/unit/test_verify_live_receipt.py tests/unit/test_packaging.py -v`. Then run `uv run ruff check scripts/check_agents_md.py scripts/check-control-bands.py scripts/verify_live_receipt.py scripts/check_boundaries.py tests/unit/test_py39_compat.py tests/unit/test_check_agents_md.py tests/unit/test_check_boundaries.py`. Then run `/usr/bin/python3 scripts/check_agents_md.py` and `/usr/bin/python3 scripts/check-control-bands.py --help`, where available locally (macOS system 3.9). All must exit 0. Track B then posts done.
 
 ### Track A — Execution Group 9: Pack-and-Prove (after Track B posts done)
-- [ ] **Step 9.1**: Run `python3 scripts/build_bootstrap.py build`, which picks up the 5 Track B verbatim embeds (`scripts/update-sdlc.sh`, `.githooks/pre-commit`, `scripts/check_agents_md.py`, `scripts/check_boundaries.py`, `scripts/verify_live_receipt.py`). Then run `python3 scripts/build_bootstrap.py --check`.
-- [ ] **Step 9.2 (Verify)**: Run `uv run pytest tests/unit/test_build_bootstrap.py tests/unit/test_bootstrap_embed_parity.py tests/unit/test_bootstrap_cli.py tests/unit/test_agent_surfaces.py tests/unit/test_py39_compat.py tests/integration/test_bootstrap_e2e.py -n auto --dist load -v`, which includes `test_bootstrap_sources_are_py39_compatible`, and `uv run ruff check .`. Both must exit 0.
+- [x] **Step 9.1**: Run `python3 scripts/build_bootstrap.py build`, which picks up the 5 Track B verbatim embeds (`scripts/update-sdlc.sh`, `.githooks/pre-commit`, `scripts/check_agents_md.py`, `scripts/check_boundaries.py`, `scripts/verify_live_receipt.py`). Then run `python3 scripts/build_bootstrap.py --check`.
+- [x] **Step 9.2 (Verify)**: Run `uv run pytest tests/unit/test_build_bootstrap.py tests/unit/test_bootstrap_embed_parity.py tests/unit/test_bootstrap_cli.py tests/unit/test_agent_surfaces.py tests/unit/test_py39_compat.py tests/integration/test_bootstrap_e2e.py -n auto --dist load -v`, which includes `test_bootstrap_sources_are_py39_compatible`, and `uv run ruff check .`. Both must exit 0.
 
 ### Final Group — Execution Group 10: Docs, Full Verification, Stage 5 Review & Ship Stamp
-- [ ] **Step 10.1**: Apply the §3.3.E docs edits to `AGENTS.md` (commands table and Trigger Matrix wording only; no "Python <major>.<minor>" literal other than 3.14), `README.md`, `ONBOARDING.md`, `.agents/skills/pr-review/SKILL.md`, and `docs/RELEASES.md`. Update `docs/FEATURE-MAP.md` §2–§4. In §4, the "Dual-Harness PreToolUse Guard" bullet gains this clause: "this repository sets `block_self_promotion: false` in `sdlc-guard.json`, so agents may promote `draft` artifacts on explicit human instruction; the guard default stays `true`".
-- [ ] **Step 10.2**: Rebuild (`python3 scripts/build_bootstrap.py build` then `--check`), because `pr-review/SKILL.md` is tokenized row 18. Regenerate `docs/INDEX.md`.
-- [ ] **Step 10.3**: Record `git status --porcelain > /tmp/p2-status-before.txt`. Run the full gates, then record `git status --porcelain > /tmp/p2-status-after.txt` and `diff /tmp/p2-status-before.txt /tmp/p2-status-after.txt` (must be empty; proof for Scenario 2.4). Full gates: `make verify`, `make eval`, `make verify-fast`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `python3 scripts/check_feature_map.py`, and `python3 scripts/agent_surfaces.py check`. All must exit 0. Record `/usr/bin/time -p make verify-fast` (< 15 s target) and `/usr/bin/time -p make verify` (vs the 154.5 s baseline).
+- [x] **Step 10.1**: Apply the §3.3.E docs edits to `AGENTS.md` (commands table and Trigger Matrix wording only; no "Python <major>.<minor>" literal other than 3.14), `README.md`, `ONBOARDING.md`, `.agents/skills/pr-review/SKILL.md`, and `docs/RELEASES.md`. Update `docs/FEATURE-MAP.md` §2–§4. In §4, the "Dual-Harness PreToolUse Guard" bullet gains this clause: "this repository sets `block_self_promotion: false` in `sdlc-guard.json`, so agents may promote `draft` artifacts on explicit human instruction; the guard default stays `true`".
+- [x] **Step 10.2**: Rebuild (`python3 scripts/build_bootstrap.py build` then `--check`), because `pr-review/SKILL.md` is tokenized row 18. Regenerate `docs/INDEX.md`.
+- [x] **Step 10.3**: Record `git status --porcelain > /tmp/p2-status-before.txt`. Run the full gates, then record `git status --porcelain > /tmp/p2-status-after.txt` and `diff /tmp/p2-status-before.txt /tmp/p2-status-after.txt` (must be empty; proof for Scenario 2.4). Full gates: `make verify`, `make eval`, `make verify-fast`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `python3 scripts/check_feature_map.py`, and `python3 scripts/agent_surfaces.py check`. All must exit 0. Record `/usr/bin/time -p make verify-fast` (< 15 s target) and `/usr/bin/time -p make verify` (vs the 154.5 s baseline).
 - [ ] **Step 10.4**: Run Stage 5 `pr-review`: `make review-pr`, an `adversarial-review` diff pass, and a fresh `verifier`. Resolve findings. Commit with explicit `git add -- <paths>`, tick all boxes, stamp `status: shipped` + `shipped: <sha>` on `feat/bootstrap-packer-and-fast-ci`, add the Phase 2 shipped row to `docs/plans/00-ROADMAP.md` (same format as the Phase 1 row), refresh `docs/INDEX.md` and the FEATURE-MAP stamp, and confirm `make verify && make eval` exit 0. Open the PR only after the Phase 1 PR merges (spec §3.3.K.3); merge with `gh pr merge --merge`. After merge, the maintainer cuts a release so `releases/latest` hosts `bootstrap.sh` + `SHA256SUMS`.
 
 *After the final checkbox, set the front matter to `status: shipped` and add `shipped: <sha>` (the implementation commit) on the feature branch before merging.*
@@ -306,5 +306,12 @@ parent: docs/specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md
 - [ ] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `python3 scripts/generate_docs_index.py --check`, `python3 scripts/check_feature_map.py`, and `python3 scripts/agent_surfaces.py check` exit 0.
 - [ ] **Track A Tests**: `tests/unit/test_build_bootstrap.py`, `test_bootstrap_embed_parity.py`, `test_bootstrap_cli.py`, `test_agent_surfaces.py`, and `tests/integration/test_bootstrap_e2e.py` pass.
 - [ ] **Track B Tests**: `tests/unit/test_workflows.py`, `test_update_sdlc.py`, `test_py39_compat.py`, `test_verify_harness.py`, `test_check_agents_md.py`, `test_check_boundaries.py`, and `tests/integration/test_pr_review.py` / `test_hooks.py` pass.
-- [ ] **Python 3.9 Runtime**: the CI `Python 3.9 Bootstrap Compatibility` job is green on the PR.
+- [x] **Python 3.9 Runtime**: local `/usr/bin/python3` 3.9.6 replay of the `compat-py39` job green (#73); CI confirmation pending on PR.
 - [ ] **Zero Anti-Shortcuts**: no `TODO`, `FIXME`, skipped or weakened tests, or placeholder implementations.
+
+---
+
+## 6. Decisions & Notes
+
+- Marker format changed from a comment to a `:` no-op (`: SDLC_EMBED <id>`) so template.sh passes `bash -n` (spec §3.3.A.1), approved by coordinator, #65
+- `AGENTS.md` "Enforcement without an agent-side guard" paragraph also updated (`make verify` → `make verify-fast` for the pre-commit hook) to match `.githooks/pre-commit`, beyond the commands-table/Trigger-Matrix scope of Step 10.1; accepted in review #73/#74

@@ -1,0 +1,38 @@
+{
+  "version": "1.0.0",
+  "description": "Continuous AI Evals configuration for SDLC skills and directives regression testing",
+  "evals": [
+    {
+      "id": "eval-intent-synthesis",
+      "name": "Intent Synthesis & Constraint Grilling",
+      "required_sections": ["Problem Statement", "Proposed Outcome", "Constraints & Boundaries", "Open Questions"]
+    },
+    {
+      "id": "eval-spec-gherkin",
+      "name": "Spec Generation with Gherkin Acceptance Criteria",
+      "required_sections": [
+        "User Stories & Acceptance Criteria",
+        "Architecture & Interface Contracts",
+        "System Architecture Diagram",
+        "Sequence Diagram",
+        "```mermaid",
+        "sequenceDiagram",
+        "Alternatives Considered",
+        "Risks, Failure Modes & Mitigations",
+        "Policy, Security & Quality Constraints"
+      ]
+    },
+    {
+      "id": "eval-tdd-plan",
+      "name": "TDD Micro-Stepped Plan Validation",
+      "required_sections": [
+        "File Change Map",
+        "Create | Modify | Delete",
+        "Zero-Decision",
+        "Micro-Stepped Execution Groups",
+        "Risk Matrix",
+        "Proof of Correctness"
+      ]
+    }
+  ]
+}

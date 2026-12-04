@@ -3,7 +3,7 @@
 # Enforce project-local UV cache to avoid touching external environment or ~/.cache
 export UV_CACHE_DIR ?= $(CURDIR)/.uv_cache
 
-.PHONY: default all help init install-hooks verify test lint eval format new-intent review-pr release release-push release-remote audit clean
+.PHONY: default all help init install-hooks verify verify-fast build-bootstrap test lint eval format new-intent review-pr release release-push release-remote audit clean
 
 default: help
 
@@ -15,6 +15,8 @@ help:
 	@echo "  make init           - Initialize a fresh project environment & install git hooks"
 	@echo "  make install-hooks  - Configure .githooks as git core.hooksPath"
 	@echo "  make verify         - Run full local feedback verification (test + lint + artifacts)"
+	@echo "  make verify-fast    - Run verification without the bootstrap E2E suite (pre-commit)"
+	@echo "  make build-bootstrap - Regenerate bootstrap.sh from scripts/bootstrap/ and packed sources"
 	@echo "  make test           - Run unit & integration test suite"
 	@echo "  make lint           - Run syntax & code style linters"
 	@echo "  make eval           - Run continuous AI regression evaluation suite"
@@ -39,10 +41,16 @@ install-hooks:
 verify:
 	@bash ./scripts/verify.sh
 
+verify-fast:
+	@bash ./scripts/verify.sh --fast
+
+build-bootstrap:
+	@python3 ./scripts/build_bootstrap.py build
+
 test:
 	@echo "🧪 Running tests..."
 	@if command -v uv >/dev/null 2>&1; then \
-		uv run pytest tests/ -v; \
+		uv run pytest tests/ -n auto --dist load -v; \
 	else \
 		python3 -m unittest discover tests -v; \
 	fi

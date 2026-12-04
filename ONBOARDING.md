@@ -135,7 +135,7 @@ make init && make verify && make eval
 * **Workflow**:
   1. **Local Review**: Run `make review-pr` (deterministic secret and AST scan; add `--spec <spec>` via `python3 -m src.cli review-pr` for spec compliance), run the `pr-review` skill, or invoke the `verifier` subagent:
      > *"Review this branch against `docs/specs/YYYY-MM-DD-<slug>-design.md` and `REVIEW.md`. Classify findings into Blocker, Important, Nit."*
-  2. **PR Comment & Inline Diff Review Automation**: When a PR is opened or updated, `.github/workflows/ai-pr-review.yml` runs `ReviewAgent` automatically:
+  2. **PR Comment & Inline Diff Review Automation**: When a PR is opened or updated, the `ai-review` job in `.github/workflows/ci.yml` runs `ReviewAgent` automatically:
      - **Tier 1 (Fast Deterministic)**: AST security analyzer and secret scanner execute in `<0.2s`.
      - **Tier 2 (Gemini, only when the `GEMINI_API_KEY` secret is set)**: Semantic 3-pass review (`Correctness`, `Security`, `Plan Compliance`).
      - **Inline Diff Comments**: Findings inside active diff hunks are published as native GitHub line comments with 1-click ` ```suggestion ` replacement blocks.

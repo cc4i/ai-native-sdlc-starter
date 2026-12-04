@@ -67,6 +67,7 @@ TOKEN_SCAN_ALLOWLIST = frozenset(
         "docs/INDEX.md",
         "bootstrap.sh",
         "scripts/bootstrap.sh",
+        "scripts/build_bootstrap.py",
         "scripts/agent_surfaces.py",
         ".sdlc/scripts/agent_surfaces.py",
         "tests/unit/test_agent_surfaces.py",
@@ -74,6 +75,7 @@ TOKEN_SCAN_ALLOWLIST = frozenset(
         "tests/integration/test_bootstrap_e2e.py",
     }
 )
+TOKEN_SCAN_ALLOWLIST_PREFIXES = ("scripts/bootstrap/",)
 HISTORICAL_DIRS = ("docs/intent/", "docs/specs/", "docs/plans/")
 
 COPILOT_TOOL_MAP = {
@@ -537,7 +539,7 @@ def _check_matrix(root: pathlib.Path) -> list[str]:
 
 
 def _token_scan_allowed(rel: str) -> bool:
-    if rel in TOKEN_SCAN_ALLOWLIST:
+    if rel in TOKEN_SCAN_ALLOWLIST or rel.startswith(TOKEN_SCAN_ALLOWLIST_PREFIXES):
         return True
     return rel.startswith(HISTORICAL_DIRS) and pathlib.PurePosixPath(rel).name != "README.md"
 

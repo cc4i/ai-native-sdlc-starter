@@ -105,6 +105,49 @@ def scan_rule(repo: pathlib.Path, rule: dict[str, Any]) -> list[Violation]:
     return sorted(violations)
 
 
+def _valid_allowlist(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    for rel_path, prefixes in value.items():
+        if not isinstance(rel_path, str) or not isinstance(prefixes, dict):
+            return False
+        for prefix, count in prefixes.items():
+            if not isinstance(prefix, str) or isinstance(count, bool) or not isinstance(count, int):
+                return False
+            if count < 0:
+                return False
+    return True
+
+
+def _load_config(
+    cfg_path: pathlib.Path, config_rel: str
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, int]]] | str:
+    """Return `(rules, allowlist)`, or a single-line schema error message."""
+    prefix = f"check-boundaries: invalid {config_rel}:"
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        return f"{prefix} not valid JSON ({exc})"
+    if not isinstance(cfg, dict):
+        return f"{prefix} top level must be a JSON object"
+
+    rules = cfg.get("rules")
+    if rules is None:
+        rules = []
+    if not isinstance(rules, list) or not all(isinstance(rule, dict) for rule in rules):
+        return f'{prefix} "rules" must be a JSON array of objects'
+
+    allowlist = cfg.get("allowlist")
+    if allowlist is None or allowlist == []:
+        allowlist = {}
+    if not _valid_allowlist(allowlist):
+        return (
+            f'{prefix} "allowlist" must be a JSON object '
+            '{"rel/path.py": {"forbidden.prefix": <non-negative int>}}'
+        )
+    return rules, allowlist
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check Python AST architectural boundaries.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
@@ -124,9 +167,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"check-boundaries: {config_rel} not found (skipping)")
         return 0
 
-    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-    rules = cfg.get("rules") or []
-    allowlist: dict[str, dict[str, int]] = cfg.get("allowlist") or {}
+    loaded = _load_config(cfg_path, config_rel)
+    if isinstance(loaded, str):
+        print(loaded)
+        return 1
+    rules, allowlist = loaded
 
     all_violations: list[Violation] = []
     for rule in rules:

@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "datasets": [
+    {
+      "path": "evals/eval-config.json",
+      "sha256": "pending-update-manifest",
+      "split": "core",
+      "description": "Continuous SDLC regression eval config"
+    }
+  ],
+  "anti_contamination": {
+    "scan_dirs": [
+      ".agents/skills",
+      ".agents/agents"
+    ],
+    "forbidden_tokens": []
+  },
+  "saturation": {
+    "results_file": "evals/last-results.json",
+    "threshold_pass_rate": 1.0,
+    "min_consecutive_runs": 3,
+    "fail_on_saturated": false
+  },
+  "grader_validation": {
+    "module": "evals/run_evals.py",
+    "reference_cases": [
+      {
+        "id": "eval-intent-ref",
+        "required_sections": [
+          "Problem Statement",
+          "Proposed Outcome"
+        ]
+      }
+    ],
+    "planted_fault_mutants": [
+      {
+        "id": "mutant-missing-template-section",
+        "description": "Static template grader must reject nonexistent required section",
+        "case_id": "eval-intent-mutant",
+        "required_sections": [
+          "Nonexistent Required Heading 404"
+        ]
+      }
+    ]
+  }
+}

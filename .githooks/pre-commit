@@ -43,10 +43,14 @@ if [ -f "${SDLC_SCRIPTS_DIR}/check_docs_chain.py" ]; then
 fi
 
 # 2. Run Single-Command Verification Harness
-echo -e "${CYAN}🧪 Running local verification loop (make verify)...${RESET}"
 if command -v make >/dev/null 2>&1; then
-    if ! make verify; then
-        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: Local verification loop failed.${RESET}"
+    VERIFY_TARGET="verify"
+    if make -n verify-fast >/dev/null 2>&1; then
+        VERIFY_TARGET="verify-fast"
+    fi
+    echo -e "${CYAN}🧪 Running local verification loop (make ${VERIFY_TARGET})...${RESET}"
+    if ! make "${VERIFY_TARGET}"; then
+        echo -e "${RED}${BOLD}❌ SDLC VIOLATION: Local verification loop failed (make ${VERIFY_TARGET}).${RESET}"
         exit 1
     fi
 else

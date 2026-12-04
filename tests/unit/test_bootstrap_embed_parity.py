@@ -1,10 +1,15 @@
 """
-Parity between repository agent surfaces and the copies embedded in bootstrap.sh
-(spec 2026-12-03-unify-agent-surfaces §3.9). Embedded heredocs use layout tokens; substituting
-the legacy-layout values must reproduce the repository files byte for byte.
+Parity between packed repository files and the copies embedded in bootstrap.sh
+(spec 2026-12-03-unify-agent-surfaces §3.9, spec 2026-12-04-bootstrap-packer-and-fast-ci §3.3.C).
+The parity set is every "verbatim" and "tokenized" entry of scripts/bootstrap/embeds.json.
+Tokenized heredocs use layout tokens; substituting the legacy-layout values must reproduce the
+repository files byte for byte.
 """
 
+import json
 import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -12,6 +17,7 @@ from scripts.agent_surfaces import LEGACY_PATHS
 
 REPO = Path(__file__).resolve().parent.parent.parent
 BOOTSTRAP = REPO / "bootstrap.sh"
+EMBEDS = REPO / "scripts" / "bootstrap" / "embeds.json"
 LEGACY_TOKENS = {
     "@SDLC_SCRIPTS_REL@": "scripts",
     "@GUARD_CFG_REL@": "sdlc-guard.json",
@@ -34,19 +40,49 @@ def _legacy(body: str) -> str:
     return body
 
 
-def _parity_set() -> list[str]:
-    rels = [p.relative_to(REPO).as_posix() for p in sorted((REPO / ".agents").rglob("*")) if p.is_file()]
-    return rels + [".claude/settings.json", "scripts/agent_surfaces.py", "scripts/update-sdlc.sh"]
+def _target_key(target: str) -> str:
+    return target.strip('"').replace("${SDLC_SCRIPTS_REL}", "scripts")
+
+
+def _parity_set() -> list[dict]:
+    embeds = json.loads(EMBEDS.read_text(encoding="utf-8"))["embeds"]
+    return [e for e in embeds if e["mode"] in ("verbatim", "tokenized")]
+
+
+def _apply_tokens(text: str, tokens: list[list[str]]) -> str:
+    for src, dst in tokens:
+        text = text.replace(src, dst)
+    return text
 
 
 class TestBootstrapEmbedParity(unittest.TestCase):
+    def test_parity_set_counts(self) -> None:
+        modes = [e["mode"] for e in _parity_set()]
+        self.assertEqual(modes.count("verbatim"), 35)
+        self.assertEqual(modes.count("tokenized"), 11)
+
     def test_every_surface_file_is_embedded_identically(self) -> None:
         embedded = _embedded()
-        for rel in _parity_set():
-            with self.subTest(rel=rel):
-                self.assertIn(rel, embedded, f"{rel} is not embedded in bootstrap.sh")
-                repo_text = (REPO / rel).read_text(encoding="utf-8").rstrip("\n")
-                self.assertEqual(_legacy(embedded[rel]), repo_text, f"{rel} drifted from bootstrap.sh")
+        for entry in _parity_set():
+            with self.subTest(id=entry["id"]):
+                key = _target_key(entry["target"])
+                self.assertIn(key, embedded, f"{entry['id']}: {key} is not embedded in bootstrap.sh")
+                body = embedded[key]
+                repo_text = (REPO / entry["source"]).read_text(encoding="utf-8").rstrip("\n")
+                if entry["mode"] == "verbatim":
+                    self.assertEqual(body, repo_text, f"{entry['id']} drifted from bootstrap.sh")
+                else:
+                    self.assertEqual(body, _apply_tokens(repo_text, entry["tokens"]), f"{entry['id']} drifted")
+                    self.assertEqual(_legacy(body), repo_text, f"{entry['id']} legacy substitution drifted")
+
+    def test_build_bootstrap_check_passes(self) -> None:
+        res = subprocess.run(
+            [sys.executable, str(REPO / "scripts" / "build_bootstrap.py"), "--check"],
+            cwd=str(REPO),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout[-2000:] + res.stderr)
 
     def test_no_legacy_surface_heredocs_remain(self) -> None:
         for target in _embedded():

@@ -407,6 +407,8 @@ class TestRule8LegacyTokens(AgentSurfacesTestCase):
             "docs/INDEX.md",
             "bootstrap.sh",
             "scripts/bootstrap.sh",
+            "scripts/build_bootstrap.py",
+            "scripts/bootstrap/template.sh",
             "scripts/agent_surfaces.py",
             ".sdlc/scripts/agent_surfaces.py",
             "tests/unit/test_agent_surfaces.py",

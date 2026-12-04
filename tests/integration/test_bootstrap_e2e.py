@@ -15,6 +15,12 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BOOTSTRAP_ROOT = REPO_ROOT / "bootstrap.sh"
 BOOTSTRAP_SCRIPTS = REPO_ROOT / "scripts" / "bootstrap.sh"
+BOOTSTRAP_WRAPPER = (
+    "#!/usr/bin/env bash\n"
+    "set -euo pipefail\n"
+    'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
+    'exec bash "${SCRIPT_DIR}/../bootstrap.sh" "$@"\n'
+)
 
 
 def _run(
@@ -133,19 +139,191 @@ def _wizard(root: Path, answers: str) -> Path:
 
 
 class TestBootstrapE2E(unittest.TestCase):
-    def test_bootstrap_copies_are_byte_identical_and_valid_bash(self) -> None:
-        self.assertEqual(
-            BOOTSTRAP_ROOT.read_bytes(),
-            BOOTSTRAP_SCRIPTS.read_bytes(),
-            "bootstrap.sh and scripts/bootstrap.sh drifted out of byte-identical sync",
-        )
-        syntax = _run(["bash", "-n", str(BOOTSTRAP_ROOT)], REPO_ROOT)
-        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+    def test_bootstrap_is_packed_and_wrapper_forwards(self) -> None:
+        check = _run(["python3", str(REPO_ROOT / "scripts" / "build_bootstrap.py"), "--check"], REPO_ROOT)
+        self.assertEqual(check.returncode, 0, check.stdout[-2000:] + check.stderr)
+        self.assertEqual(BOOTSTRAP_SCRIPTS.read_text(encoding="utf-8"), BOOTSTRAP_WRAPPER)
+        self.assertTrue(os.access(BOOTSTRAP_SCRIPTS, os.X_OK))
+        for script in (BOOTSTRAP_ROOT, BOOTSTRAP_SCRIPTS):
+            syntax = _run(["bash", "-n", str(script)], REPO_ROOT)
+            self.assertEqual(syntax.returncode, 0, syntax.stderr)
 
         help_res = _run(["bash", str(BOOTSTRAP_ROOT), "--help"], REPO_ROOT)
+        wrapped_help = _run(["bash", str(BOOTSTRAP_SCRIPTS), "--help"], REPO_ROOT)
         self.assertEqual(help_res.returncode, 0)
-        for token in ("--with-live-gate", "--with-eval-integrity", "--tools=", "--update", "--dry-run", "--interactive", "--install-plugins=", "--yes"):
+        self.assertEqual(wrapped_help.returncode, 0)
+        self.assertEqual(wrapped_help.stdout, help_res.stdout)
+        for token in ("--with-live-gate", "--with-eval-integrity", "--tools=", "--update", "--dry-run", "--interactive", "--install-plugins=", "--yes", "--no-ci", "--with-ci"):
             self.assertIn(token, help_res.stdout)
+
+        guard = _run(["bash", "scripts/bootstrap.sh", "."], REPO_ROOT)
+        self.assertEqual(guard.returncode, 1, guard.stdout + guard.stderr)
+        self.assertIn("Safety Guard", guard.stdout + guard.stderr)
+        self.assertIn("starter repository itself", guard.stdout + guard.stderr)
+
+    def test_phase1_hardening_is_packed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            target = root / "phase1-demo"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], root)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            for generated, source in (
+                (".sdlc/scripts/agent_guard.py", "scripts/agent_guard.py"),
+                (".sdlc/scripts/check_docs_chain.py", "scripts/check_docs_chain.py"),
+                (".githooks/pre-push", ".githooks/pre-push"),
+                (".sdlc/scripts/install-hooks.sh", "scripts/install-hooks.sh"),
+            ):
+                with self.subTest(generated=generated):
+                    self.assertEqual((target / generated).read_bytes(), (REPO_ROOT / source).read_bytes())
+
+            fake_bin = root / "fake-make-bin"
+            fake_bin.mkdir()
+            make_log = root / "make-calls.log"
+            (fake_bin / "make").write_text(f'#!/bin/sh\necho "make $*" >> "{make_log}"\nexit 0\n', encoding="utf-8")
+            (fake_bin / "make").chmod(0o755)
+            push = _run(
+                ["bash", ".githooks/pre-push", "origin", "https://example.test/repo.git"],
+                target,
+                stdin_text="refs/heads/feat/x 1111111 refs/heads/main 2222222\n",
+                env_extra={"PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}"},
+            )
+            self.assertEqual(push.returncode, 1, push.stdout + push.stderr)
+            self.assertIn("refs/heads/main", push.stderr)
+            self.assertFalse(make_log.exists() and make_log.read_text(encoding="utf-8").strip(), "make eval ran")
+
+    def test_default_scaffold_emits_only_sdlc_ci(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "ci-demo"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            workflows = target / ".github" / "workflows"
+            self.assertEqual(sorted(p.name for p in workflows.iterdir()), ["sdlc-ci.yml"])
+            ci_text = (workflows / "sdlc-ci.yml").read_text(encoding="utf-8")
+            self.assertIn("python3 .sdlc/scripts/check_docs_chain.py", ci_text)
+            self.assertNotIn("@SDLC_SCRIPTS_REL@", ci_text)
+            self.assertEqual(
+                re.findall(r"(?m)^    name: (.+)$", ci_text),
+                ["Docs & SDLC Gates (zero-dependency)", "Verify Review Policies & Harness"],
+            )
+            manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertIs(manifest.get("with_ci"), True)
+            for cmd in (["make", "verify"], ["make", "eval"]):
+                r = _run(cmd, target)
+                self.assertEqual(r.returncode, 0, f"{cmd} failed:\n{r.stdout}\n{r.stderr}")
+
+    def test_no_ci_persists_across_update_and_with_ci_restores(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "no-ci-demo"
+            sdlc_ci = target / ".github" / "workflows" / "sdlc-ci.yml"
+            manifest_path = target / ".sdlc" / "manifest.json"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--no-ci", "--yes"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertFalse(sdlc_ci.exists())
+            self.assertIs(json.loads(manifest_path.read_text(encoding="utf-8")).get("with_ci"), False)
+            lines = res.stdout.splitlines()
+            equivalent = lines[lines.index("Equivalent command (no prompts):") + 1]
+            self.assertIn("--no-ci", equivalent)
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertFalse(sdlc_ci.exists())
+            self.assertIs(json.loads(manifest_path.read_text(encoding="utf-8")).get("with_ci"), False)
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--with-ci", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertTrue(sdlc_ci.is_file())
+            self.assertIs(json.loads(manifest_path.read_text(encoding="utf-8")).get("with_ci"), True)
+
+    def test_update_retires_pristine_legacy_workflows(self) -> None:
+        expected = {
+            "ai-pr-review.yml": "[REMOVE] .github/workflows/ai-pr-review.yml (replaced by .github/workflows/sdlc-ci.yml)",
+            "artifact-integrity.yml": "[REMOVE] .github/workflows/artifact-integrity.yml (replaced by .github/workflows/sdlc-ci.yml)",
+            "ai-evals.yml": (
+                "[REMOVE] .github/workflows/ai-evals.yml (replaced by .github/workflows/sdlc-ci.yml; required check "
+                "'Run AI Instruction Evals' is retired, evals now run in 'Verify Review Policies & Harness')"
+            ),
+        }
+        for sha in ("9766f28", "10e955f"):
+            with self.subTest(release=sha), tempfile.TemporaryDirectory() as tmpdir:
+                old = self._old_release(sha, Path(tmpdir) / "old.sh")
+                target = Path(tmpdir) / f"legacy-ci-{sha}"
+                res = _run(["bash", str(old), str(target), "--stack=python"], Path(tmpdir))
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                workflows = target / ".github" / "workflows"
+                for name in expected:
+                    self.assertTrue((workflows / name).is_file(), name)
+
+                upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+                self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+                for name, line in expected.items():
+                    self.assertIn(line, upd.stdout)
+                    self.assertFalse((workflows / name).exists(), name)
+                    backups = list((target / ".sdlc" / ".backup").glob(f"*/.github/workflows/{name}"))
+                    self.assertEqual(len(backups), 1, name)
+                self.assertTrue((workflows / "sdlc-ci.yml").is_file())
+                manual = [ln for ln in upd.stdout.splitlines() if "MANUAL MIGRATION" in ln and ".github/workflows/" in ln]
+                self.assertEqual(manual, [])
+
+    def test_update_keeps_customized_legacy_workflow_until_force(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old = self._old_release("10e955f", Path(tmpdir) / "old.sh")
+            target = Path(tmpdir) / "custom-legacy-ci"
+            res = _run(["bash", str(old), str(target), "--stack=python"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            wf = target / ".github" / "workflows" / "artifact-integrity.yml"
+            wf.write_text(wf.read_text(encoding="utf-8") + "\n# team-step\n", encoding="utf-8")
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertTrue(wf.is_file())
+            kept = wf.read_text(encoding="utf-8")
+            self.assertIn("# team-step", kept)
+            self.assertIn(".sdlc/scripts/check_docs_chain.py", kept)
+            self.assertNotIn(" .gemini ", kept)
+            self.assertIn(
+                "[MANUAL MIGRATION] .github/workflows/artifact-integrity.yml: customized; merge team-specific steps "
+                "into .github/workflows/sdlc-ci.yml, then delete it",
+                upd.stdout,
+            )
+            self.assertTrue((target / ".github" / "workflows" / "sdlc-ci.yml").is_file())
+
+            forced = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--force", "--yes"], Path(tmpdir))
+            self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+            self.assertFalse(wf.exists())
+            self.assertIn(
+                "[REMOVE] .github/workflows/artifact-integrity.yml (replaced by .github/workflows/sdlc-ci.yml)",
+                forced.stdout,
+            )
+            backups = list((target / ".sdlc" / ".backup").glob("*/.github/workflows/artifact-integrity.yml"))
+            self.assertTrue(any("# team-step" in b.read_text(encoding="utf-8") for b in backups), backups)
+
+    def test_update_no_ci_prunes_only_pristine_sdlc_ci(self) -> None:
+        for customized in (False, True):
+            with self.subTest(customized=customized), tempfile.TemporaryDirectory() as tmpdir:
+                target = Path(tmpdir) / "prune-ci"
+                res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], Path(tmpdir))
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                sdlc_ci = target / ".github" / "workflows" / "sdlc-ci.yml"
+                if customized:
+                    sdlc_ci.write_text(sdlc_ci.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
+
+                upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--no-ci", "--yes"], Path(tmpdir))
+                self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+                manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+                self.assertIs(manifest.get("with_ci"), False)
+                if customized:
+                    self.assertTrue(sdlc_ci.is_file())
+                    self.assertIn("# mine", sdlc_ci.read_text(encoding="utf-8"))
+                    self.assertIn(
+                        "[MANUAL MIGRATION] .github/workflows/sdlc-ci.yml: CI is disabled (--no-ci); "
+                        "delete it or keep it as your own workflow",
+                        upd.stdout,
+                    )
+                else:
+                    self.assertFalse(sdlc_ci.exists())
+                    self.assertIn("[REMOVE] .github/workflows/sdlc-ci.yml (CI disabled by --no-ci)", upd.stdout)
+                    backups = list((target / ".sdlc" / ".backup").glob("*/.github/workflows/sdlc-ci.yml"))
+                    self.assertEqual(len(backups), 1)
 
     def test_default_python_scaffold_installs_tidy_layout_and_passes_verify_and_eval(
         self,
@@ -353,6 +531,11 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertIn(".superpowers/", gitignore)
             self.assertIn(".playwright-mcp/", gitignore)
             self.assertIn(".sdlc/.backup/", gitignore)
+
+            self.assertEqual(
+                json.loads((target / ".sdlc" / "boundaries.json").read_text(encoding="utf-8")),
+                {"rules": [], "allowlist": {}},
+            )
 
             verify = _run(["make", "verify"], target)
             self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)

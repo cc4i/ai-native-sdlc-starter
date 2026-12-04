@@ -8,6 +8,25 @@
 
 set -euo pipefail
 
+usage() {
+    echo "Usage: verify.sh [--fast]" >&2
+}
+
+MODE="full"
+if [ "$#" -gt 1 ]; then
+    usage
+    exit 2
+fi
+if [ "$#" -eq 1 ]; then
+    case "$1" in
+        --fast) MODE="fast" ;;
+        *)
+            usage
+            exit 2
+            ;;
+    esac
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
     ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -24,15 +43,20 @@ fi
 # Enforce project-local UV cache to avoid touching external environment or ~/.cache
 export UV_CACHE_DIR="${ROOT_DIR}/.uv_cache"
 
-echo "=================================================="
-echo "🚀 [SDLC Verify] Running Local Verification Loop..."
-echo "=================================================="
-
 # Check for uv package manager
 USE_UV=false
 if command -v uv >/dev/null 2>&1; then
     USE_UV=true
 fi
+
+echo "=================================================="
+echo "🚀 [SDLC Verify] Running Local Verification Loop..."
+if [ "$MODE" = "fast" ] && ! { [ "$USE_UV" = true ] && [ -f "pyproject.toml" ]; }; then
+    echo "Mode: fast (unittest fallback: tests/unit only; integration tests run in full mode)"
+else
+    echo "Mode: ${MODE}"
+fi
+echo "=================================================="
 
 # 1. Check Artifact Integrity, Index & Directives
 echo "🔍 (1/4) Checking artifact integrity, index, and directives..."
@@ -52,6 +76,9 @@ if [ -f "${SDLC_SCRIPTS_DIR}/check_agents_md.py" ]; then
 fi
 if [ -f "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" ]; then
     python3 "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" check
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/build_bootstrap.py" ] && [ -f "./scripts/bootstrap/embeds.json" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/build_bootstrap.py" --check
 fi
 if [ -f "${SDLC_SCRIPTS_DIR}/check_boundaries.py" ] && { [ -f "./.sdlc/boundaries.json" ] || [ -f "./boundaries.json" ]; }; then
     python3 "${SDLC_SCRIPTS_DIR}/check_boundaries.py" --check
@@ -87,9 +114,17 @@ echo "  ✓ Scripts and Python syntax valid."
 echo "🧪 (3/4) Executing automated test suite..."
 if [ -d "tests" ]; then
     if [ "$USE_UV" = true ] && [ -f "pyproject.toml" ]; then
-        uv run pytest tests/ -v
+        if [ "$MODE" = "fast" ]; then
+            uv run pytest tests/ -n auto --dist load -v --ignore=tests/integration/test_bootstrap_e2e.py
+        else
+            uv run pytest tests/ -n auto --dist load -v
+        fi
     else
-        python3 -m unittest discover tests -v
+        if [ "$MODE" = "fast" ]; then
+            python3 -m unittest discover -s tests/unit -t . -v
+        else
+            python3 -m unittest discover tests -v
+        fi
     fi
 fi
 echo "  ✓ Test suite passed cleanly."

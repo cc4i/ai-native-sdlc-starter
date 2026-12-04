@@ -1,0 +1,50 @@
+name: SDLC CI
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  docs:
+    name: Docs & SDLC Gates (zero-dependency)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py
+      - name: Verify Branch Source Traceability on PR
+        if: github.event_name == 'pull_request'
+        run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py --require-plan-for-code --base "origin/${{ github.base_ref }}"
+      - run: python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check
+      - run: python3 @SDLC_SCRIPTS_REL@/check_agents_md.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_feature_map.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_boundaries.py --check
+      - name: Check Personal Agent Config & Home-Path Leaks
+        run: |
+          set -euo pipefail
+          if git ls-files --error-unmatch .claude/settings.local.json 2>/dev/null; then
+            echo "::error::.claude/settings.local.json is tracked."
+            exit 1
+          fi
+          if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- .claude .agents .codex .github/agents docs; then
+            echo "::error::A tracked agent config or docs file contains an absolute workstation home path."
+            exit 1
+          fi
+  verify:
+    name: Verify Review Policies & Harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: make verify
+      - run: make eval

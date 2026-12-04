@@ -1,0 +1,9 @@
+version: 1.0.0
+description: Statistical control bands and telemetry guardrails
+
+metrics:
+  test_failure_count:
+    description: Automated test suite failures
+    target: 0
+    upper_threshold_3sigma: 0
+    action: block_deployment

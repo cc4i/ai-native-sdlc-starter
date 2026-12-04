@@ -1,0 +1,485 @@
+{
+  "schema_version": 1,
+  "embeds": [
+    {
+      "id": "intent-template",
+      "mode": "verbatim",
+      "source": "docs/templates/intent.template.md",
+      "target": "docs/templates/intent.template.md"
+    },
+    {
+      "id": "spec-template",
+      "mode": "verbatim",
+      "source": "docs/templates/spec.template.md",
+      "target": "docs/templates/spec.template.md"
+    },
+    {
+      "id": "plan-template",
+      "mode": "verbatim",
+      "source": "docs/templates/plan.template.md",
+      "target": "docs/templates/plan.template.md"
+    },
+    {
+      "id": "review-template",
+      "mode": "verbatim",
+      "source": "docs/templates/review.template.md",
+      "target": "docs/templates/review.template.md"
+    },
+    {
+      "id": "incident-intent-template",
+      "mode": "verbatim",
+      "source": "docs/templates/incident-intent.template.md",
+      "target": "docs/templates/incident-intent.template.md"
+    },
+    {
+      "id": "plans-readme",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/plans-README.md",
+      "target": "docs/plans/README.md"
+    },
+    {
+      "id": "lessons",
+      "mode": "tokenized",
+      "source": "docs/references/lessons.md",
+      "target": "docs/references/lessons.md",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ]
+      ]
+    },
+    {
+      "id": "operational-recipes",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/operational-recipes.md",
+      "target": "docs/references/operational-recipes.md"
+    },
+    {
+      "id": "companion-plugins",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/companion-plugins.md",
+      "target": "docs/references/companion-plugins.md"
+    },
+    {
+      "id": "intent-readme",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/intent-README.md",
+      "target": "docs/intent/README.md"
+    },
+    {
+      "id": "specs-readme",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/specs-README.md",
+      "target": "docs/specs/README.md"
+    },
+    {
+      "id": "roadmap",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/00-ROADMAP.md",
+      "target": "docs/plans/00-ROADMAP.md"
+    },
+    {
+      "id": "feature-map",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/FEATURE-MAP.md",
+      "target": "docs/FEATURE-MAP.md"
+    },
+    {
+      "id": "skill-adversarial-review",
+      "mode": "verbatim",
+      "source": ".agents/skills/adversarial-review/SKILL.md",
+      "target": ".agents/skills/adversarial-review/SKILL.md"
+    },
+    {
+      "id": "skill-drift-report",
+      "mode": "verbatim",
+      "source": ".agents/skills/drift-report/SKILL.md",
+      "target": ".agents/skills/drift-report/SKILL.md"
+    },
+    {
+      "id": "skill-intent-capture",
+      "mode": "tokenized",
+      "source": ".agents/skills/intent-capture/SKILL.md",
+      "target": ".agents/skills/intent-capture/SKILL.md",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ]
+      ]
+    },
+    {
+      "id": "skill-plan-author",
+      "mode": "tokenized",
+      "source": ".agents/skills/plan-author/SKILL.md",
+      "target": ".agents/skills/plan-author/SKILL.md",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ]
+      ]
+    },
+    {
+      "id": "skill-pr-review",
+      "mode": "tokenized",
+      "source": ".agents/skills/pr-review/SKILL.md",
+      "target": ".agents/skills/pr-review/SKILL.md",
+      "tokens": [
+        [
+          "`REVIEW.md`",
+          "`@REVIEW_REL@`"
+        ]
+      ]
+    },
+    {
+      "id": "skill-secure-api-design",
+      "mode": "verbatim",
+      "source": ".agents/skills/secure-api-design/SKILL.md",
+      "target": ".agents/skills/secure-api-design/SKILL.md"
+    },
+    {
+      "id": "skill-spec-architect",
+      "mode": "tokenized",
+      "source": ".agents/skills/spec-architect/SKILL.md",
+      "target": ".agents/skills/spec-architect/SKILL.md",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ]
+      ]
+    },
+    {
+      "id": "skill-tdd",
+      "mode": "verbatim",
+      "source": ".agents/skills/tdd/SKILL.md",
+      "target": ".agents/skills/tdd/SKILL.md"
+    },
+    {
+      "id": "skill-tdd-mocking",
+      "mode": "verbatim",
+      "source": ".agents/skills/tdd/mocking.md",
+      "target": ".agents/skills/tdd/mocking.md"
+    },
+    {
+      "id": "skill-tdd-tests",
+      "mode": "verbatim",
+      "source": ".agents/skills/tdd/tests.md",
+      "target": ".agents/skills/tdd/tests.md"
+    },
+    {
+      "id": "skill-verifier-loop",
+      "mode": "tokenized",
+      "source": ".agents/skills/verifier-loop/SKILL.md",
+      "target": ".agents/skills/verifier-loop/SKILL.md",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ]
+      ]
+    },
+    {
+      "id": "agent-architect",
+      "mode": "tokenized",
+      "source": ".agents/agents/architect.md",
+      "target": ".agents/agents/architect.md",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ]
+      ]
+    },
+    {
+      "id": "agent-engineer",
+      "mode": "verbatim",
+      "source": ".agents/agents/engineer.md",
+      "target": ".agents/agents/engineer.md"
+    },
+    {
+      "id": "agent-product-owner",
+      "mode": "verbatim",
+      "source": ".agents/agents/product-owner.md",
+      "target": ".agents/agents/product-owner.md"
+    },
+    {
+      "id": "agent-verifier",
+      "mode": "tokenized",
+      "source": ".agents/agents/verifier.md",
+      "target": ".agents/agents/verifier.md",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ]
+      ]
+    },
+    {
+      "id": "claude-settings",
+      "mode": "tokenized",
+      "source": ".claude/settings.json",
+      "target": ".claude/settings.json",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ]
+      ]
+    },
+    {
+      "id": "agents-hooks",
+      "mode": "tokenized",
+      "source": ".agents/hooks.json",
+      "target": ".agents/hooks.json",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ]
+      ]
+    },
+    {
+      "id": "agents-md",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/AGENTS.md",
+      "target": "AGENTS.md"
+    },
+    {
+      "id": "claude-md",
+      "mode": "tokenized",
+      "source": "CLAUDE.md",
+      "target": "CLAUDE.md",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ]
+      ]
+    },
+    {
+      "id": "dsh-md",
+      "mode": "verbatim",
+      "source": "DSH.md",
+      "target": "DSH.md"
+    },
+    {
+      "id": "review-md",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/REVIEW.md",
+      "target": "\"${REVIEW_REL}\""
+    },
+    {
+      "id": "agent-guard",
+      "mode": "verbatim",
+      "source": "scripts/agent_guard.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/agent_guard.py\""
+    },
+    {
+      "id": "check-docs-chain",
+      "mode": "verbatim",
+      "source": "scripts/check_docs_chain.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/check_docs_chain.py\""
+    },
+    {
+      "id": "generate-docs-index",
+      "mode": "verbatim",
+      "source": "scripts/generate_docs_index.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/generate_docs_index.py\""
+    },
+    {
+      "id": "check-agents-md",
+      "mode": "verbatim",
+      "source": "scripts/check_agents_md.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/check_agents_md.py\""
+    },
+    {
+      "id": "agent-surfaces",
+      "mode": "verbatim",
+      "source": "scripts/agent_surfaces.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/agent_surfaces.py\""
+    },
+    {
+      "id": "check-feature-map",
+      "mode": "verbatim",
+      "source": "scripts/check_feature_map.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/check_feature_map.py\""
+    },
+    {
+      "id": "mypy-ratchet",
+      "mode": "verbatim",
+      "source": "scripts/mypy_ratchet.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/mypy_ratchet.py\""
+    },
+    {
+      "id": "check-affected-tests",
+      "mode": "verbatim",
+      "source": "scripts/check_affected_tests.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/check_affected_tests.py\""
+    },
+    {
+      "id": "check-boundaries",
+      "mode": "verbatim",
+      "source": "scripts/check_boundaries.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/check_boundaries.py\""
+    },
+    {
+      "id": "new-intent",
+      "mode": "verbatim",
+      "source": "scripts/new-intent.sh",
+      "target": "\"${SDLC_SCRIPTS_REL}/new-intent.sh\""
+    },
+    {
+      "id": "check-artifacts",
+      "mode": "verbatim",
+      "source": "scripts/check-artifacts.sh",
+      "target": "\"${SDLC_SCRIPTS_REL}/check-artifacts.sh\""
+    },
+    {
+      "id": "dependabot",
+      "mode": "verbatim",
+      "source": ".github/dependabot.yml",
+      "target": ".github/dependabot.yml"
+    },
+    {
+      "id": "surface-json",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/surface.json",
+      "target": "\"${SURFACE_CFG_REL}\""
+    },
+    {
+      "id": "boundaries-json",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/boundaries.json",
+      "target": "\"${BOUNDARIES_CFG_REL}\""
+    },
+    {
+      "id": "verify-sh",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/verify.sh",
+      "target": "\"${SDLC_SCRIPTS_REL}/verify.sh\""
+    },
+    {
+      "id": "update-sdlc",
+      "mode": "verbatim",
+      "source": "scripts/update-sdlc.sh",
+      "target": "\"${SDLC_SCRIPTS_REL}/update-sdlc.sh\""
+    },
+    {
+      "id": "install-hooks",
+      "mode": "verbatim",
+      "source": "scripts/install-hooks.sh",
+      "target": "\"${SDLC_SCRIPTS_REL}/install-hooks.sh\""
+    },
+    {
+      "id": "pre-commit",
+      "mode": "verbatim",
+      "source": ".githooks/pre-commit",
+      "target": ".githooks/pre-commit"
+    },
+    {
+      "id": "pre-push",
+      "mode": "verbatim",
+      "source": ".githooks/pre-push",
+      "target": ".githooks/pre-push"
+    },
+    {
+      "id": "evals-readme",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/evals-README.md",
+      "target": "evals/README.md"
+    },
+    {
+      "id": "eval-config",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/eval-config.json",
+      "target": "evals/eval-config.json"
+    },
+    {
+      "id": "run-evals",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/run_evals.py",
+      "target": "evals/run_evals.py"
+    },
+    {
+      "id": "verify-live-receipt",
+      "mode": "verbatim",
+      "source": "scripts/verify_live_receipt.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/verify_live_receipt.py\""
+    },
+    {
+      "id": "audit-live-coverage",
+      "mode": "verbatim",
+      "source": "scripts/audit_live_coverage_template.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/audit_live_coverage_template.py\""
+    },
+    {
+      "id": "live-suites-template",
+      "mode": "verbatim",
+      "source": "docs/templates/live-suites.template.json",
+      "target": "docs/templates/live-suites.template.json"
+    },
+    {
+      "id": "live-suites-json",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/live-suites.json",
+      "target": "\"${LIVE_SUITES_CFG_REL}\""
+    },
+    {
+      "id": "audit-eval-integrity",
+      "mode": "verbatim",
+      "source": "scripts/audit_eval_integrity.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/audit_eval_integrity.py\""
+    },
+    {
+      "id": "validate-eval-graders",
+      "mode": "verbatim",
+      "source": "scripts/validate_eval_graders.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/validate_eval_graders.py\""
+    },
+    {
+      "id": "eval-manifest",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/eval-manifest.json",
+      "target": "evals/manifest.json"
+    },
+    {
+      "id": "makefile",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/Makefile",
+      "target": "Makefile"
+    },
+    {
+      "id": "sdlc-ci",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/sdlc-ci.yml",
+      "target": ".github/workflows/sdlc-ci.yml"
+    },
+    {
+      "id": "gitignore",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/gitignore.txt",
+      "target": ".gitignore"
+    },
+    {
+      "id": "bands-yaml",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/bands.yaml",
+      "target": "\"${BANDS_CFG_REL}\""
+    },
+    {
+      "id": "check-control-bands",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/check-control-bands.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/check-control-bands.py\""
+    },
+    {
+      "id": "readme",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/README.md",
+      "target": "README.md"
+    }
+  ]
+}

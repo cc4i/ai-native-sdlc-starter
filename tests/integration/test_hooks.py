@@ -3,6 +3,7 @@ Integration tests for AI-Native SDLC Git enforcement hooks.
 """
 
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -54,14 +55,27 @@ class TestGitHooksIntegration(unittest.TestCase):
         self.assertTrue(bool(mode & stat.S_IXUSR), ".githooks/pre-push must be executable")
 
     def test_install_hooks_script_runs_cleanly(self):
-        result = subprocess.run(
-            ["bash", str(self.installer_script)],
-            cwd=str(self.root_dir),
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(result.returncode, 0, f"Installer failed: {result.stderr}")
-        self.assertIn("Git hooks", result.stdout)
+        with tempfile.TemporaryDirectory(prefix="install_hooks_test_") as tmpdir:
+            tmp = Path(tmpdir)
+            scripts_dir = tmp / "scripts"
+            scripts_dir.mkdir()
+            installer = scripts_dir / "install-hooks.sh"
+            shutil.copy2(self.installer_script, installer)
+            subprocess.run(["git", "init", "-q"], cwd=str(tmp), check=True, capture_output=True)
+            result = subprocess.run(
+                ["bash", str(installer)],
+                cwd=str(tmp),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, f"Installer failed: {result.stderr}")
+            self.assertIn("Git hooks", result.stdout)
+            hooks_path = subprocess.run(
+                ["git", "-C", str(tmp), "config", "--get", "core.hooksPath"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(hooks_path.stdout.strip(), ".githooks")
 
     def test_pre_push_blocks_direct_pushes_to_main_and_master_before_make_eval(self):
         oid1 = "1" * 40

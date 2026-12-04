@@ -206,7 +206,7 @@ def mint_receipt(
         except (OSError, json.JSONDecodeError):
             existing_suites = {}
 
-    now_iso = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for name in target_names:
         spec = suites_cfg[name]
         cmd = spec.get("command")

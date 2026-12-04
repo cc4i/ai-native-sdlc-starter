@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "receipt_path": ".playwright-mcp/live-verification-receipt.json",
+  "secret_file": ".git/sdlc-live-receipt.key",
+  "suites": {
+    "live-smoke": {
+      "description": "Default live smoke suite (customize with your real API/browser verification command)",
+      "command": ["python3", "@SDLC_SCRIPTS_REL@/check_docs_chain.py"],
+      "dependency_globs": ["@SDLC_SCRIPTS_REL@/*.py"],
+      "required_for_ship": true
+    }
+  }
+}

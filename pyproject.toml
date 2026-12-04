@@ -17,12 +17,14 @@ ai-sdlc = "src.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=8.0.0",
+    "pytest-xdist>=3.6.0",
     "ruff>=0.5.0",
 ]
 
 [tool.ruff]
 line-length = 100
 target-version = "py314"
+per-file-target-version = { "scripts/**/*.py" = "py39" }
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]

@@ -1,6 +1,6 @@
 # AI-Native SDLC Starter
 
-[![CI Build](https://github.com/cc4i/ai-native-sdlc-starter/actions/workflows/ai-evals.yml/badge.svg)](https://github.com/cc4i/ai-native-sdlc-starter/actions)
+[![CI Build](https://github.com/cc4i/ai-native-sdlc-starter/actions/workflows/ci.yml/badge.svg)](https://github.com/cc4i/ai-native-sdlc-starter/actions)
 [![Python 3.14+](https://img.shields.io/badge/python-3.14+-blue.svg)](https://www.python.org/downloads/)
 [![Packaging: uv](https://img.shields.io/badge/packaging-uv-purple.svg)](https://github.com/astral-sh/uv)
 [![Agents](https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Antigravity%20%7C%20Codex%20%7C%20Cursor%20%7C%20Copilot%20%7C%20DSH-blueviolet.svg)](#works-with-your-agent)
