@@ -1,8 +1,9 @@
 ---
 slug: smooth-bootstrap-update
 kind: plan
-status: in-progress
+status: shipped
 parent: docs/specs/2026-12-04-smooth-bootstrap-update-design.md
+shipped: bcc931c
 ---
 
 # Plan: Hardened Legacy-to-Tidy & Customized-Repo `bootstrap.sh --update` Migration
@@ -112,8 +113,8 @@ parent: docs/specs/2026-12-04-smooth-bootstrap-update-design.md
 
 ### Execution Group 4: Final Verification, Commit & Ship Stamp
 - [x] **Step 4.1**: Run `python3 scripts/generate_docs_index.py`, `make verify`, `make eval`, `make review-pr`, and `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`.
-- [ ] **Step 4.2**: Commit implementation changes (explicit `git add -- <paths>`) on `fix/smooth-bootstrap-update` and record the short implementation commit SHA `<sha>`.
-- [ ] **Step 4.3**: Update `docs/FEATURE-MAP.md` `Verified against` stamp to `<sha>` (`2026-12-04`), append completed milestone row in `docs/plans/00-ROADMAP.md`, stamp this plan `status: shipped` + `shipped: <sha>`, regenerate `docs/INDEX.md`, run final `make verify && make eval`, and commit the ship-stamp update on the branch.
+- [x] **Step 4.2**: Commit implementation changes (explicit `git add -- <paths>`) on `fix/smooth-bootstrap-update` and record the short implementation commit SHA `<sha>`.
+- [x] **Step 4.3**: Update `docs/FEATURE-MAP.md` `Verified against` stamp to `<sha>` (`2026-12-04`), append completed milestone row in `docs/plans/00-ROADMAP.md`, stamp this plan `status: shipped` + `shipped: <sha>`, regenerate `docs/INDEX.md`, run final `make verify && make eval`, and commit the ship-stamp update on the branch.
 
 *After the final checkbox, set the front matter to `status: shipped` and add `shipped: <sha>` (the implementation commit) on the feature branch before merging.*
 
@@ -139,9 +140,9 @@ parent: docs/specs/2026-12-04-smooth-bootstrap-update-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Parity & Bash 3.2 Syntax**: `cmp -s bootstrap.sh scripts/bootstrap.sh && /bin/bash -n bootstrap.sh scripts/update-sdlc.sh` exits 0.
-- [ ] **Single-Command Verification**: `make verify` exits 0 with zero lint warnings and zero test failures.
-- [ ] **AI Regression Evals**: `make eval` exits 0 (including dataset SHA-256 lock and grader meta-validation).
-- [ ] **Branch Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` and `python3 scripts/check_feature_map.py --base main` exit 0.
-- [ ] **PR Diff Review**: `make review-pr` exits 0 with zero Blockers.
-- [ ] **Zero Anti-Shortcuts**: Zero `TODO`/`FIXME` stubs, weakened tests, or skipped assertions.
+- [x] **Parity & Bash 3.2 Syntax**: `cmp -s bootstrap.sh scripts/bootstrap.sh && /bin/bash -n bootstrap.sh scripts/update-sdlc.sh` exits 0.
+- [x] **Single-Command Verification**: `make verify` exits 0 with zero lint warnings and zero test failures.
+- [x] **AI Regression Evals**: `make eval` exits 0 (including dataset SHA-256 lock and grader meta-validation).
+- [x] **Branch Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` and `python3 scripts/check_feature_map.py --base main` exit 0.
+- [x] **PR Diff Review**: `make review-pr` exits 0 with zero Blockers.
+- [x] **Zero Anti-Shortcuts**: Zero `TODO`/`FIXME` stubs, weakened tests, or skipped assertions.

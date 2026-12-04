@@ -24,6 +24,7 @@ This roadmap tracks all active and planned milestones for the repository across 
 | **Unify Agent Surfaces, Companion Plugins & Setup Wizard** | [`specs/2026-12-03-unify-agent-surfaces-design.md`](../specs/2026-12-03-unify-agent-surfaces-design.md) | [`plans/2026-12-03-unify-agent-surfaces-plan.md`](2026-12-03-unify-agent-surfaces-plan.md) | COMPLETED | `56a547c` | @antigravity |
 | **Align Live Docs with Code & Fix Audit-Found Bugs** | [`specs/2026-12-03-docs-code-alignment-design.md`](../specs/2026-12-03-docs-code-alignment-design.md) | [`plans/2026-12-03-docs-code-alignment-plan.md`](2026-12-03-docs-code-alignment-plan.md) | COMPLETED | `07befb0` | @antigravity |
 | **Concise, Attention-Grabbing README** | - (`parent: none`) | [`plans/2026-12-04-concise-readme-plan.md`](2026-12-04-concise-readme-plan.md) | COMPLETED | `f80cb91` | @antigravity |
+| **Hardened Legacy-to-Tidy & Customized-Repo `bootstrap.sh --update` Migration** | [`specs/2026-12-04-smooth-bootstrap-update-design.md`](../specs/2026-12-04-smooth-bootstrap-update-design.md) | [`plans/2026-12-04-smooth-bootstrap-update-plan.md`](2026-12-04-smooth-bootstrap-update-plan.md) | COMPLETED | `bcc931c` | @antigravity |
 
 > All new YAML-front-matter initiatives are also auto-indexed in [`docs/INDEX.md`](../INDEX.md).
 
