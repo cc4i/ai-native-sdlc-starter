@@ -1,19 +1,23 @@
 """
-Unit tests for scripts/agent_surfaces.py (spec 2026-12-03-unify-agent-surfaces §3.8).
+Unit tests for scripts/agent_surfaces.py (v2: spec 2026-12-04-skills-agents-and-taxonomy-v2-design §3.3.H-I).
 
-Covers `sync` (symlinks + generated Codex/Copilot subagent adapters) and the read-only
-`check` rules 1-8 with passing and failing fixtures.
+Covers `sync` (symlinks, copy fallback, placeholder recovery, Codex/Copilot adapters),
+the read-only `check` rules 1-11 with passing and failing fixtures, and the canonical
+front-matter parser.
 """
 
+import contextlib
 import hashlib
+import io
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from scripts.agent_surfaces import check, sync
+from scripts.agent_surfaces import check, main, parse_front_matter, sync
 
 SCRIPT = Path(__file__).resolve().parent.parent.parent / "scripts" / "agent_surfaces.py"
 
@@ -432,6 +436,428 @@ class TestRule8LegacyTokens(AgentSurfacesTestCase):
         shutil.rmtree(self.root / ".git")
         _write(self.root / "README.md", "GEMINI.md\n")
         self.assertEqual(check(self.root), [])
+
+
+class TestRule9Links(AgentSurfacesTestCase):
+    def test_rule9_broken_relative_link(self) -> None:
+        _write(self.root / "AGENTS.md", MATRIX.replace("`beta`;", "`beta`; `tdd`;"))
+        _write(
+            self.root / ".agents" / "skills" / "tdd" / "SKILL.md",
+            "---\nname: tdd\ndescription: Test skill.\n---\n\n"
+            "See [tests.md](test.md).\n\n"
+            "## Do NOT use when\n- Not needed.\n\n"
+            "## Output checklist\n- [ ] Checked.\n",
+        )
+        violations = self.assertViolation("rule 9: .agents/skills/tdd/SKILL.md:6: broken link `test.md`")
+        self.assertEqual(len(violations), 1, violations)
+
+        # Fragment-stripped target must also resolve when target file exists, and fail when absent.
+        _write(self.root / ".agents" / "skills" / "tdd" / "tests.md", "# Tests\n")
+        _write(
+            self.root / ".agents" / "skills" / "tdd" / "SKILL.md",
+            "---\nname: tdd\ndescription: Test skill.\n---\n\n"
+            "See [tests.md](tests.md#good).\n\n"
+            "## Do NOT use when\n- Not needed.\n\n"
+            "## Output checklist\n- [ ] Checked.\n",
+        )
+        self.assertEqual(check(self.root), [])
+
+        _write(self.root / "DSH.md", "# DSH\n\nBroken [doc](missing.md#top).\n")
+        self.assertViolation("rule 9: DSH.md:3: broken link `missing.md#top`")
+
+    def test_rule9_ignores_urls_anchors_fences_and_inline_code(self) -> None:
+        _write(self.root / ".agents" / "skills" / "alpha" / "existing.md", "# Existing\n")
+        _write(
+            self.root / ".agents" / "skills" / "alpha" / "SKILL.md",
+            "---\nname: alpha\ndescription: Does a thing.\n---\n\n"
+            "[web](https://example.com) [http](http://example.com) "
+            "[mail](mailto:a@example.com) [sec](#local)\n"
+            "Inline `[tests.md](test.md)` and double `` `[bad](nope.md)` ``.\n"
+            'Valid [ok](existing.md#anchor "Title").\n\n'
+            "```markdown\n"
+            "[fenced](missing-inside-fence.md)\n"
+            "Use the `ghost` skill and `phantom` subagent.\n"
+            "```\n",
+        )
+        self.assertEqual(check(self.root), [])
+
+
+class TestRule10CrossReferences(AgentSurfacesTestCase):
+    def test_rule10_unknown_skill_and_subagent_refs(self) -> None:
+        _write(self.root / "AGENTS.md", MATRIX + "\nRun the `bugfix` skill.\n")
+        self.assertViolation("rule 10: AGENTS.md:14: unknown skill `bugfix`")
+
+        _write(self.root / "AGENTS.md", MATRIX)
+        _agent(
+            self.root,
+            "reader",
+            "Read, Grep, Glob, Bash",
+            "true",
+            body="Ask the `reviewer` subagent.\n",
+        )
+        self.assertViolation("rule 10: .agents/agents/reader.md:8: unknown subagent `reviewer`")
+
+        _agent(self.root, "reader", "Read, Grep, Glob, Bash", "true", body="Never edit.\n")
+        _write(self.root / "AGENTS.md", MATRIX + "\nRun `/drift-reprt`.\n")
+        self.assertViolation("rule 10: AGENTS.md:14: unknown skill `drift-reprt`")
+
+        # Slash command rule applies to AGENTS.md only.
+        _write(self.root / "AGENTS.md", MATRIX)
+        _write(
+            self.root / ".agents" / "skills" / "alpha" / "SKILL.md",
+            "---\nname: alpha\ndescription: Does a thing.\n---\n\nSee `/drift-reprt`.\n",
+        )
+        self.assertEqual(check(self.root), [])
+
+    def test_rule10_companion_skills_and_plugin_slash_commands_pass(self) -> None:
+        _write(
+            self.root / "AGENTS.md",
+            MATRIX
+            + "\nUse `brainstorming` skill, `writing-plans` skill, "
+            "`test-driven-development` skill, `alpha` skill, `reader` subagent.\n"
+            "Run `/alpha` or `/egm:egm-review` or `/egm:egm-brainstorm`.\n"
+            "Plural `not-a-skill` skills should not trigger.\n",
+        )
+        _write(
+            self.root / ".agents" / "skills" / "alpha" / "SKILL.md",
+            "---\nname: alpha\ndescription: Does a thing.\n---\n\n"
+            "Delegates to `finishing-a-development-branch` skill and `writer` subagent.\n",
+        )
+        self.assertEqual(check(self.root), [])
+
+
+class TestRule11BudgetsAndSections(AgentSurfacesTestCase):
+    def _add_tdd(self, body: str, description: str = "Test skill.") -> None:
+        _write(self.root / "AGENTS.md", MATRIX.replace("`beta`;", "`beta`; `tdd`;"))
+        _write(
+            self.root / ".agents" / "skills" / "tdd" / "SKILL.md",
+            f"---\nname: tdd\ndescription: {description}\n---\n\n{body}\n",
+        )
+
+    def test_rule11_catalog_skill_missing_sections(self) -> None:
+        self._add_tdd("## Output checklist\n- [ ] Green.\n")
+        self.assertViolation("rule 11: skill `tdd` is missing the `## Do NOT use when` section")
+
+        self._add_tdd("## Do NOT use when\n- Not needed.\n")
+        self.assertViolation("rule 11: skill `tdd` is missing the `## Output checklist` section")
+
+        self._add_tdd("## Do NOT use when\n\nNo bullets here.\n\n## Output checklist\n- [ ] Ok.\n")
+        violations = self.assertViolation("rule 11:")
+        self.assertTrue(
+            any("tdd" in v and "## Do NOT use when" in v for v in violations),
+            violations,
+        )
+
+        self._add_tdd("## Do NOT use when\n- Not needed.\n\n## Output checklist\n- [ ] Green.\n")
+        self.assertEqual(check(self.root), [])
+
+    def test_rule11_budgets(self) -> None:
+        valid_sections = "## Do NOT use when\n- Skip.\n\n## Output checklist\n- [ ] Done.\n"
+
+        def _pad_to_words(prefix: str, target_words: int) -> str:
+            need = target_words - len(prefix.split())
+            self.assertGreaterEqual(need, 0)
+            return prefix + ("word " * need).strip() + "\n"
+
+        import shutil
+
+        def _reset_catalog_fixtures() -> None:
+            shutil.rmtree(self.root / ".agents" / "skills" / "tdd", ignore_errors=True)
+            v = self.root / ".agents" / "agents" / "verifier.md"
+            if v.exists():
+                v.unlink()
+            _write(self.root / "AGENTS.md", MATRIX)
+
+        with self.subTest(case="skill_601_words"):
+            _reset_catalog_fixtures()
+            header = "---\nname: tdd\ndescription: Short.\n---\n\n"
+            body_base = valid_sections
+            ok_text = _pad_to_words(header + body_base, 600)
+            _write(self.root / "AGENTS.md", MATRIX.replace("`beta`;", "`beta`; `tdd`;"))
+            _write(self.root / ".agents" / "skills" / "tdd" / "SKILL.md", ok_text)
+            self.assertEqual(check(self.root), [])
+
+            over_text = _pad_to_words(header + body_base, 601)
+            _write(self.root / ".agents" / "skills" / "tdd" / "SKILL.md", over_text)
+            self.assertViolation("rule 11: skill `tdd` has 601 words (cap 600)")
+
+        with self.subTest(case="skill_description_1025_chars"):
+            _reset_catalog_fixtures()
+            # Quotes add 2 raw characters, so decoded value length of 1024 must pass.
+            self._add_tdd(valid_sections, description='"' + ("a" * 1024) + '"')
+            self.assertEqual(check(self.root), [])
+
+            self._add_tdd(valid_sections, description='"' + ("a" * 1025) + '"')
+            self.assertViolation("rule 11: skill `tdd` description has 1025 characters (cap 1024)")
+
+        with self.subTest(case="agent_601_words"):
+            _reset_catalog_fixtures()
+            _write(
+                self.root / "AGENTS.md",
+                MATRIX.replace("`reader`", "`reader`; `verifier`"),
+            )
+            prefix = (
+                '---\nname: verifier\ndescription: "Checks."\n'
+                "tools: Read\nreadonly: true\n---\n\n"
+            )
+            _write(self.root / ".agents" / "agents" / "verifier.md", _pad_to_words(prefix, 600))
+            self.assertEqual(check(self.root), [])
+
+            _write(self.root / ".agents" / "agents" / "verifier.md", _pad_to_words(prefix, 601))
+            self.assertViolation("rule 11: subagent `verifier` has 601 words (cap 600)")
+
+        with self.subTest(case="agent_description_1025_chars"):
+            _reset_catalog_fixtures()
+            _write(
+                self.root / "AGENTS.md",
+                MATRIX.replace("`reader`", "`reader`; `verifier`"),
+            )
+            _write(
+                self.root / ".agents" / "agents" / "verifier.md",
+                f'---\nname: verifier\ndescription: "{"b" * 1024}"\n'
+                "tools: Read\nreadonly: true\n---\n\nShort.\n",
+            )
+            self.assertEqual(check(self.root), [])
+
+            _write(
+                self.root / ".agents" / "agents" / "verifier.md",
+                f'---\nname: verifier\ndescription: "{"b" * 1025}"\n'
+                "tools: Read\nreadonly: true\n---\n\nShort.\n",
+            )
+            self.assertViolation(
+                "rule 11: subagent `verifier` description has 1025 characters (cap 1024)"
+            )
+
+        with self.subTest(case="support_file_1201_words"):
+            _reset_catalog_fixtures()
+            self._add_tdd(valid_sections)
+            _write(
+                self.root / ".agents" / "skills" / "tdd" / "tests.md",
+                _pad_to_words("# Tests\n\n", 1200),
+            )
+            self.assertEqual(check(self.root), [])
+
+            _write(
+                self.root / ".agents" / "skills" / "tdd" / "tests.md",
+                _pad_to_words("# Tests\n\n", 1201),
+            )
+            self.assertViolation("rule 11: .agents/skills/tdd/tests.md has 1201 words (cap 1200)")
+
+    def test_rule11_custom_skill_reports_notes_only(self) -> None:
+        _write(self.root / "AGENTS.md", MATRIX.replace("`beta`;", "`beta`; `team-style`;"))
+        header = "---\nname: team-style\ndescription: Custom style.\n---\n\n"
+        need = 700 - len(header.split())
+        _write(
+            self.root / ".agents" / "skills" / "team-style" / "SKILL.md",
+            header + ("word " * need).strip() + "\n",
+        )
+        self.assertEqual(check(self.root), [])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["check", "--root", str(self.root)])
+        out = buf.getvalue()
+        self.assertEqual(rc, 0, out)
+        self.assertIn(
+            "note: rule 11: skill `team-style` is missing the `## Do NOT use when` section",
+            out,
+        )
+        self.assertIn(
+            "note: rule 11: skill `team-style` is missing the `## Output checklist` section",
+            out,
+        )
+        self.assertIn("note: rule 11: skill `team-style` has 700 words (cap 600)", out)
+        self.assertIn("agent-surfaces: consistent", out)
+
+
+class TestCopyFallbackAndParser(AgentSurfacesTestCase):
+    def test_sync_falls_back_to_copy_when_symlink_fails(self) -> None:
+        (self.root / ".claude" / "skills").unlink()
+        (self.root / ".claude" / "agents").unlink()
+
+        with mock.patch.object(Path, "symlink_to", side_effect=OSError("symlinks disabled")):
+            actions = sync(self.root, tools=())
+
+        self.assertIn("copied  .claude/skills <- .agents/skills (symlinks unavailable)", actions)
+        self.assertIn("copied  .claude/agents <- .agents/agents (symlinks unavailable)", actions)
+        skills_dir = self.root / ".claude" / "skills"
+        self.assertTrue(skills_dir.is_dir())
+        self.assertFalse(skills_dir.is_symlink())
+        self.assertEqual(
+            (skills_dir / ".agent-surfaces-copy").read_text(encoding="utf-8"),
+            "GENERATED by agent_surfaces.py sync --copy; do not edit or commit. Source: ../.agents/skills\n",
+        )
+        self.assertTrue((skills_dir / "alpha" / "SKILL.md").is_file())
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["check", "--root", str(self.root)])
+        out = buf.getvalue()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("note: rule 2: `.claude/skills` is a local copy; never commit it", out)
+        self.assertIn("note: rule 2: `.claude/agents` is a local copy; never commit it", out)
+        self.assertIn("agent-surfaces: consistent", out)
+
+    def test_sync_copy_flag_forces_copy_and_rebuilds_drift(self) -> None:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["sync", "--copy", "--root", str(self.root)])
+        out = buf.getvalue()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("copied  .claude/skills <- .agents/skills (forced)", out)
+        self.assertIn("copied  .claude/agents <- .agents/agents (forced)", out)
+
+        skills_dir = self.root / ".claude" / "skills"
+        self.assertTrue(skills_dir.is_dir())
+        self.assertFalse(skills_dir.is_symlink())
+        self.assertTrue((skills_dir / ".agent-surfaces-copy").is_file())
+
+        # Introduce drift and extra file; --copy rebuilds cleanly.
+        _write(skills_dir / "alpha" / "SKILL.md", "drifted\n")
+        _write(skills_dir / "extra.md", "orphan\n")
+        rc = main(["sync", "--copy", "--root", str(self.root)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            (skills_dir / "alpha" / "SKILL.md").read_text(encoding="utf-8"),
+            (self.root / ".agents" / "skills" / "alpha" / "SKILL.md").read_text(encoding="utf-8"),
+        )
+        self.assertFalse((skills_dir / "extra.md").exists())
+
+        # Unmarked physical dir is still refused even under --copy.
+        import shutil
+
+        shutil.rmtree(self.root / ".claude" / "agents")
+        _write(self.root / ".claude" / "agents" / "custom.md", "keep me\n")
+        buf2 = io.StringIO()
+        with contextlib.redirect_stdout(buf2):
+            rc2 = main(["sync", "--copy", "--root", str(self.root)])
+        self.assertEqual(rc2, 1)
+        self.assertIn("ERROR", buf2.getvalue())
+        self.assertEqual(
+            (self.root / ".claude" / "agents" / "custom.md").read_text(encoding="utf-8"),
+            "keep me\n",
+        )
+
+    def test_check_copy_mode_parity_and_drift(self) -> None:
+        _git_init(self.root)
+        _write(self.root / ".gitignore", ".claude/*\n!.claude/settings.json\n")
+        self.assertEqual(main(["sync", "--copy", "--root", str(self.root)]), 0)
+        # .gitignore check is skipped in copy mode.
+        self.assertEqual(check(self.root), [])
+
+        drifted = self.root / ".claude" / "skills" / "alpha" / "SKILL.md"
+        drifted.write_text("drifted\n", encoding="utf-8")
+        self.assertViolation(
+            "rule 2: `.claude/skills` copy drifted from .agents/skills; run agent_surfaces.py sync --copy"
+        )
+
+        # Missing file in copy also counts as drift.
+        self.assertEqual(main(["sync", "--copy", "--root", str(self.root)]), 0)
+        (self.root / ".claude" / "skills" / "beta" / "SKILL.md").unlink()
+        self.assertViolation(
+            "rule 2: `.claude/skills` copy drifted from .agents/skills; run agent_surfaces.py sync --copy"
+        )
+
+    def test_sync_never_deletes_unmarked_physical_dir(self) -> None:
+        link = self.root / ".claude" / "skills"
+        link.unlink()
+        _write(link / "custom" / "SKILL.md", "user content\n")
+        actions = sync(self.root, tools=())
+        self.assertTrue(any(".claude/skills" in a and a.startswith("ERROR") for a in actions), actions)
+        self.assertEqual((link / "custom" / "SKILL.md").read_text(encoding="utf-8"), "user content\n")
+
+    def test_placeholder_file_detected_and_replaced(self) -> None:
+        (self.root / ".claude" / "skills").unlink()
+        (self.root / ".claude" / "agents").unlink()
+        _write(self.root / ".claude" / "skills", "../.agents/skills")
+        _write(self.root / ".claude" / "agents", "../.agents/agents\n")
+
+        violations = check(self.root)
+        self.assertIn(
+            "rule 2: `.claude/skills` is a symlink placeholder file (core.symlinks=false); "
+            "run agent_surfaces.py sync",
+            violations,
+        )
+        self.assertIn(
+            "rule 2: `.claude/agents` is a symlink placeholder file (core.symlinks=false); "
+            "run agent_surfaces.py sync",
+            violations,
+        )
+
+        sync(self.root, tools=())
+        self.assertEqual(os.readlink(self.root / ".claude" / "skills"), "../.agents/skills")
+        self.assertEqual(os.readlink(self.root / ".claude" / "agents"), "../.agents/agents")
+        self.assertEqual(check(self.root), [])
+
+        # Also replaces placeholder with copy when symlinks fail.
+        (self.root / ".claude" / "skills").unlink()
+        _write(self.root / ".claude" / "skills", "../.agents/skills")
+        with mock.patch.object(Path, "symlink_to", side_effect=OSError("no symlinks")):
+            actions = sync(self.root, tools=())
+        self.assertIn("copied  .claude/skills <- .agents/skills (symlinks unavailable)", actions)
+        self.assertTrue((self.root / ".claude" / "skills" / ".agent-surfaces-copy").is_file())
+        self.assertEqual(check(self.root), [])
+
+    def test_copy_mode_sets_skip_worktree_and_exclude(self) -> None:
+        _git_init(self.root)
+        _write(
+            self.root / ".gitignore",
+            ".claude/*\n!.claude/settings.json\n!.claude/skills\n!.claude/agents\n",
+        )
+        _git(self.root, "add", ".")
+        _git(self.root, "commit", "-m", "init")
+
+        self.assertEqual(main(["sync", "--copy", "--root", str(self.root)]), 0)
+        ls_out = _git(self.root, "ls-files", "-v", "--", ".claude/skills", ".claude/agents").stdout
+        lines = sorted(ls_out.splitlines())
+        self.assertEqual(lines, ["S .claude/agents", "S .claude/skills"])
+
+        exclude_text = (self.root / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+        self.assertIn("/.claude/skills/", exclude_text.splitlines())
+        self.assertIn("/.claude/agents/", exclude_text.splitlines())
+        self.assertEqual(_git(self.root, "status", "--porcelain").stdout, "")
+
+        # Running twice does not duplicate exclude entries.
+        self.assertEqual(main(["sync", "--copy", "--root", str(self.root)]), 0)
+        exclude_lines = (
+            (self.root / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+        )
+        self.assertEqual(exclude_lines.count("/.claude/skills/"), 1)
+        self.assertEqual(exclude_lines.count("/.claude/agents/"), 1)
+
+    def test_parse_front_matter_crlf_and_quotes(self) -> None:
+        crlf_doc = "---\r\nstatus: \"draft\"\r\nnote: 'draft' # comment\r\n---\r\n\r\nBody\r\n"
+        fields, body = parse_front_matter(crlf_doc)
+        self.assertEqual(fields, {"status": "draft", "note": "draft"})
+        self.assertEqual(body, "Body")
+
+        bom_cr = "\ufeff---\rname: C#\rdesc: 'it''s \"fine\"'\resc: \"a \\\"b\\\"\"\r---\r\rHi"
+        fields2, body2 = parse_front_matter(bom_cr)
+        self.assertEqual(
+            fields2,
+            {"name": "C#", "desc": "it's \"fine\"", "esc": 'a "b"'},
+        )
+        self.assertEqual(body2, "Hi")
+
+    def test_help_and_docstring_cover_copy_and_rules_9_to_11(self) -> None:
+        doc = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("--copy", doc)
+        self.assertIn("rules 1-11", doc)
+        res_sync = subprocess.run(
+            [sys.executable, str(SCRIPT), "sync", "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_sync.returncode, 0)
+        self.assertIn("--copy", res_sync.stdout)
+        res_top = subprocess.run(
+            [sys.executable, str(SCRIPT), "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_top.returncode, 0)
+        self.assertIn("9-11", res_top.stdout + res_top.stderr)
 
 
 class TestCheckIsReadOnly(AgentSurfacesTestCase):

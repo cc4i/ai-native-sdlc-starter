@@ -15,3 +15,14 @@ Give every agent a deterministic way to evaluate and prove its own work before a
 3. **Before Claiming Completion**: Also run `make eval`, then hand off to the `verifier` subagent in a fresh context for an independent verdict.
 4. **Attach Proof in Responses**:
    - Always report test count, pass/fail status, and linter output in your summary. Report anything not run as `not run`.
+
+## Do NOT use when
+- An independent verdict is needed (→ `verifier` subagent in a fresh context).
+- Reviewing a spec or plan (→ `adversarial-review`).
+
+## Output checklist
+- [ ] `make verify` exit 0 with the test count.
+- [ ] `make eval` exit 0 before claiming done.
+- [ ] Lint output reported.
+- [ ] Anything skipped listed as `not run`.
+- [ ] Failures fixed in code, never in tests.

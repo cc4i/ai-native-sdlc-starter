@@ -18,40 +18,40 @@ class GitHubReviewPublisher:
     def calculate_tally(self, findings: List[Finding]) -> Dict[str, int]:
         """
         Calculates the standardized machine-readable severity tally:
-        - Important (Blocker / Critical)
-        - Consider (Important / Architectural)
+        - Blocker (Critical / Blocking)
+        - Important (Architectural / Significant)
         - Nit (Style / Minor, capped at nit_cap)
         """
+        blocker_count = 0
         important_count = 0
-        consider_count = 0
         nit_count = 0
 
         for f in findings:
             if f.severity == Severity.BLOCKER:
-                important_count += 1
+                blocker_count += 1
             elif f.severity == Severity.IMPORTANT:
-                consider_count += 1
+                important_count += 1
             elif f.severity == Severity.NIT:
                 nit_count += 1
 
         capped_nits = min(nit_count, max(0, self.nit_cap))
         return {
+            "blocker": blocker_count,
             "important": important_count,
-            "consider": consider_count,
             "nit": capped_nits,
         }
 
     def format_tally_line(self, findings: List[Finding]) -> str:
-        """Returns the machine-readable tally line: Important: n, Consider: n, Nit: n"""
+        """Returns the machine-readable tally line: Blocker: n, Important: n, Nit: n"""
         t = self.calculate_tally(findings)
-        return f"Important: {t['important']}, Consider: {t['consider']}, Nit: {t['nit']}"
+        return f"Blocker: {t['blocker']}, Important: {t['important']}, Nit: {t['nit']}"
 
     def build_inline_comment_body(self, finding: Finding) -> str:
         """Formats an inline diff review comment with optional 1-click suggestion block."""
         badge = (
-            "🚨 Important"
+            "🚨 Blocker"
             if finding.severity == Severity.BLOCKER
-            else ("⚠️ Consider" if finding.severity == Severity.IMPORTANT else "💡 Nit")
+            else ("⚠️ Important" if finding.severity == Severity.IMPORTANT else "💡 Nit")
         )
         body = f"### {badge}: {finding.title}\n\n{finding.message}"
         if finding.rule_id:

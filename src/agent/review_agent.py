@@ -188,7 +188,7 @@ class ReviewAgent:
             lines.append("*None.*")
 
         tally_line = (
-            f"Important: {len(blockers)}, Consider: {len(importants)}, Nit: {len(capped_nits)}"
+            f"Blocker: {len(blockers)}, Important: {len(importants)}, Nit: {len(capped_nits)}"
         )
 
         lines.extend(

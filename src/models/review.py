@@ -13,6 +13,22 @@ class Severity(str, Enum):
     NIT = "NIT"
 
 
+def parse_severity(raw: object) -> Severity:
+    """Normalize a raw severity label to Severity, defaulting unknown values to IMPORTANT."""
+    if isinstance(raw, Severity):
+        return raw
+    if raw is None:
+        return Severity.IMPORTANT
+    normalized = str(raw).strip().upper()
+    if normalized == "BLOCKER":
+        return Severity.BLOCKER
+    if normalized in ("IMPORTANT", "CONSIDER"):
+        return Severity.IMPORTANT
+    if normalized == "NIT":
+        return Severity.NIT
+    return Severity.IMPORTANT
+
+
 class Verdict(str, Enum):
     PASS = "PASS"
     CHANGES_REQUESTED = "CHANGES_REQUESTED"

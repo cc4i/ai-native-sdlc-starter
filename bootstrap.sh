@@ -1263,6 +1263,7 @@ mkdir -p \
     .githooks \
     .claude \
     .agents/skills/adversarial-review \
+    .agents/skills/bug-fix \
     .agents/skills/drift-report \
     .agents/skills/intent-capture \
     .agents/skills/plan-author \
@@ -1347,6 +1348,8 @@ cat << 'SDLC_EMBED_EOF' > docs/templates/spec.template.md
 slug: [feature-slug]
 kind: spec
 status: draft
+# approved_by: <human name>  (set with status: approved, only on explicit human instruction)
+# approved_on: YYYY-MM-DD
 ---
 
 # Spec: [Feature / Improvement Name]
@@ -1486,7 +1489,7 @@ sequenceDiagram
 ## 7. Adversarial Review & Sign-Off
 
 - **Spec Gate Verdict**: [ ] PASSED by `adversarial-review` (stateless Goldfish review; bounded max 2 passes)
-- **Sign-off**: [ ] Tech Lead / Architect approval on YYYY-MM-DD
+- **Sign-off**: [ ] Approved by <approved_by> on <approved_on> (mirrors front matter)
 - **Ready for Stage 2b (Plan)**: `docs/plans/YYYY-MM-DD-[feature-slug]-plan.md` (multi-phase work: `-phase-N.md`)
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > docs/templates/plan.template.md
@@ -1494,6 +1497,8 @@ cat << 'SDLC_EMBED_EOF' > docs/templates/plan.template.md
 slug: [feature-slug]
 kind: plan
 status: draft
+# approved_by: <human name>  (set with status: approved, only on explicit human instruction)
+# approved_on: YYYY-MM-DD
 parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
 ---
 
@@ -1545,7 +1550,8 @@ parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
 - [ ] **Step 3.3**: Update `docs/FEATURE-MAP.md` when public commands, endpoints, or entry points change (skip if the project has no feature map).
 - [ ] **Step 3.4**: Run `make verify` and prepare the PR review artifact.
 
-*After the final checkbox, set the front matter to `status: shipped` and add `shipped: <sha>` (the implementation commit) on the feature branch before merging.*
+### Execution Group 4: Ship (Stage 5, `pr-review` only)
+- [ ] **Ship**: `pr-review` ticks this box and, in the same edit, sets `status: shipped` and `shipped: <sha>` (the implementation commit) on the feature branch before the merge. The engineer never ticks it.
 
 ---
 
@@ -1690,14 +1696,14 @@ This directory houses all Stage 2b implementation plans and the release roadmap.
 
 ## 🎯 Rules
 1. **Plan Before Code**: Never implement non-trivial code changes without an approved plan in `docs/plans/`.
-2. **Hard Pause Before Implementation**: A newly written plan stops at `status: draft` until the user explicitly approves it (`status: approved`) and it is promoted to `status: in-progress`. Never write code in the same turn that drafts the plan.
+2. **Hard Pause Before Implementation**: A newly written plan stops at `status: draft` until the user explicitly approves it (`status: approved`) and it is promoted to `status: in-progress`. Never write code in the same turn that drafts the plan. On approval, the front matter gains `approved_by` and `approved_on` (AGENTS.md rule 2), validated by `check_docs_chain.py` when `require_approval_stamp` is on.
 3. **Micro-Stepped Tasks**: Break work into small, atomic execution groups with explicit `Red -> Green -> Refactor` TDD steps.
 4. **Traceability & YAML Front Matter**: Every new plan carries YAML front matter (`slug`, `kind: plan`, `status`, `parent`) pointing to a valid `docs/specs/` file. `@SDLC_SCRIPTS_REL@/check_docs_chain.py` enforces the status state machine (`draft -> approved -> in-progress -> shipped` with reachable `shipped: <sha>`).
 5. **Spec-Amendment-on-Removal**: Removing, renaming, or retiring an existing user-facing feature, CLI command, API endpoint, or invariant requires amending the parent spec first (marking the retired behavior with `status: superseded` or explicit removal criteria) before executing the deletion plan.
 6. **Dropped-Task Idiom**: When a planned task is intentionally skipped after approval, never silently delete it or leave it unchecked on a `shipped` plan. Mark it `- [x] <Task> - DROPPED: <reason>` so `check_docs_chain.py` sees the accounting trail.
 7. **Feature-Map Accounting**: Once `docs/FEATURE-MAP.md` exists, every new `shipped` plan must account for it explicitly (either updating `docs/FEATURE-MAP.md` or noting `- [x] Update docs/FEATURE-MAP.md - N/A (<reason>)`).
 8. **Adversarial Plan Review**: Run `.agents/skills/adversarial-review/SKILL.md` or the `verifier` subagent (`.agents/agents/verifier.md`) (bounded `max 2` passes) to catch ordering bugs and false codebase assumptions.
-9. **Living Document**: Check off tasks as you complete them. After the final checkbox, stamp `status: shipped` + `shipped: <short-sha>` (the implementation commit) on the feature branch before merging; commits on `main` are blocked and a fully ticked plan that is not `shipped` fails `make verify`.
+9. **Living Document**: Tick Build tasks as you complete them. Stage 5 (`pr-review`) ticks the Ship box and stamps `status: shipped` + `shipped: <short-sha>` in the same edit on the feature branch before merging; commits on `main` are blocked and a fully ticked plan that is not `shipped` fails `make verify`.
 10. **File Change Map Scope & Zero-Decision Rule**: Declare every target file under `## 2. File Change Map` with `Create | Modify | Delete` change types and leave zero unresolved design decisions in the plan. When `enforce_plan_file_boundary: true` is set in `@GUARD_CFG_REL@`, `@SDLC_SCRIPTS_REL@/agent_guard.py` enforces this map as an explicit `code_prefixes` write allowlist.
 
 ## 📄 File Naming Convention
@@ -2057,7 +2063,7 @@ This directory houses all Stage 2a technical design and requirements specificati
 
 ## 🎯 Rules
 1. **Direct Linkage & YAML Front Matter**: Every new spec (`YYYY-MM-DD-<slug>-design.md`) carries YAML front matter (`slug`, `kind: spec`, `status`) and links to an `accepted` intent in `docs/intent/`.
-2. **Hard Confirm for Design**: Every new design spec starts at `status: draft` and pauses for explicit human confirmation (`status: approved`). `@SDLC_SCRIPTS_REL@/agent_guard.py` and `@SDLC_SCRIPTS_REL@/check_docs_chain.py` block plan creation and code edits while any design spec sits at `status: draft`.
+2. **Hard Confirm for Design**: Every new design spec starts at `status: draft` and pauses for explicit human confirmation (`status: approved`). `@SDLC_SCRIPTS_REL@/agent_guard.py` and `@SDLC_SCRIPTS_REL@/check_docs_chain.py` block plan creation and code edits while any design spec sits at `status: draft`. On approval, the front matter gains `approved_by` and `approved_on` (AGENTS.md rule 2), validated by `check_docs_chain.py` when `require_approval_stamp` is on.
 3. **Gherkin Acceptance Criteria**: Every capability must define unambiguous `Given / When / Then` testable scenarios.
 4. **Mermaid Architecture & Sequence Diagrams**: Every new design spec must include a Mermaid architecture diagram (`flowchart`) in Section 3.1 and a Mermaid `sequenceDiagram` in Section 3.2 for complicated multi-step, async, cross-service, or branching flows (or state explicit `N/A` in Section 3.2 for trivial single-hop CRUD). `@SDLC_SCRIPTS_REL@/check_docs_chain.py` enforces this gate via `require_spec_mermaid` and `spec_mermaid_since` in `@GUARD_CFG_REL@`.
 5. **Institutional Skill Application**: Specs must apply corporate security, brand, and UX skills during generation.
@@ -2159,16 +2165,68 @@ Triage every reported finding explicitly using one of four dispositions:
 - **Forward Claim-Minimality & Churn Halt**: Fixes must narrow or delete ambiguous claims rather than adding speculative guarantees, counts, or redundant caveats. If `Pass 2` flags text newly added by a `Pass 1` fix, trigger **Churn Halt**: stop immediately and escalate to the human.
 
 Format audit reports adhering strictly to `docs/templates/review.template.md` (`Blocker`, `Important`, `Nit`).
+
+## Do NOT use when
+- You authored the artifact in this context (→ spawn a fresh reviewer).
+- A third pass would be needed (→ stop at 2 and escalate).
+- The task is to apply fixes (→ the author).
+- Routine verification (→ `verifier-loop`).
+
+## Output checklist
+- [ ] Paraphrase recorded first.
+- [ ] Every finding has a severity (`Blocker`, `Important`, `Nit`) and a disposition (`PROPOSE FIX`, `CONTEST`, `ESCALATE`, `DECLINE`).
+- [ ] Incomplete reviewers listed as `not run`.
+- [ ] At most 2 passes.
+- [ ] Settled findings not reopened.
+- [ ] Report follows `docs/templates/review.template.md`.
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/skills/bug-fix/SKILL.md
+---
+name: bug-fix
+description: "Stages 1-3 (Intent, Plan, Build) for defects. Reproduce a reported bug, capture it as an intent, classify the fix as restorative or contract-changing, then fix it test-first with a regression test that fails for the reported reason."
+---
+
+# Bug Fix Skill
+
+Use this skill when a reported defect arrives so bugs follow a reproduce → regression test → minimal fix path without inventing a feature spec when the expected contract already exists.
+
+## Process
+1. **Reproduce** read-only. Record the exact command, input, observed output, and expected output with its source (a spec section, a test, docs, or obvious correctness).
+2. **Intent**: run `intent-capture` (`make new-intent TITLE="Fix <symptom>"`). The Problem Statement holds the reproduction. Regenerate `docs/INDEX.md` with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`, and ask the human to accept the intent.
+3. **Classify**. *Restorative*: the expected behavior is already defined by an approved spec, an existing test, or the docs, and the fix changes no public interface, schema, config key, or default. *Contract-changing*: anything else; go to `spec-architect`.
+4. **Plan**: run `plan-author`. A restorative fix uses `parent: none` and cites the violated source in `## 1. Scope & Strategy`. The plan shares the intent's slug. Group 1 Step 1 is the regression test.
+5. **Build** with `tdd`: the regression test must fail for the reported reason before any fix. Name it after the behavior, and cite the intent path in a comment or docstring.
+6. **Verify** with `verifier-loop`, then `pr-review`.
+7. **Lessons**: when the root cause is a recurring class, append an entry to `docs/references/lessons.md` (AGENTS.md rule 7).
+
+## Do NOT use when
+- The change adds behavior or alters a specified contract (→ `intent-capture` then `spec-architect`).
+- The defect cannot be reproduced (→ record it under the intent's Open Questions and stop).
+- A `@BANDS_CFG_REL@` breach without a known defect (→ `intent-capture` with the incident template, then return here).
+
+## Output checklist
+- [ ] Reproduction command plus observed vs expected recorded in the intent.
+- [ ] Intent accepted.
+- [ ] Classification (restorative or contract-changing) recorded.
+- [ ] Plan approved (`parent: none` only if restorative).
+- [ ] First step is a regression test that fails for the reported reason.
+- [ ] Minimal fix.
+- [ ] `make verify` exit 0.
+- [ ] Lesson appended to `docs/references/lessons.md` when the root cause is a recurring class.
+
+## Boundaries
+- Never edit code before the plan is approved.
+- Never weaken an existing test to reproduce or fix.
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/skills/drift-report/SKILL.md
 ---
 name: drift-report
-description: "Stage 6 (Maintain). Audit checked-in docs/specs/ specifications against src/ and scripts/ implementation code to surface semantic drift, missing features, incomplete models, and logic shortcuts. Invoke as /drift-report."
+description: "Stage 6 (Maintain). Audit approved docs/specs/ specifications against the implementation code under the configured code_prefixes to surface semantic drift, missing features, incomplete models, and logic shortcuts. Invoke as /drift-report."
 ---
 
 # Spec-to-Code Drift Audit Skill
 
-Use this skill in Stage 6 (Maintain), after merges or refactors, to detect semantic drift between approved `docs/specs/*.md` and live code in `src/` and `scripts/` (never report guesses without direct file reads). Invoke it as `/drift-report` in Claude Code or Cursor, or delegate it to the `verifier` subagent.
+Use this skill in Stage 6 (Maintain), after merges or refactors, to detect semantic drift between approved `docs/specs/*.md` and live code under the `code_prefixes` paths configured in `@GUARD_CFG_REL@` (never report guesses without direct file reads). Invoke it as `/drift-report` in Claude Code or Cursor, or delegate it to the `verifier` subagent.
 
 ## 🔍 Audit Categories
 
@@ -2183,6 +2241,17 @@ Inspect every active spec (`status: approved`, excluding `superseded` or `draft`
 
 - List specs audited, files inspected, and exact status (`CLEAN` or categorized findings with `spec_path:section` and `code_path:line`).
 - Recommend concrete remediation: update code/tests to match spec, or draft a spec amendment / new Stage 1 intent if behavior intentionally changed.
+
+## Do NOT use when
+- Pre-merge review (→ `pr-review`).
+- The spec is `draft` or `superseded`.
+- You intend to fix drift in the same pass (→ report first; fixes go through `bug-fix` or a new intent).
+
+## Output checklist
+- [ ] Specs audited and files inspected listed.
+- [ ] Each finding cites `spec_path:section`, `code_path:line`, and one of the 4 categories.
+- [ ] Status `CLEAN` or findings.
+- [ ] One remediation per finding (code fix via `bug-fix`, spec amendment, or new intent).
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/skills/intent-capture/SKILL.md
 ---
@@ -2195,7 +2264,7 @@ description: "Stage 1 (Intent). Scaffold, interview, and formalize a raw idea, b
 Use this skill when a user or team member brings an idea, problem, bug, or incident to the repository. Invoke it as `/intent-capture` in Claude Code or Cursor, or ask any agent to "capture the intent".
 
 ## 🎯 Process
-1. **Scaffold**: Run `make new-intent TITLE="<Feature Name>"` (or `bash @SDLC_SCRIPTS_REL@/new-intent.sh "<Feature Name>"`). It creates `docs/intent/YYYY-MM-DD-<slug>-intent.md` from `docs/templates/intent.template.md`. For metric anomalies from `bands.yaml`, use `docs/templates/incident-intent.template.md` instead.
+1. **Scaffold**: Run `make new-intent TITLE="<Feature Name>"` (or `bash @SDLC_SCRIPTS_REL@/new-intent.sh "<Feature Name>"`). It creates `docs/intent/YYYY-MM-DD-<slug>-intent.md` from `docs/templates/intent.template.md`. For metric anomalies from `@BANDS_CFG_REL@`, use `docs/templates/incident-intent.template.md` instead.
 2. **Grill Loop**: Ask targeted questions, at most 3 per turn, like an experienced product analyst:
    - What specific problem does this solve, and for whom?
    - What is the current workaround, and what does it cost?
@@ -2206,6 +2275,19 @@ Use this skill when a user or team member brings an idea, problem, bug, or incid
 3. **Synthesize**: Fill every template section. Record unresolved items under `## 5. Open Questions & Assumptions`; never invent answers.
 4. **Index**: regenerate `docs/INDEX.md` with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`; `make verify` fails while the index is stale.
 5. **Handoff**: Ask the human to review and accept the intent (`status: accepted`). Only then move to Stage 2a (`spec-architect`).
+
+## Do NOT use when
+- An intent for this slug is already `accepted` (→ `spec-architect`).
+- The request is a reproducible defect (→ `bug-fix`, which calls this skill for its intent).
+- The user asks for design, libraries, or code (→ `spec-architect` / `plan-author`).
+
+## Output checklist
+- [ ] File at `docs/intent/YYYY-MM-DD-<slug>-intent.md` with `kind: intent`, `status: proposed`.
+- [ ] Every template section filled; unknowns under Open Questions.
+- [ ] Out of Scope lists at least one item.
+- [ ] No implementation or library choices.
+- [ ] `docs/INDEX.md` regenerated.
+- [ ] Human asked to accept.
 
 ## Boundaries
 - No implementation design, library choices, or code in an intent.
@@ -2226,9 +2308,25 @@ Use this skill after the human promotes a spec to `status: approved`. Invoke it 
 2. **Write the plan** with `docs/templates/plan.template.md` at `docs/plans/YYYY-MM-DD-[feature-slug]-plan.md`, YAML front matter `status: draft` and `parent: docs/specs/YYYY-MM-DD-[feature-slug]-design.md`.
 3. **File Change Map**: list every path with `Create | Modify | Delete` and its purpose. Every cited path, symbol, or endpoint must exist today or be marked `Create`.
 4. **Zero-Decision Rule**: settle every name, schema, route, flag, and library choice in the plan. If a choice cannot be made, stop and escalate instead of deferring it to the implementer.
-5. **Execution Groups**: sequential groups of `Red -> Green -> Refactor/Verify` steps small enough to finish and verify independently. Each group ends with `make verify`.
+5. **Execution Groups**: sequential groups of `Red -> Green -> Refactor/Verify` steps small enough to finish and verify independently. Each Build group ends with `make verify`. The last group is always the Ship (Stage 5) group with exactly one unticked box.
 6. **Risk Matrix & Proof**: list risks with mitigations and the exact commands that prove completion (`make verify`, `make eval`, `python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py --require-plan-for-code --base main`).
-7. **Review & Hard Confirm**: run the `adversarial-review` skill (plan pass), apply fixes, regenerate `docs/INDEX.md` with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`, then ask the human to promote the plan to `status: approved`.
+7. **Review & Hard Confirm**: run the `adversarial-review` skill (plan pass), apply fixes, regenerate `docs/INDEX.md` with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`, then ask the human to approve. On explicit approval, set `status: approved`, `approved_by`, and `approved_on` in one edit (AGENTS.md rule 2).
+
+## Do NOT use when
+- The parent spec is `draft` or missing, unless `bug-fix` classified the work as restorative (`parent: none`) (→ `spec-architect`).
+- Implementing an approved plan (→ `tdd` with `engineer`).
+- The spec needs design changes (→ `spec-architect`).
+
+## Output checklist
+- [ ] `status: draft` and `parent` set.
+- [ ] File Change Map marks every path Create, Modify, or Delete.
+- [ ] Zero decisions.
+- [ ] Each group runs Red → Green → Refactor and ends with `make verify`.
+- [ ] Final Ship (Stage 5) group with one unticked box.
+- [ ] Risk matrix and proof commands.
+- [ ] Plan-pass review run.
+- [ ] `docs/INDEX.md` regenerated.
+- [ ] Human asked to approve.
 
 ## Boundaries
 - Never start implementation in this skill.
@@ -2253,7 +2351,19 @@ Use this skill when a branch is ready for a pull request. Invoke it as `/pr-revi
    - In the starter repository, CI `ci.yml` (`ai-review` job) runs the review with `--use-gemini` when the `GEMINI_API_KEY` secret is set; generated projects have no CI AI-review job.
 3. **Diff review**: run the `adversarial-review` skill (diff pass) or the `verifier` subagent for an independent read.
 4. **Report**: verdict (`PASS`, `CHANGES_REQUESTED`, `BLOCKED`) and findings by severity (`Blocker`, `Important`, `Nit`) per `@REVIEW_REL@`. Save formal reports with `docs/templates/review.template.md` under `docs/reviews/`.
-5. **Ship**: on the `feat/` branch, set the plan to `status: shipped` with `shipped: <sha>` (the implementation commit), regenerate `docs/INDEX.md`, and commit. Commits on `main` are blocked, so this stamp must land before the merge. Open the PR, then merge only with `gh pr merge --merge`; the guard blocks `--squash`, `--rebase`, `-s`, and `-r` so plan `shipped:` SHAs stay reachable on `main`.
+5. **Ship**: on the `feat/` branch, tick the plan's Ship box and, in the same edit, set `status: shipped` with `shipped: <sha>` (the implementation commit), regenerate `docs/INDEX.md`, and commit. Commits on `main` are blocked, so this stamp must land before the merge. Open the PR, then merge only with `gh pr merge --merge`; the guard blocks `--squash`, `--rebase`, `-s`, and `-r` so plan `shipped:` SHAs stay reachable on `main`.
+
+## Do NOT use when
+- `make verify` or `make eval` fails, or Build boxes are open (→ `verifier-loop` / `tdd`).
+- On `main`.
+- Post-merge drift (→ `drift-report`).
+
+## Output checklist
+- [ ] Verdict plus findings by `Blocker` / `Important` / `Nit`.
+- [ ] Formal report saved under `docs/reviews/` when requested.
+- [ ] Ship box ticked and `status: shipped` + `shipped: <sha>` set in one edit on the `feat/` branch.
+- [ ] `docs/INDEX.md` regenerated.
+- [ ] Merged only with `gh pr merge --merge`.
 
 ## Boundaries
 - Never push to `main`, use `--no-verify`, or merge with `--squash`/`--rebase` (or `-s`/`-r`).
@@ -2266,19 +2376,67 @@ description: "Stages 2a and 3 (Spec and Build). Apply security, privacy, and API
 
 # Secure API Design & Governance Skill
 
-This skill enforces baseline enterprise security and privacy standards.
+This skill enforces baseline enterprise security and privacy standards across specification, implementation, and review.
 
-## 🛡️ Core Rules
-1. **Authentication & Authorization**:
-   - Every external endpoint must require valid authentication credentials (e.g. JWT/OAuth2) except explicit `/health` or `/metrics`.
-   - Always verify tenant and user ownership (`sub` matching record `user_id`).
-2. **Input Validation**:
-   - Validate payload bodies against strict schemas (e.g., Pydantic, Zod, JSON Schema).
-   - Reject unknown / unexpected fields (prevent mass assignment).
-3. **Data Classification & Privacy (PII)**:
-   - Sensitive fields (passwords, tokens, SSNs, credit card numbers) must NEVER appear in application logs or unmasked error messages.
-4. **Resilience & Rate Limiting**:
-   - Protect downstream services with timeout budgets, circuit breakers, and TTL caching where appropriate.
+## When to use
+- **Stage 2a (Spec)**: apply to spec §3.4 (API Contracts) and §6 (Policy, Security & Quality Constraints).
+- **Stage 3 (Build)**: apply while coding endpoints, auth flows, data models, external calls, or secret handling.
+- **Stage 5 (Review)**: run as a security review pass over the branch diff.
+
+## Core rules
+1. **Authentication and authorization**: require authentication on every non-public endpoint (list public endpoints explicitly); verify server-side role/scope and per-object/tenant ownership (`SEC-01`–`SEC-06`).
+2. **Input validation**: validate request bodies against strict schemas rejecting unknown fields; parameterize queries; normalize paths; allowlist outbound URLs; ban unsafe deserializers, `eval`, and `shell=True` (`SEC-07`–`SEC-12`).
+3. **Output and errors**: return only allowed properties using one consistent error envelope; omit stack traces, internal identifiers, and account-existence hints (`SEC-03`, `SEC-17`, `SEC-21`).
+4. **Secrets**: load keys and credentials from the environment or a secret manager; never put secrets in code, config, fixtures, or logs (`SEC-16`, `SEC-17`).
+5. **Data privacy**: document purpose, minimization, and retention for stored PII; never log PII or secrets (`SEC-17`, `SEC-18`).
+6. **Transport and browser surface**: encrypt sensitive data in transit (TLS ≥ 1.2) and at rest; use strict CORS allowlists (never `*` with credentials) and `Secure`, `HttpOnly`, `SameSite` cookies (`SEC-19`, `SEC-20`).
+7. **Resource limits and resilience**: bound payload size, array length, string length, and pagination; enforce per-identity/per-IP/per-flow rate limits (`429` with `Retry-After`), outbound timeouts, bounded retries, and circuit breakers (`SEC-08`, `SEC-13`–`SEC-15`).
+8. **Logging and audit**: audit-log security events with correlation IDs; document endpoint versions in spec §3.4, remove retired versions, and pin/scan dependencies (`SEC-22`–`SEC-24`).
+
+## Checklist
+Evaluate every applicable item in [checklist.md](checklist.md) and record each result as `SEC-NN: pass | fail | N/A (<reason>)` in spec §6 or the review report.
+
+## Do NOT use when
+- The change touches no endpoint, auth flow, data model, secret, or external input (→ skip).
+- Pure docs.
+- Dependency CVE triage alone (→ `pr-review`).
+
+## Output checklist
+- [ ] Every applicable `checklist.md` item recorded as `pass`, `fail`, or `N/A (<reason>)`.
+- [ ] No secrets in code, config, fixtures, or logs.
+- [ ] Authorization on every new route.
+- [ ] Inputs schema-validated.
+- [ ] Failures recorded as findings with a severity.
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > .agents/skills/secure-api-design/checklist.md
+# Secure API Design Checklist
+
+Record each item as `SEC-NN: pass | fail | N/A (<reason>)` in spec §6 or the review report.
+
+- [ ] **SEC-01** (API2) Every non-public endpoint requires authentication; public endpoints are listed explicitly.
+- [ ] **SEC-02** (API1) Every handler that takes an object ID verifies the caller may access that object.
+- [ ] **SEC-03** (API3) Responses expose only allowed properties; writes accept only allowed properties (no mass assignment).
+- [ ] **SEC-04** (API5) Privileged functions check role or scope server-side; deny by default.
+- [ ] **SEC-05** (API1) Queries are scoped by the tenant from the verified token, never from client input.
+- [ ] **SEC-06** (API2) Tokens are verified for signature, issuer, audience, and expiry; no tokens in URLs.
+- [ ] **SEC-07** (API3) Request bodies validate against a strict schema; unknown fields are rejected.
+- [ ] **SEC-08** (API4) Body size, array length, string length, and pagination `limit` have maximums.
+- [ ] **SEC-09** (API8) Queries are parameterized; no string-built shell commands, `shell=True`, or `eval` of input.
+- [ ] **SEC-10** (—) File paths from input are normalized and confined to an allowlisted base directory.
+- [ ] **SEC-11** (API7) Outbound URLs from input match an allowlist; private, loopback, and link-local ranges are blocked.
+- [ ] **SEC-12** (API8) Untrusted input is never deserialized with unsafe loaders (`pickle`, `yaml.load`, or equivalents).
+- [ ] **SEC-13** (API4) Per-identity and per-IP rate limits on auth and expensive endpoints; `429` with `Retry-After`.
+- [ ] **SEC-14** (API10) Every outbound call has a timeout; retries are bounded with backoff; critical dependencies have a circuit breaker.
+- [ ] **SEC-15** (API6) Sensitive business flows (signup, checkout, password reset) have per-flow abuse limits.
+- [ ] **SEC-16** (—) Secrets come from the environment or a secret manager; none in code, config, fixtures, or logs.
+- [ ] **SEC-17** (—) PII and secrets are never logged; error responses carry no stack traces or internal identifiers.
+- [ ] **SEC-18** (—) New stored PII has a documented purpose, minimization, and retention period.
+- [ ] **SEC-19** (—) Sensitive data is encrypted in transit (TLS ≥ 1.2) and at rest where stored.
+- [ ] **SEC-20** (API8) CORS uses an allowlist (no `*` with credentials); cookies are `Secure`, `HttpOnly`, and `SameSite`.
+- [ ] **SEC-21** (API2) Errors use one envelope; auth endpoints do not reveal account existence by message or timing.
+- [ ] **SEC-22** (—) Security events (login, permission change, failed authorization) are audit-logged with a correlation ID.
+- [ ] **SEC-23** (API9) New or changed endpoints are documented with a version in spec §3.4; retired versions are removed.
+- [ ] **SEC-24** (API10) New dependencies are pinned and scanned; third-party API responses are validated before use.
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/skills/spec-architect/SKILL.md
 ---
@@ -2304,12 +2462,28 @@ Use this skill to convert `docs/intent/YYYY-MM-DD-[feature-slug]-intent.md` into
 4. **Zero-Decision Readiness & Save**:
    - Resolve schema, route, and edge-case choices inside the spec so downstream plans obey the Zero-Decision Rule.
    - Format strictly using `docs/templates/spec.template.md` and save to `docs/specs/YYYY-MM-DD-[feature-slug]-design.md` with YAML front matter (`status: draft`).
-5. **Review & Hard Confirm**: Run the `adversarial-review` skill (or the `verifier` subagent) on the draft, apply fixes, regenerate `docs/INDEX.md` with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`, then ask the human to promote the spec to `status: approved`. Plans and code edits stay blocked while any spec is `draft`.
+5. **Review & Hard Confirm**: Run the `adversarial-review` skill (or the `verifier` subagent) on the draft, apply fixes, regenerate `docs/INDEX.md` with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`, then ask the human to approve. On explicit approval, set `status: approved`, `approved_by`, and `approved_on` in one edit (AGENTS.md rule 2) and tick the §7 Sign-off line with the same name and date. Plans and code edits stay blocked while any spec is `draft`.
+
+## Do NOT use when
+- The intent is not `accepted` (→ `intent-capture`).
+- An approved spec already covers the change (→ `plan-author`).
+- A restorative bug fix changes no contract (→ `bug-fix`).
+- Reviewing someone else's spec (→ `adversarial-review`).
+
+## Output checklist
+- [ ] `status: draft`, slug equals the intent's.
+- [ ] §3.1 flowchart and §3.2 sequence (or explicit N/A).
+- [ ] Gherkin for every requirement, including failure cases.
+- [ ] §4 Alternatives and §5 Risks filled.
+- [ ] Zero open decisions.
+- [ ] `adversarial-review` run (max 2 passes) with every finding dispositioned.
+- [ ] `docs/INDEX.md` regenerated.
+- [ ] Human asked to approve.
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/skills/tdd/SKILL.md
 ---
 name: tdd
-description: "Stage 3 (Build). Behavioral Test-Driven Development (TDD). Use when building features or fixing bugs test-first with vertical slices, pre-agreed public seams, and boundary-only mocking."
+description: "Stage 3 (Build). Behavioral Test-Driven Development (TDD). Use when building plan steps test-first with vertical slices, pre-agreed public seams, and boundary-only mocking."
 ---
 
 # Test-Driven Development
@@ -2341,6 +2515,19 @@ A **seam** is the public boundary where behavior is observed without reaching in
 2. **Minimal green**: Write only enough production code to make that test pass.
 3. **Never weaken failing tests**: Fix implementation code unless the test itself is proven to contradict `spec.md`.
 4. **Keep verification green**: Run `make verify` after every atomic slice.
+
+## Do NOT use when
+- Entry point for a reported defect (→ `bug-fix`).
+- No approved or in-progress plan (→ `plan-author`).
+- Docs-only change.
+
+## Output checklist
+- [ ] Each slice's Red observed failing for the expected reason before code.
+- [ ] Minimal Green.
+- [ ] No weakened, skipped, or deleted tests.
+- [ ] Mocks only at boundaries.
+- [ ] `make verify` after each slice.
+- [ ] Plan box ticked per step.
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/skills/tdd/mocking.md
 # When to Mock
@@ -2409,6 +2596,17 @@ Give every agent a deterministic way to evaluate and prove its own work before a
 3. **Before Claiming Completion**: Also run `make eval`, then hand off to the `verifier` subagent in a fresh context for an independent verdict.
 4. **Attach Proof in Responses**:
    - Always report test count, pass/fail status, and linter output in your summary. Report anything not run as `not run`.
+
+## Do NOT use when
+- An independent verdict is needed (→ `verifier` subagent in a fresh context).
+- Reviewing a spec or plan (→ `adversarial-review`).
+
+## Output checklist
+- [ ] `make verify` exit 0 with the test count.
+- [ ] `make eval` exit 0 before claiming done.
+- [ ] Lint output reported.
+- [ ] Anything skipped listed as `not run`.
+- [ ] Failures fixed in code, never in tests.
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/agents/architect.md
 ---
@@ -2429,7 +2627,7 @@ You are the chief software architect for this repository.
 
 ## Boundaries
 
-- Never edit `src/` or other production code, and never promote a spec or plan to `approved` yourself.
+- Never edit `src/` or other production code. Promote a spec or plan to `approved` only on an explicit human approval instruction (AGENTS.md rule 2), writing `approved_by` and `approved_on` in the same edit.
 - Write only under `docs/specs/`, `docs/plans/`, and `docs/INDEX.md` (regenerated with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`).
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/agents/engineer.md
@@ -2453,7 +2651,7 @@ You are the implementation engineer for this repository.
 2. **Green**: write the minimum code that passes it. Apply `secure-api-design` when touching endpoints, auth, data models, or secrets.
 3. **Refactor**: clean up while staying green.
 4. Run `make verify` (`verifier-loop` skill) and tick the step's checkbox in the plan.
-5. **After the final checkbox**: set the plan to `status: shipped` with `shipped: <sha>` of the implementation commit on the same branch and regenerate `docs/INDEX.md`. A non-shipped plan with every box ticked fails `make verify`, and commits on `main` are blocked, so the stamp must land before the merge.
+5. **After the final Build checkbox**: regenerate `docs/INDEX.md` if docs changed and hand off to `pr-review`. Leave the plan's Ship (Stage 5) box unticked and never set `status: shipped`; Stage 5 owns that stamp. If the plan has no Ship box, stop and ask for one instead of ticking the last box.
 
 ## Boundaries
 
@@ -2482,7 +2680,7 @@ You are the Product Owner and requirements analyst for this repository.
 ## Boundaries
 
 - Never design implementation details, choose libraries, or write production code or tests.
-- Never mark an intent accepted on the human's behalf.
+- Mark an intent `accepted` only on an explicit human instruction.
 - Write only under `docs/intent/` and `docs/plans/00-ROADMAP.md`.
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/agents/verifier.md
@@ -2575,6 +2773,16 @@ cat << 'SDLC_EMBED_EOF' > .claude/settings.json
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/@SDLC_SCRIPTS_REL@/agent_guard.py\""
+          }
+        ]
+      }
     ]
   }
 }
@@ -2617,8 +2825,8 @@ This is the single rulebook for every coding agent in this repository: Google An
 
 ## 🎯 Non-Negotiable SDLC Rules
 
-1. **Artifact Chain Before Code**: never write non-trivial code without an approved plan in `docs/plans/`, which traces to an approved spec in `docs/specs/` and an accepted intent in `docs/intent/`. Enforcement covers paths listed in `code_prefixes` of `@GUARD_CFG_REL@`: the agent-side guard (Claude Code, Antigravity) blocks edits to them, and the git pre-commit hook and CI block commits to them, unless an `approved` or `in-progress` plan exists and no spec is `draft`.
-2. **Hard Confirm Gates**: new specs and plans start at `status: draft`. Only a human promotes them to `status: approved`. While any spec is `draft`, plans and code edits are blocked.
+1. **Artifact Chain Before Code**: never write non-trivial code without an approved plan in `docs/plans/`, which traces to an approved spec in `docs/specs/` and an accepted intent in `docs/intent/`. Enforcement covers paths listed in `code_prefixes` of `@GUARD_CFG_REL@`: the agent-side guard (Claude Code, Antigravity) blocks edits to them, and the git pre-commit hook and CI block commits to them, unless an `approved` or `in-progress` plan exists and no spec is `draft`. A restorative bug fix (`bug-fix` skill) may use a plan with `parent: none` when it restores behavior an approved spec, test, or doc already defines; the plan still shares the slug of an accepted intent.
+2. **Hard Confirm Gates**: new specs and plans start at `status: draft`, and only a human decides approval. An agent may set `status: approved` only after the human gives an explicit approval instruction for that artifact in the conversation, and must write `approved_by: <human name>` and `approved_on: <YYYY-MM-DD>` in the same edit. Explicit means a message that says approve, approved, promote, or sign off and names the artifact, or "y"/"yes" to the agent's direct question "Approve `<path>`? [y/N]". "ok", "looks good", "continue", and silence are not approval. While any spec is `draft`, plans and code edits are blocked. With `block_self_promotion: true` in `@GUARD_CFG_REL@`, the guard denies agent promotions and the human edits the status and stamp.
 3. **Strict Test-Driven Development (TDD)**: new features go failing test → minimum code → refactor → green. Bug fixes start with a reproducing test that fails. **Never gut, skip, or weaken a failing test**; fix the code.
 4. **Single-Command Verification**: run `make verify` before reporting any task complete. Zero failures and zero lint warnings.
 5. **Branch-First Development**: branch off `main` (`git checkout -b feat/<slug>`) before editing. Never commit or push to `main`. Stage explicit paths (`git add -- <paths>`); never `git add -A`, `git commit -a`, or `--no-verify`. Merge PRs with `gh pr merge --merge` only.
@@ -2644,12 +2852,12 @@ This is the single rulebook for every coding agent in this repository: Google An
 
 | Stage | Enters when | Skills fired | Subagent | Always-on rules | Deterministic gates | Exit / human gate |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **1. Intent** | New feature, bug, or `@BANDS_CFG_REL@` incident | `intent-capture` | `product-owner` | Artifact chain before code | — | Intent accepted by a human |
-| **2a. Spec** | Intent accepted | `spec-architect`; `secure-api-design` if API/auth/data/secrets; `adversarial-review` (spec pass) | `architect` authors; `verifier` reviews | New spec starts `status: draft` | Guard: new spec must be `draft`; any draft spec blocks plans and code edits | Human promotes spec to `status: approved` |
-| **2b. Plan** | Spec approved | `plan-author`; `adversarial-review` (plan pass) | `architect` authors; `verifier` reviews | Zero-Decision plan | Guard: a plan whose `parent` is not `none` needs that spec `approved`; new plan starts `draft` | Human promotes plan to `status: approved` |
-| **3. Build** | Plan approved | `tdd`; `verifier-loop` after each increment; `secure-api-design` if touching API/auth | `engineer` | TDD, branch-first, no shortcuts, no secrets | Guard: no edits to `code_prefixes` paths without an approved/in-progress plan and zero draft specs; no commits or pushes on `main`; no `git add -A`, `commit -a`, `--no-verify`. Git pre-commit: active plan + zero draft specs for staged code paths, then `make verify` | Plan checkboxes complete, tests green |
+| **1. Intent** | New feature, bug, or `@BANDS_CFG_REL@` incident | `intent-capture`; `bug-fix` for a reproducible defect | `product-owner` | Artifact chain before code | — | Intent accepted by a human (an agent records `accepted` only on explicit instruction) |
+| **2a. Spec** | Intent accepted | `spec-architect`; `secure-api-design` if API/auth/data/secrets; `adversarial-review` (spec pass) | `architect` authors; `verifier` reviews | New spec starts `status: draft` | Guard: new spec must be `draft`; any draft spec blocks plans and code edits; `check_docs_chain.py` validates approval stamps | Human approves; the human, or the agent on explicit human instruction, sets `status: approved` with `approved_by` / `approved_on` |
+| **2b. Plan** | Spec approved | `plan-author`; `adversarial-review` (plan pass) | `architect` authors; `verifier` reviews | Zero-Decision plan | Guard: a plan whose `parent` is not `none` needs that spec `approved`; new plan starts `draft`; restorative bug fix: `parent: none`; `check_docs_chain.py` validates approval stamps | Human approves; the human, or the agent on explicit human instruction, sets `status: approved` with `approved_by` / `approved_on` |
+| **3. Build** | Plan approved | `tdd`; `verifier-loop` after each increment; `secure-api-design` if touching API/auth | `engineer` | TDD, branch-first, no shortcuts, no secrets | Guard: no edits to `code_prefixes` paths without an approved/in-progress plan and zero draft specs; no commits or pushes on `main`; no `git add -A`, `commit -a`, `--no-verify`. Git pre-commit: active plan + zero draft specs for staged code paths, then `make verify` | Build checkboxes complete (the Ship box stays open), tests green |
 | **4. Test** | Every increment; before claiming done | `verifier-loop` | `verifier` (fresh context) | `make verify` exits 0 | Git pre-commit: `make verify`; git pre-push: `make eval`; CI `.github/workflows/sdlc-ci.yml` (none with `--no-ci`) | `verifier` verdict `pass` |
-| **5. Deploy** | Branch ready for PR | `pr-review`; `adversarial-review` (diff pass) | `verifier` | `@REVIEW_REL@` severities | CI `.github/workflows/sdlc-ci.yml` (none with `--no-ci`); guard blocks `gh pr merge --squash/--rebase/-s/-r` | Plan stamped `status: shipped` + `shipped: <sha>` on the branch, then PR merged with `--merge` |
+| **5. Deploy** | Branch ready for PR | `pr-review`; `adversarial-review` (diff pass) | `verifier` | `@REVIEW_REL@` severities | CI `.github/workflows/sdlc-ci.yml` (none with `--no-ci`); guard blocks `gh pr merge --squash/--rebase/-s/-r` | `pr-review` ticks the Ship box and stamps `status: shipped` + `shipped: <sha>` on the branch, then PR merged with `--merge` |
 | **6. Maintain** | Post-merge, refactor, metric anomaly | `drift-report`; `intent-capture` (incident) | `verifier`; `product-owner` (incident intent) | — | CI evals; manual `python3 @SDLC_SCRIPTS_REL@/check-control-bands.py` | Spec amendment or new intent |
 
 ---
@@ -2765,7 +2973,7 @@ cat << 'SDLC_EMBED_EOF' > "${REVIEW_REL}"
 - Minor naming or readability improvements.
 
 ## 🔁 Bounded Review Convergence
-- **Non-Blocking Advisory `Consider` (Default)**: Semantic Pass 2 `"Consider"` findings publish as advisory PR feedback unless strict blocking is opted in; deterministic Blockers/Importants remain blocking.
+- **Non-Blocking Advisory Semantic `Important` (Default)**: Semantic Pass 2 `Important` findings publish as advisory PR feedback unless strict blocking is opted in; deterministic Blockers and Importants remain blocking.
 - **Max 2 Passes & Settled Lock**: Review loops execute at most 1 full pass plus 1 diff-only re-check of applied fixes, honoring settled `CONTEST` / `DECLINE` records and halting on churn.
 SDLC_EMBED_EOF
 
@@ -2783,9 +2991,12 @@ Enforces deterministic, non-negotiable SDLC rules for both:
 
 Hard confirmation gates:
 - Design (Stage 2): new specs in `docs/specs/` require YAML front matter starting at
-  `status: draft`. Existing draft specs/plans cannot be self-promoted by agents.
+  `status: draft`. Existing draft specs/plans cannot be self-promoted by agents when
+  `block_self_promotion` is true. When `block_self_promotion` is false and
+  `require_approval_stamp` is true, promoting out of `draft` requires valid
+  `approved_by` and `approved_on` fields in the same edit.
   While any spec sits at `status: draft`, plan creation and code edits are denied until
-  human confirmation promotes the spec to `status: approved`.
+  confirmation promotes the spec to `status: approved`.
 - Plan (Stage 3): new plans in `docs/plans/` require YAML front matter starting at
   `status: draft`. Editing `code_prefixes` (including cold start with zero YAML plans,
   or via shell writes/deletes/interpreters/patches) requires zero `draft` plans and at
@@ -2794,6 +3005,8 @@ Hard confirmation gates:
   `git push --no-verify`, direct commits/pushes to `main`/`master` (including refspecs and
   chained `checkout`/`switch`), `protected_paths` mutations across write and shell tools,
   and `gh pr merge --squash`/`--rebase`.
+- Stop gate (`enable_stop_gate`): when uncommitted changes exist on normal stop, runs
+  fast docs, index, surface, and bootstrap `--check` gates within an 8 s budget.
 
 Fail-open on malformed JSON or missing optional scripts so parsing bugs never deadlock sessions.
 """
@@ -2801,13 +3014,15 @@ Fail-open on malformed JSON or missing optional scripts so parsing bugs never de
 from __future__ import annotations
 
 import argparse
+import datetime
 import fnmatch
 import json
 import re
 import shlex
 import subprocess
 import sys
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -2829,6 +3044,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "require_plan_before_code": True,
     "require_design_confirm": True,
     "block_self_promotion": True,
+    "require_approval_stamp": False,
+    "approval_stamp_since": "",
+    "enable_stop_gate": True,
     "enforce_plan_file_boundary": False,
     "legacy_max_number": 12,
     "protected_paths": [],
@@ -2850,6 +3068,9 @@ _STATUS_SHIPPED_LINE = re.compile(r"^\s*status\s*:\s*shipped\s*(?:#.*)?$", re.MU
 _STATUS_DRAFT_LINE = re.compile(r"^\s*status\s*:\s*draft\s*(?:#.*)?$", re.MULTILINE)
 _STATUS_ANY_LINE = re.compile(r"^\s*status\s*:\s*([^\s#]+)\s*(?:#.*)?$", re.MULTILINE)
 _SHIPPED_SHA = re.compile(r"[0-9a-f]{7,40}")
+_DATED_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2})-")
+_APPROVED_BY_LINE = re.compile(r"^\s*approved_by\s*:\s*\S+", re.MULTILINE)
+_APPROVED_ON_LINE = re.compile(r"^\s*approved_on\s*:\s*\S+", re.MULTILINE)
 _BASE_CANDIDATES = ("origin/main", "main")
 _FILE_MAP_SECTION = re.compile(
     r"^#{2,4}\s+(?:\d+\.\s+)?file\s+change\s+map\b[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
@@ -2977,7 +3198,7 @@ _GH_PR_MERGE_VALUE_OPTS = frozenset(
 _PY_WRITE_RE = re.compile(
     r"(?:"
     r"\bopen\s*\([^)]*(?:['\"][rwxabt+]*[wax+][rwxabt+]*['\"]|mode\s*=\s*['\"][rwxabt+]*[wax+][rwxabt+]*['\"])"
-    r"|\.(?:write_text|write_bytes|unlink|rmdir|rename|replace)\s*\("
+    r"|\.(?:write_text|write_bytes|unlink|rmdir|rename)\s*\("
     r"|\b(?:os\.(?:remove|unlink|rename|replace|open)|shutil\.(?:copy|copy2|copyfile|copytree|move|rmtree))\s*\("
     r")"
 )
@@ -2999,12 +3220,50 @@ _RUBY_WRITE_RE = re.compile(
 _DIR_DESTRUCTIVE_RE = re.compile(
     r"(?:"
     r"\bshutil\.(?:rmtree|move)\s*\("
-    r"|\.(?:rmdir|rename|replace)\s*\("
+    r"|\.(?:rmdir|rename)\s*\("
     r"|\bos\.(?:rename|replace)\s*\("
     r"|\b(?:rmSync|rmdir(?:Sync)?|rename(?:Sync)?)\s*\("
     r"|\bFileUtils\.(?:rm_r|rm_rf|mv)\b"
     r"|\bFile\.rename\b"
     r")"
+)
+_REPLACE_CALL_RE = re.compile(r"\.replace\s*\(")
+_SUDO_SHORT_VAL_OPTS = frozenset({"C", "D", "g", "h", "p", "R", "r", "t", "T", "U", "u"})
+_SUDO_LONG_VAL_OPTS = frozenset(
+    {
+        "--close-from",
+        "--chdir",
+        "--group",
+        "--host",
+        "--prompt",
+        "--chroot",
+        "--role",
+        "--type",
+        "--command-timeout",
+        "--other-user",
+        "--user",
+    }
+)
+_TIMEOUT_SHORT_VAL_OPTS = frozenset({"k", "s"})
+_TIMEOUT_LONG_VAL_OPTS = frozenset({"--kill-after", "--signal"})
+_XARGS_SHORT_VAL_OPTS = frozenset({"a", "d", "E", "I", "L", "n", "P", "s"})
+_XARGS_SHORT_OPTVAL_OPTS = frozenset({"e", "i", "l"})
+_XARGS_LONG_VAL_OPTS = frozenset(
+    {
+        "--arg-file",
+        "--delimiter",
+        "--eof",
+        "--replace",
+        "--max-lines",
+        "--max-args",
+        "--max-procs",
+        "--max-chars",
+        "--process-slot-var",
+    }
+)
+_REDIR_TOKEN_RE = re.compile(r"(?:\d*[<>]+.*|\d+>&-|\d+>&\d+)")
+_UNKNOWN_TARGET_SUFFIX = (
+    " (operands supplied by `xargs`/`find` are not statically known; pass explicit paths)"
 )
 _STRING_LITERAL_RE = re.compile(r"'((?:[^'\\\n]|\\.)*)'|\"((?:[^\"\\\n]|\\.)*)\"")
 _JS_TEMPLATE_RE = re.compile(r"`((?:[^`\\\n]|\\.)*)`")
@@ -3021,6 +3280,10 @@ class _ShellSegment:
     redirects: list[tuple[str, str]]
     input_redirects: list[str]
     opaque: bool = False
+    pipe_from_prev: bool = False
+    herestrings: list[str] = field(default_factory=list)
+    piped_literal: str | None = None
+    inherited_targets: list[tuple[str, bool, bool]] = field(default_factory=list)
 
 
 def _default_repo_root() -> Path:
@@ -3119,18 +3382,72 @@ def _current_branch(repo_root: Path) -> str | None:
     return done.stdout.strip() or None
 
 
-def _front_matter_fields(text: str) -> dict[str, str] | None:
-    if not text.startswith("---\n"):
-        return None
-    end = text.find("\n---\n", 4)
-    if end == -1:
-        return None
+def _front_matter_value(rest: str) -> str:
+    """Decode one flat YAML scalar: quoted (single or double) or plain with ` #` comments."""
+    if rest[:1] in ("'", '"'):
+        quote = rest[0]
+        out: list[str] = []
+        i = 1
+        while i < len(rest):
+            ch = rest[i]
+            if quote == '"' and ch == "\\" and i + 1 < len(rest):
+                out.append(rest[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and rest[i + 1 : i + 2] == "'":
+                    out.append("'")
+                    i += 2
+                    continue
+                tail = rest[i + 1 :].strip()
+                if not tail or tail.startswith("#"):
+                    return "".join(out)
+                return rest
+            out.append(ch)
+            i += 1
+        return rest
+    for i, ch in enumerate(rest):
+        if ch == "#" and (i == 0 or rest[i - 1] in " \t"):
+            return rest[:i].rstrip()
+    return rest
+
+
+def _split_front_matter(text: str) -> tuple[dict[str, str] | None, str]:
+    """Parse a leading flat YAML front matter block (stdlib only).
+
+    CRLF/CR/BOM-safe and quote-aware. Kept byte-identical in agent_guard.py,
+    check_docs_chain.py, generate_docs_index.py, and agent_surfaces.py
+    (tests/unit/test_front_matter_parity.py). Returns (fields, body); fields is
+    None when the text has no closed `---` block, and body is then the input text.
+    """
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm.startswith("\ufeff"):
+        norm = norm[1:]
+    lines = norm.split("\n")
+    if lines[0].rstrip() != "---":
+        return None, text
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        return None, text
     fields: dict[str, str] = {}
-    for line in text[4:end].split("\n"):
-        if ":" in line:
-            key, _, value = line.partition(":")
-            fields[key.strip()] = value.split("#")[0].strip()
-    return fields
+    for raw in lines[1:end]:
+        if not raw.strip() or raw[0] in " \t" or raw.startswith("#"):
+            continue
+        key, sep, rest = raw.partition(":")
+        key = key.strip()
+        if (
+            not sep
+            or not key
+            or not (key[0].isalpha() or key[0] == "_")
+            or not all(c.isalnum() or c in "_-" for c in key)
+        ):
+            continue
+        fields[key] = _front_matter_value(rest.strip())
+    return fields, "\n".join(lines[end + 1 :])
+
+
+def _front_matter_fields(text: str) -> dict[str, str] | None:
+    return _split_front_matter(text)[0]
 
 
 def _front_matter_status(text: str) -> str | None:
@@ -3138,6 +3455,104 @@ def _front_matter_status(text: str) -> str | None:
     if fields is None:
         return None
     return fields.get("status") or None
+
+
+def _approval_stamp_problems(
+    fields: dict[str, str], file_date: str | None, today: datetime.date
+) -> list[str]:
+    """Validate optional/required approval stamp fields (`approved_by`, `approved_on`, `approval_ref`).
+
+    Kept byte-identical in agent_guard.py and check_docs_chain.py
+    (tests/unit/test_front_matter_parity.py).
+    """
+    raw_by = fields.get("approved_by") or ""
+    raw_on = fields.get("approved_on") or ""
+    raw_ref = fields.get("approval_ref") or ""
+    approved_by = raw_by.strip()
+    approved_on = raw_on.strip()
+    approval_ref = raw_ref.strip()
+
+    problems: list[str] = []
+    has_by = bool(approved_by)
+    has_on = bool(approved_on)
+
+    if has_by != has_on:
+        problems.append("approved_by and approved_on must both be set")
+
+    if has_by:
+        denylisted_agents = {
+            "agent",
+            "ai",
+            "assistant",
+            "bot",
+            "llm",
+            "model",
+            "architect",
+            "engineer",
+            "verifier",
+            "product-owner",
+            "coordinator",
+            "claude",
+            "claude code",
+            "codex",
+            "gemini",
+            "copilot",
+            "cursor",
+            "antigravity",
+            "jetski",
+            "dsh",
+            "deepseek",
+        }
+        placeholders = {"tbd", "todo", "n/a", "none", "unknown", "-"}
+        if "\n" in approved_by or "\r" in approved_by or len(approved_by) > 100:
+            problems.append(
+                f"approved_by `{approved_by}` must name the approving human (single line of 1-100 characters)"
+            )
+        elif any(ch in approved_by for ch in "<>[]"):
+            problems.append(
+                f"approved_by `{approved_by}` must name the approving human (placeholder brackets are not allowed)"
+            )
+        else:
+            norm = approved_by.lower()
+            if norm.startswith("@"):
+                norm = norm[1:]
+            if norm in denylisted_agents:
+                problems.append(
+                    f"approved_by `{approved_by}` must name the approving human (cannot be an agent or role name)"
+                )
+            elif norm in placeholders:
+                problems.append(
+                    f"approved_by `{approved_by}` must name the approving human (placeholder value)"
+                )
+
+    if has_on:
+        parsed_on: datetime.date | None = None
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", approved_on):
+            try:
+                parsed_on = datetime.date.fromisoformat(approved_on)
+            except ValueError:
+                parsed_on = None
+        if parsed_on is None:
+            problems.append(f"approved_on `{approved_on}` must be a real YYYY-MM-DD date")
+        else:
+            if file_date:
+                try:
+                    file_dt = datetime.date.fromisoformat(file_date)
+                except ValueError:
+                    file_dt = None
+                if file_dt is not None and parsed_on < file_dt:
+                    problems.append(
+                        f"approved_on {approved_on} is earlier than the artifact date {file_date}"
+                    )
+            if parsed_on > today + datetime.timedelta(days=1):
+                problems.append(f"approved_on {approved_on} is in the future")
+
+    if approval_ref and (
+        "\n" in approval_ref or "\r" in approval_ref or len(approval_ref) > 200
+    ):
+        problems.append("approval_ref must be a single line of at most 200 characters")
+
+    return problems
 
 
 def _draft_specs(repo_root: Path) -> list[str]:
@@ -3473,6 +3888,97 @@ def _draft_promotion_block_reason(
             if match.group(1) != "draft":
                 return deny_msg
     return None
+
+
+def _approval_stamp_block_reason(
+    rel: str,
+    path_text: str,
+    content: str,
+    previous: str | None,
+    repo_root: Path,
+    cfg: dict[str, Any],
+    *,
+    is_partial_edit: bool = False,
+    edits: list[tuple[str, str]] | None = None,
+    replace_all: bool = True,
+) -> str | None:
+    if not cfg.get("require_approval_stamp", False):
+        return None
+
+    is_spec = (
+        cfg.get("require_design_confirm", True)
+        and rel.startswith("docs/specs/")
+        and rel.endswith(".md")
+        and rel != "docs/specs/README.md"
+    )
+    is_plan = (
+        cfg.get("require_plan_before_code", True)
+        and rel.startswith("docs/plans/")
+        and rel.endswith(".md")
+        and rel not in ("docs/plans/README.md", "docs/plans/00-ROADMAP.md")
+    )
+    if not is_spec and not is_plan:
+        return None
+
+    disk_text = _read_existing(path_text, repo_root)
+    if disk_text is None and not is_partial_edit:
+        disk_text = previous
+    if disk_text is None or _front_matter_status(disk_text) != "draft":
+        return None
+
+    date_match = _DATED_PREFIX.match(Path(rel).name)
+    file_date = date_match.group(1) if date_match else None
+    today = datetime.date.today()
+    base_msg = (
+        f"SDLC Policy Violation: promoting `{rel}` out of `status: draft` requires "
+        "`approved_by: <human name>` and `approved_on: YYYY-MM-DD` in the same edit, "
+        "written only after an explicit human approval instruction (AGENTS.md rule 2)."
+    )
+
+    def check_fields(fields: dict[str, str] | None) -> str | None:
+        if fields is not None and (fields.get("status") or None) == "draft":
+            return None
+        if fields is None:
+            return base_msg
+        has_by = bool((fields.get("approved_by") or "").strip())
+        has_on = bool((fields.get("approved_on") or "").strip())
+        problems = _approval_stamp_problems(fields, file_date, today)
+        if problems:
+            return f"{base_msg} {problems[0]}"
+        if not (has_by and has_on):
+            return base_msg
+        return None
+
+    if not is_partial_edit:
+        return check_fields(_front_matter_fields(content))
+
+    effective_edits = edits if edits is not None else [(previous or "", content)]
+    resulting_text, any_matched = _simulate_partial_edits(
+        disk_text, effective_edits, replace_all=replace_all
+    )
+    if any_matched:
+        return check_fields(_front_matter_fields(resulting_text))
+
+    promoting = False
+    for target, replacement in effective_edits:
+        if _STATUS_DRAFT_LINE.search(target) and not _STATUS_DRAFT_LINE.search(replacement):
+            promoting = True
+            break
+        for match in _STATUS_ANY_LINE.finditer(replacement):
+            if match.group(1).strip("'\"") != "draft":
+                promoting = True
+                break
+        if promoting:
+            break
+    if not promoting:
+        return None
+
+    if any(
+        _APPROVED_BY_LINE.search(repl) and _APPROVED_ON_LINE.search(repl)
+        for _, repl in effective_edits
+    ):
+        return None
+    return base_msg
 
 
 def _strip_heredoc_bodies(command: str) -> tuple[str, list[tuple[str, str]]]:
@@ -3823,16 +4329,27 @@ def _tokenize_shell(stripped_command: str) -> list[tuple[str, str]]:
             i = nxt
             continue
 
-        # fd-prefixed output redirections (1>, 1>>, 1>|, 1>&, 2>, 2>>, 2>|, 2>&)
-        if not in_word and ch in ("1", "2") and i + 1 < n and stripped_command[i + 1] == ">":
-            three = stripped_command[i : i + 3]
-            if three in ("1>>", "1>|", "1>&", "2>>", "2>|", "2>&"):
-                tokens.append(("op", three))
-                i += 3
+        # fd-prefixed redirections (1>, 2>>, 3>&-, 4<, etc.)
+        if not in_word and ch.isdigit():
+            k = i
+            while k < n and stripped_command[k].isdigit():
+                k += 1
+            if k < n and stripped_command[k] in (">", "<"):
+                if stripped_command[k : k + 3] in ("<<-", "<<<"):
+                    tokens.append(("word", stripped_command[i:k]))
+                    i = k
+                    continue
+                if stripped_command[k : k + 2] in ("<<", ">>", ">|", ">&", "<>"):
+                    op = stripped_command[k : k + 2]
+                    fd_op = (stripped_command[i:k] + op) if stripped_command[i:k] in ("1", "2") else op
+                    tokens.append(("op", fd_op))
+                    i = k + 2
+                    continue
+                op = stripped_command[k]
+                fd_op = (stripped_command[i:k] + op) if stripped_command[i:k] in ("1", "2") else op
+                tokens.append(("op", fd_op))
+                i = k + 1
                 continue
-            tokens.append(("op", stripped_command[i : i + 2]))
-            i += 2
-            continue
 
         three = stripped_command[i : i + 3]
         if three in ("<<-", "<<<", "&>>"):
@@ -3893,16 +4410,26 @@ def _parse_shell_segments(stripped_command: str, *, _depth: int = 0) -> list[_Sh
     argv: list[str] = []
     redirects: list[tuple[str, str]] = []
     input_redirects: list[str] = []
+    herestrings: list[str] = []
+    next_pipe_from_prev = False
 
     def emit_segment() -> None:
-        nonlocal argv, redirects, input_redirects
-        if argv or redirects or input_redirects:
+        nonlocal argv, redirects, input_redirects, herestrings, next_pipe_from_prev
+        if argv or redirects or input_redirects or herestrings:
             segments.append(
-                _ShellSegment(argv=argv, redirects=redirects, input_redirects=input_redirects)
+                _ShellSegment(
+                    argv=argv,
+                    redirects=redirects,
+                    input_redirects=input_redirects,
+                    pipe_from_prev=next_pipe_from_prev,
+                    herestrings=herestrings,
+                )
             )
             argv = []
             redirects = []
             input_redirects = []
+            herestrings = []
+        next_pipe_from_prev = False
 
     idx = 0
     total = len(tokens)
@@ -3910,10 +4437,20 @@ def _parse_shell_segments(stripped_command: str, *, _depth: int = 0) -> list[_Sh
         kind, val = tokens[idx]
         if kind == "op":
             if val in _SEGMENT_SEPARATORS:
+                if (
+                    val == "\n"
+                    and not (argv or redirects or input_redirects or herestrings)
+                    and next_pipe_from_prev
+                ):
+                    idx += 1
+                    continue
                 emit_segment()
+                next_pipe_from_prev = val in ("|", "|&")
                 idx += 1
                 continue
             if val in _HEREDOC_OPS:
+                if val == "<<<" and idx + 1 < total and tokens[idx + 1][0] == "word":
+                    herestrings.append(tokens[idx + 1][1])
                 idx += 2 if idx + 1 < total and tokens[idx + 1][0] == "word" else 1
                 continue
             if val in _OUTPUT_REDIRECT_OPS:
@@ -3994,80 +4531,392 @@ def _nested_shell_code(argv: list[str]) -> str | None:
     return None
 
 
+def _shell_reads_stdin(argv: list[str]) -> bool:
+    """Return True when `bash|sh|zsh|dash|ksh` executes shell commands from stdin."""
+    norm = _normalize_argv(argv)
+    if not norm:
+        return False
+    name = Path(norm[0]).name
+    if name not in _NESTED_SHELL_BINS:
+        return False
+    has_c = False
+    has_s = False
+    j = 1
+    n = len(norm)
+    while j < n:
+        tok = norm[j]
+        if tok == "--":
+            j += 1
+            break
+        if tok in ("--rcfile", "--init-file"):
+            j += 2
+            continue
+        if tok.startswith("--"):
+            j += 1
+            continue
+        if len(tok) > 1 and tok[0] in ("-", "+"):
+            flags = tok[1:]
+            if tok[0] == "-":
+                if "c" in flags:
+                    has_c = True
+                if "s" in flags:
+                    has_s = True
+            j += 1 + sum(1 for ch in flags if ch in ("o", "O"))
+            continue
+        break
+    if has_c:
+        return False
+    return has_s or j >= n
+
+
+def _literal_pipe_input(prev_seg: _ShellSegment) -> str | None:
+    norm_prev = _normalize_argv(prev_seg.argv)
+    if not norm_prev:
+        return None
+    cmd = Path(norm_prev[0]).name
+    if cmd == "echo":
+        j = 1
+        n = len(norm_prev)
+        while j < n:
+            tok = norm_prev[j]
+            if len(tok) > 1 and tok[0] == "-" and all(ch in "neE" for ch in tok[1:]):
+                j += 1
+                continue
+            break
+        return " ".join(norm_prev[j:])
+    if cmd == "printf":
+        return " ".join(norm_prev[1:]).replace("\\n", "\n")
+    return None
+
+
+def _find_actions(argv: list[str]) -> tuple[list[str], bool, list[list[str]]]:
+    norm = _normalize_argv(argv)
+    if not norm or Path(norm[0]).name != "find":
+        return [], False, []
+    j = 1
+    n = len(norm)
+    while j < n:
+        tok = norm[j]
+        if tok in ("-H", "-L", "-P"):
+            j += 1
+            continue
+        if tok.startswith("-O") and (len(tok) == 2 or tok[2:].isdigit()):
+            j += 1
+            continue
+        if tok == "-D":
+            j += 2
+            continue
+        if tok.startswith("-D") and len(tok) > 2:
+            j += 1
+            continue
+        break
+
+    start_points: list[str] = []
+    while j < n:
+        tok = norm[j]
+        if tok.startswith(("-", "(", "!", ",")):
+            break
+        start_points.append(tok)
+        j += 1
+    if not start_points:
+        start_points = ["."]
+
+    has_delete = False
+    exec_argvs: list[list[str]] = []
+    while j < n:
+        tok = norm[j]
+        if tok == "-delete":
+            has_delete = True
+            j += 1
+            continue
+        if tok in ("-exec", "-execdir", "-ok", "-okdir"):
+            j += 1
+            cmd_tokens: list[str] = []
+            while j < n:
+                ctok = norm[j]
+                if ctok in (";", "+"):
+                    j += 1
+                    break
+                cmd_tokens.append(ctok)
+                j += 1
+            if cmd_tokens:
+                exec_argvs.append(cmd_tokens)
+            continue
+        j += 1
+
+    return start_points, has_delete, exec_argvs
+
+
 def _expand_shell_command(
     command: str, *, _depth: int = 0
 ) -> tuple[list[_ShellSegment], list[tuple[str, str]]]:
-    """Strip heredocs, parse segments, and recursively re-parse `sh -c` / `eval` code in place.
+    """Strip heredocs, parse segments, and recursively re-parse nested/stdin shell code in place.
 
     Nesting beyond `_MAX_SHELL_NESTING` yields an opaque segment so callers fail closed.
     """
     stripped, heredocs = _strip_heredoc_bodies(command)
     segments: list[_ShellSegment] = []
     all_heredocs = list(heredocs)
-    for seg in _parse_shell_segments(stripped):
+    parsed = _parse_shell_segments(stripped)
+
+    for idx, seg in enumerate(parsed):
+        if seg.pipe_from_prev and idx > 0:
+            seg.piped_literal = _literal_pipe_input(parsed[idx - 1])
         segments.append(seg)
+
+        _unwrapped, operands_from_stdin = _unwrap_argv(seg.argv)
+        xargs_dyn: list[tuple[str, bool, bool]] = []
+        if operands_from_stdin:
+            if seg.piped_literal is not None:
+                xargs_dyn = [(w, False, False) for w in seg.piped_literal.split()]
+            else:
+                xargs_dyn = [(".", True, True)]
+
+        nested_snippets: list[tuple[str, list[tuple[str, bool, bool]]]] = []
         nested = _nested_shell_code(seg.argv)
-        if nested is None:
-            continue
-        if _depth >= _MAX_SHELL_NESTING:
-            segments.append(_opaque_segment())
-            continue
-        inner_segments, inner_heredocs = _expand_shell_command(nested, _depth=_depth + 1)
-        segments.extend(inner_segments)
-        all_heredocs.extend(inner_heredocs)
+        if nested is not None:
+            nested_snippets.append((nested, xargs_dyn))
+        if _shell_reads_stdin(seg.argv):
+            for hs in seg.herestrings:
+                nested_snippets.append((hs, []))
+            if seg.piped_literal:
+                nested_snippets.append((seg.piped_literal, []))
+
+        for snippet, dyn_targets in nested_snippets:
+            if _depth >= _MAX_SHELL_NESTING:
+                segments.append(_opaque_segment())
+                continue
+            inner_segments, inner_heredocs = _expand_shell_command(snippet, _depth=_depth + 1)
+            if dyn_targets:
+                for iseg in inner_segments:
+                    iseg.inherited_targets.extend(dyn_targets)
+            segments.extend(inner_segments)
+            all_heredocs.extend(inner_heredocs)
+
+        find_starts, _has_delete, find_execs = _find_actions(seg.argv)
+        for sub_argv in find_execs:
+            sub_nested = _nested_shell_code(sub_argv)
+            if sub_nested is None:
+                continue
+            if _depth >= _MAX_SHELL_NESTING:
+                segments.append(_opaque_segment())
+                continue
+            inner_segments, inner_heredocs = _expand_shell_command(sub_nested, _depth=_depth + 1)
+            if any("{}" in tok for tok in sub_argv):
+                dyn = [(sp, True, True) for sp in find_starts]
+                for iseg in inner_segments:
+                    iseg.inherited_targets.extend(dyn)
+            segments.extend(inner_segments)
+            all_heredocs.extend(inner_heredocs)
+
+    for hdr_line, body_text in heredocs:
+        hdr_segs = _parse_shell_segments(hdr_line)
+        if any(_shell_reads_stdin(hs.argv) for hs in hdr_segs):
+            if _depth >= _MAX_SHELL_NESTING:
+                segments.append(_opaque_segment())
+            elif body_text.strip():
+                inner_segments, inner_heredocs = _expand_shell_command(
+                    body_text, _depth=_depth + 1
+                )
+                segments.extend(inner_segments)
+                all_heredocs.extend(inner_heredocs)
+
     return segments, all_heredocs
 
 
-def _normalize_argv(argv: list[str]) -> list[str]:
-    i = 0
-    n = len(argv)
-    while i < n:
-        tok = argv[i]
+def _unwrap_argv(argv: list[str]) -> tuple[list[str], bool]:
+    cur = list(argv)
+    operands_from_stdin = False
+    while cur:
+        tok = cur[0]
         if _ENV_ASSIGN_RE.match(tok):
-            i += 1
+            cur = cur[1:]
             continue
         cmd = Path(tok).name
         if cmd == "env":
-            i += 1
-            while i < n:
-                t = argv[i]
+            j = 1
+            n = len(cur)
+            while j < n:
+                t = cur[j]
                 if t == "--":
-                    i += 1
+                    j += 1
                     break
                 if t in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"):
-                    i += 2
+                    j += 2
                     continue
                 if t.startswith("-") or _ENV_ASSIGN_RE.match(t):
-                    i += 1
+                    j += 1
                     continue
                 break
+            cur = cur[j:]
             continue
         if cmd == "command":
-            i += 1
-            while i < n and argv[i].startswith("-"):
-                if argv[i] == "--":
-                    i += 1
+            j = 1
+            n = len(cur)
+            while j < n and cur[j].startswith("-"):
+                if cur[j] == "--":
+                    j += 1
                     break
-                i += 1
+                j += 1
+            cur = cur[j:]
             continue
         if cmd == "nohup":
-            i += 1
+            cur = cur[1:]
             continue
         if cmd == "time":
-            i += 1
-            while i < n and argv[i] == "-p":
-                i += 1
+            j = 1
+            n = len(cur)
+            while j < n and cur[j] == "-p":
+                j += 1
+            cur = cur[j:]
             continue
         if cmd == "nice":
-            i += 1
-            while i < n and argv[i].startswith("-"):
-                if argv[i] in ("-n", "--adjustment"):
-                    i += 2
+            j = 1
+            n = len(cur)
+            while j < n and cur[j].startswith("-"):
+                if cur[j] in ("-n", "--adjustment"):
+                    j += 2
                     continue
-                i += 1
+                j += 1
+            cur = cur[j:]
+            continue
+        if cmd == "sudo":
+            j = 1
+            n = len(cur)
+            is_edit = False
+            is_shell = False
+            while j < n:
+                t = cur[j]
+                if t == "--":
+                    j += 1
+                    break
+                if t in _SUDO_LONG_VAL_OPTS:
+                    j += 2
+                    continue
+                if any(t.startswith(opt + "=") for opt in _SUDO_LONG_VAL_OPTS):
+                    j += 1
+                    continue
+                if t.startswith("--"):
+                    j += 1
+                    continue
+                if t.startswith("-") and len(t) > 1:
+                    consumed_next = False
+                    for idx, ch in enumerate(t[1:]):
+                        if ch == "e":
+                            is_edit = True
+                        elif ch in ("s", "i"):
+                            is_shell = True
+                        if ch in _SUDO_SHORT_VAL_OPTS:
+                            if idx == len(t) - 2:
+                                consumed_next = True
+                            break
+                    j += 2 if consumed_next else 1
+                    continue
+                break
+            rem = cur[j:]
+            if is_edit:
+                return ["sudoedit", *rem], operands_from_stdin
+            if is_shell:
+                return (
+                    ["sh", "-c", " ".join(rem)] if rem else ["sh"]
+                ), operands_from_stdin
+            cur = rem
+            continue
+        if cmd == "timeout":
+            j = 1
+            n = len(cur)
+            while j < n:
+                t = cur[j]
+                if t == "--":
+                    j += 1
+                    break
+                if t in _TIMEOUT_LONG_VAL_OPTS:
+                    j += 2
+                    continue
+                if any(t.startswith(opt + "=") for opt in _TIMEOUT_LONG_VAL_OPTS):
+                    j += 1
+                    continue
+                if t in ("--preserve-status", "--foreground", "--verbose"):
+                    j += 1
+                    continue
+                if t.startswith("--"):
+                    j += 1
+                    continue
+                if t.startswith("-") and len(t) > 1:
+                    consumed_next = False
+                    for idx, ch in enumerate(t[1:]):
+                        if ch in _TIMEOUT_SHORT_VAL_OPTS:
+                            if idx == len(t) - 2:
+                                consumed_next = True
+                            break
+                    j += 2 if consumed_next else 1
+                    continue
+                break
+            if j < n:
+                j += 1
+            cur = cur[j:]
+            continue
+        if cmd == "exec":
+            j = 1
+            n = len(cur)
+            while j < n:
+                t = cur[j]
+                if t == "--":
+                    j += 1
+                    break
+                if t == "-a":
+                    j += 2
+                    continue
+                if t.startswith("-a") and len(t) > 2:
+                    j += 1
+                    continue
+                if t.startswith("-") and len(t) > 1 and all(ch in "cl" for ch in t[1:]):
+                    j += 1
+                    continue
+                break
+            rem = cur[j:]
+            if not rem or all(_REDIR_TOKEN_RE.fullmatch(t) for t in rem):
+                return [], operands_from_stdin
+            cur = rem
+            continue
+        if cmd == "xargs":
+            operands_from_stdin = True
+            j = 1
+            n = len(cur)
+            while j < n:
+                t = cur[j]
+                if t == "--":
+                    j += 1
+                    break
+                if t in _XARGS_LONG_VAL_OPTS:
+                    j += 2
+                    continue
+                if any(t.startswith(opt + "=") for opt in _XARGS_LONG_VAL_OPTS):
+                    j += 1
+                    continue
+                if t.startswith("--"):
+                    j += 1
+                    continue
+                if t.startswith("-") and len(t) > 1:
+                    consumed_next = False
+                    for idx, ch in enumerate(t[1:]):
+                        if ch in _XARGS_SHORT_VAL_OPTS:
+                            if idx == len(t) - 2:
+                                consumed_next = True
+                            break
+                        if ch in _XARGS_SHORT_OPTVAL_OPTS:
+                            break
+                    j += 2 if consumed_next else 1
+                    continue
+                break
+            cur = cur[j:]
             continue
         break
-    return argv[i:]
+    return cur, operands_from_stdin
+
+
+def _normalize_argv(argv: list[str]) -> list[str]:
+    return _unwrap_argv(argv)[0]
 
 
 def _git_subcommand(argv: list[str]) -> tuple[str, list[str]] | None:
@@ -4333,22 +5182,83 @@ def _interpreter_family(cmd_name: str) -> str | None:
     return None
 
 
+def _has_path_replace_call(code: str) -> bool:
+    for match in _REPLACE_CALL_RE.finditer(code):
+        before = code[: match.start()]
+        if re.search(r"(?<![A-Za-z0-9_])os$", before):
+            continue
+        i = match.end()
+        n = len(code)
+        depth = 1
+        in_sq = False
+        in_dq = False
+        escaped = False
+        top_commas = 0
+        has_non_ws = False
+        matched_close = False
+        while i < n:
+            ch = code[i]
+            if escaped:
+                escaped = False
+                i += 1
+                continue
+            if in_sq:
+                if ch == "\\":
+                    escaped = True
+                elif ch == "'":
+                    in_sq = False
+                i += 1
+                continue
+            if in_dq:
+                if ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_dq = False
+                i += 1
+                continue
+            if ch == "'":
+                in_sq = True
+                has_non_ws = True
+            elif ch == '"':
+                in_dq = True
+                has_non_ws = True
+            elif ch in "([{":
+                depth += 1
+                has_non_ws = True
+            elif ch in ")]}":
+                depth -= 1
+                if depth == 0:
+                    if ch == ")":
+                        matched_close = True
+                        break
+                    return True
+            elif ch == "," and depth == 1:
+                top_commas += 1
+            elif not ch.isspace():
+                has_non_ws = True
+            i += 1
+        if not matched_close:
+            return True
+        if top_commas == 0 and has_non_ws:
+            return True
+    return False
+
+
 def _code_has_write_primitive(code: str, lang: str) -> tuple[bool, bool]:
+    path_replace = _has_path_replace_call(code)
+    is_dir_dest = bool(_DIR_DESTRUCTIVE_RE.search(code)) or path_replace
     if lang == "python":
-        has_write = bool(_PY_WRITE_RE.search(code))
-        is_dir_dest = bool(_DIR_DESTRUCTIVE_RE.search(code))
+        has_write = bool(_PY_WRITE_RE.search(code)) or path_replace
         return has_write, is_dir_dest
     if lang == "node":
         has_write = bool(_NODE_WRITE_RE.search(code))
-        is_dir_dest = bool(_DIR_DESTRUCTIVE_RE.search(code))
         return has_write, is_dir_dest
     if lang == "perl":
         has_write = bool(_PERL_WRITE_RE.search(code))
-        is_dir_dest = bool(_DIR_DESTRUCTIVE_RE.search(code)) or bool(re.search(r"\brename\b", code))
+        is_dir_dest = is_dir_dest or bool(re.search(r"\brename\b", code))
         return has_write, is_dir_dest
     if lang == "ruby":
         has_write = bool(_RUBY_WRITE_RE.search(code))
-        is_dir_dest = bool(_DIR_DESTRUCTIVE_RE.search(code))
         return has_write, is_dir_dest
     return False, False
 
@@ -4456,63 +5366,304 @@ def _parse_node_args(argv: list[str]) -> tuple[list[str], list[str]]:
     return code_snippets, extra_args
 
 
+def _xargs_replace_token(argv: list[str]) -> str | None:
+    cur = list(argv)
+    while cur:
+        tok = cur[0]
+        if _ENV_ASSIGN_RE.match(tok):
+            cur = cur[1:]
+            continue
+        cmd = Path(tok).name
+        if cmd in ("env", "command", "nohup", "time", "nice", "sudo", "timeout", "exec"):
+            if cmd == "nohup":
+                cur = cur[1:]
+                continue
+            j = 1
+            n = len(cur)
+            if cmd == "env":
+                while j < n:
+                    t = cur[j]
+                    if t == "--":
+                        j += 1
+                        break
+                    if t in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"):
+                        j += 2
+                        continue
+                    if t.startswith("-") or _ENV_ASSIGN_RE.match(t):
+                        j += 1
+                        continue
+                    break
+            elif cmd == "command":
+                while j < n and cur[j].startswith("-"):
+                    if cur[j] == "--":
+                        j += 1
+                        break
+                    j += 1
+            elif cmd == "time":
+                while j < n and cur[j] == "-p":
+                    j += 1
+            elif cmd == "nice":
+                while j < n and cur[j].startswith("-"):
+                    if cur[j] in ("-n", "--adjustment"):
+                        j += 2
+                        continue
+                    j += 1
+            elif cmd == "sudo":
+                while j < n:
+                    t = cur[j]
+                    if t == "--":
+                        j += 1
+                        break
+                    if t in _SUDO_LONG_VAL_OPTS:
+                        j += 2
+                        continue
+                    if any(t.startswith(opt + "=") for opt in _SUDO_LONG_VAL_OPTS):
+                        j += 1
+                        continue
+                    if t.startswith("--"):
+                        j += 1
+                        continue
+                    if t.startswith("-") and len(t) > 1:
+                        consumed_next = False
+                        for idx, ch in enumerate(t[1:]):
+                            if ch in _SUDO_SHORT_VAL_OPTS:
+                                if idx == len(t) - 2:
+                                    consumed_next = True
+                                break
+                        j += 2 if consumed_next else 1
+                        continue
+                    break
+            elif cmd == "timeout":
+                while j < n:
+                    t = cur[j]
+                    if t == "--":
+                        j += 1
+                        break
+                    if t in _TIMEOUT_LONG_VAL_OPTS:
+                        j += 2
+                        continue
+                    if any(t.startswith(opt + "=") for opt in _TIMEOUT_LONG_VAL_OPTS):
+                        j += 1
+                        continue
+                    if t.startswith("--"):
+                        j += 1
+                        continue
+                    if t.startswith("-") and len(t) > 1:
+                        consumed_next = False
+                        for idx, ch in enumerate(t[1:]):
+                            if ch in _TIMEOUT_SHORT_VAL_OPTS:
+                                if idx == len(t) - 2:
+                                    consumed_next = True
+                                break
+                        j += 2 if consumed_next else 1
+                        continue
+                    break
+                if j < n:
+                    j += 1
+            elif cmd == "exec":
+                while j < n:
+                    t = cur[j]
+                    if t == "--":
+                        j += 1
+                        break
+                    if t == "-a":
+                        j += 2
+                        continue
+                    if t.startswith("-"):
+                        j += 1
+                        continue
+                    break
+            cur = cur[j:]
+            continue
+        if cmd == "xargs":
+            j = 1
+            n = len(cur)
+            repl_tok: str | None = None
+            while j < n:
+                t = cur[j]
+                if t == "--":
+                    break
+                if t == "--replace":
+                    if j + 1 < n:
+                        repl_tok = cur[j + 1]
+                        j += 2
+                        continue
+                    repl_tok = "{}"
+                    j += 1
+                    continue
+                if t.startswith("--replace="):
+                    repl_tok = t.split("=", 1)[1]
+                    j += 1
+                    continue
+                if t in _XARGS_LONG_VAL_OPTS:
+                    j += 2
+                    continue
+                if any(t.startswith(opt + "=") for opt in _XARGS_LONG_VAL_OPTS):
+                    j += 1
+                    continue
+                if t.startswith("--"):
+                    j += 1
+                    continue
+                if t.startswith("-") and len(t) > 1:
+                    consumed_next = False
+                    for idx, ch in enumerate(t[1:]):
+                        if ch == "I":
+                            rest = t[2 + idx :]
+                            if rest:
+                                repl_tok = rest
+                            elif j + 1 < n:
+                                repl_tok = cur[j + 1]
+                                consumed_next = True
+                            break
+                        if ch == "i":
+                            rest = t[2 + idx :]
+                            repl_tok = rest or "{}"
+                            break
+                        if ch in _XARGS_SHORT_VAL_OPTS:
+                            if idx == len(t) - 2:
+                                consumed_next = True
+                            break
+                        if ch in _XARGS_SHORT_OPTVAL_OPTS:
+                            break
+                    j += 2 if consumed_next else 1
+                    continue
+                break
+            return repl_tok
+        break
+    return None
+
+
 def _shell_write_targets(
     segments: list[_ShellSegment],
     heredocs: list[tuple[str, str]],
     repo_root: Path,
-) -> tuple[list[tuple[str, bool]], bool]:
+) -> tuple[list[tuple[str, bool, bool]], bool]:
     merged: dict[str, bool] = {}
+    unknown_map: dict[str, bool] = {}
     has_opaque_patch = False
 
-    def add_target(raw_path: str, is_dir_destructive: bool) -> None:
+    def add_target(
+        raw_path: str,
+        is_dir_destructive: bool,
+        *,
+        is_unknown: bool = False,
+        seg_inherited: list[tuple[str, bool, bool]] | tuple[tuple[str, bool, bool], ...] = (),
+        skip_braces: bool = False,
+    ) -> None:
         cleaned = raw_path.strip().strip("'\"")
         if not cleaned or cleaned == "-" or cleaned.startswith("/dev/"):
             return
+        if skip_braces and "{}" in cleaned:
+            return
+        if "$" in cleaned and seg_inherited:
+            for inh_path, inh_dir, inh_unk in seg_inherited:
+                add_target(inh_path, is_dir_destructive or inh_dir, is_unknown=inh_unk)
+            return
         rel = _relative(cleaned, repo_root)
         merged[rel] = merged.get(rel, False) or is_dir_destructive
+        if rel not in unknown_map:
+            unknown_map[rel] = is_unknown
+        else:
+            unknown_map[rel] = unknown_map[rel] and is_unknown
 
-    def scan_inline_code(lang: str, code: str, extra_args: list[str]) -> None:
+    def scan_inline_code(
+        lang: str,
+        code: str,
+        extra_args: list[str],
+        *,
+        seg_inherited: list[tuple[str, bool, bool]] | tuple[tuple[str, bool, bool], ...] = (),
+        skip_braces: bool = False,
+    ) -> bool:
         has_write, is_dir_dest = _code_has_write_primitive(code, lang)
         if not has_write:
-            return
+            return False
         for cand in _extract_code_paths(code, lang):
-            add_target(cand, is_dir_dest)
+            add_target(cand, is_dir_dest, seg_inherited=seg_inherited, skip_braces=skip_braces)
         for arg in extra_args:
-            add_target(arg, is_dir_dest)
+            add_target(arg, is_dir_dest, seg_inherited=seg_inherited, skip_braces=skip_braces)
+        return True
 
     # Pre-parse heredoc header lines once for patch/git-apply and interpreter matching
     parsed_heredocs: list[tuple[list[_ShellSegment], str]] = []
     for hdr_line, body_text in heredocs:
         parsed_heredocs.append((_parse_shell_segments(hdr_line), body_text))
 
-    for seg in segments:
-        for _op, target in seg.redirects:
-            add_target(target, False)
+    def scan_writer_argv(
+        w_argv: list[str],
+        *,
+        input_redirects: list[str] | tuple[str, ...] = (),
+        extra_operands: list[str] | tuple[str, ...] = (),
+        unknown_fallback: bool = False,
+        find_start_points: list[str] | tuple[str, ...] = (),
+        seg_inherited: list[tuple[str, bool, bool]] | tuple[tuple[str, bool, bool], ...] = (),
+        skip_braces: bool = False,
+    ) -> bool:
+        nonlocal has_opaque_patch
+        if not w_argv:
+            return False
+        cmd_name = Path(w_argv[0]).name
 
-        norm_argv = _normalize_argv(seg.argv)
-        if not norm_argv:
-            continue
-        cmd_name = Path(norm_argv[0]).name
+        def finish_writer() -> bool:
+            if unknown_fallback:
+                add_target(".", True, is_unknown=True)
+            for sp in find_start_points:
+                add_target(sp, True, is_unknown=True)
+            return True
 
         if cmd_name == "tee":
             after_dd = False
-            for tok in norm_argv[1:]:
+            for tok in [*w_argv[1:], *extra_operands]:
                 if not after_dd and tok == "--":
                     after_dd = True
                     continue
                 if not after_dd and tok.startswith("-"):
                     continue
-                add_target(tok, False)
-            continue
+                add_target(tok, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            return finish_writer()
+
+        if cmd_name == "sudoedit":
+            j = 1
+            n = len(w_argv)
+            after_dd = False
+            while j < n:
+                tok = w_argv[j]
+                if not after_dd and tok == "--":
+                    after_dd = True
+                    j += 1
+                    continue
+                if not after_dd:
+                    if tok in _SUDO_LONG_VAL_OPTS:
+                        j += 2
+                        continue
+                    if any(tok.startswith(opt + "=") for opt in _SUDO_LONG_VAL_OPTS):
+                        j += 1
+                        continue
+                    if tok.startswith("--"):
+                        j += 1
+                        continue
+                    if tok.startswith("-") and len(tok) > 1:
+                        consumed_next = False
+                        for idx, ch in enumerate(tok[1:]):
+                            if ch in _SUDO_SHORT_VAL_OPTS:
+                                if idx == len(tok) - 2:
+                                    consumed_next = True
+                                break
+                        j += 2 if consumed_next else 1
+                        continue
+                add_target(tok, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+                j += 1
+            for tok in extra_operands:
+                add_target(tok, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            return finish_writer()
 
         if cmd_name == "sed":
             is_inplace = False
             files: list[str] = []
             j = 1
-            n = len(norm_argv)
+            n = len(w_argv)
             after_dd = False
             while j < n:
-                tok = norm_argv[j]
+                tok = w_argv[j]
                 if not after_dd and tok == "--":
                     after_dd = True
                     j += 1
@@ -4540,26 +5691,27 @@ def _shell_write_targets(
                 if tok:
                     files.append(tok)
                 j += 1
-            if is_inplace:
-                for f in files:
-                    add_target(f, False)
-            continue
+            if not is_inplace:
+                return False
+            for f in [*files, *extra_operands]:
+                add_target(f, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            return finish_writer()
 
         if cmd_name == "cp":
             target_dir: str | None = None
             pos: list[str] = []
             j = 1
-            n = len(norm_argv)
+            n = len(w_argv)
             after_dd = False
             while j < n:
-                tok = norm_argv[j]
+                tok = w_argv[j]
                 if not after_dd and tok == "--":
                     after_dd = True
                     j += 1
                     continue
                 if not after_dd:
                     if tok in ("-t", "--target-directory") and j + 1 < n:
-                        target_dir = norm_argv[j + 1]
+                        target_dir = w_argv[j + 1]
                         j += 2
                         continue
                     if tok.startswith("--target-directory="):
@@ -4574,37 +5726,48 @@ def _shell_write_targets(
                         continue
                 pos.append(tok)
                 j += 1
+            pos.extend(extra_operands)
             if target_dir is not None:
-                add_target(target_dir, False)
+                add_target(target_dir, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 for src in pos:
                     base = Path(src.rstrip("/")).name
                     if base:
-                        add_target(f"{target_dir.rstrip('/')}/{base}", False)
+                        add_target(
+                            f"{target_dir.rstrip('/')}/{base}",
+                            False,
+                            seg_inherited=seg_inherited,
+                            skip_braces=skip_braces,
+                        )
             elif len(pos) >= 2:
                 dst = pos[-1]
-                add_target(dst, False)
+                add_target(dst, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 if dst.endswith("/") or _is_dir_safe(dst, repo_root):
                     for src in pos[:-1]:
                         base = Path(src.rstrip("/")).name
                         if base:
-                            add_target(f"{dst.rstrip('/')}/{base}", False)
-            continue
+                            add_target(
+                                f"{dst.rstrip('/')}/{base}",
+                                False,
+                                seg_inherited=seg_inherited,
+                                skip_braces=skip_braces,
+                            )
+            return finish_writer()
 
         if cmd_name == "mv":
             target_dir = None
             pos = []
             j = 1
-            n = len(norm_argv)
+            n = len(w_argv)
             after_dd = False
             while j < n:
-                tok = norm_argv[j]
+                tok = w_argv[j]
                 if not after_dd and tok == "--":
                     after_dd = True
                     j += 1
                     continue
                 if not after_dd:
                     if tok in ("-t", "--target-directory") and j + 1 < n:
-                        target_dir = norm_argv[j + 1]
+                        target_dir = w_argv[j + 1]
                         j += 2
                         continue
                     if tok.startswith("--target-directory="):
@@ -4619,44 +5782,55 @@ def _shell_write_targets(
                         continue
                 pos.append(tok)
                 j += 1
+            pos.extend(extra_operands)
             if target_dir is not None:
-                add_target(target_dir, True)
+                add_target(target_dir, True, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 for src in pos:
-                    add_target(src, True)
+                    add_target(src, True, seg_inherited=seg_inherited, skip_braces=skip_braces)
                     base = Path(src.rstrip("/")).name
                     if base:
-                        add_target(f"{target_dir.rstrip('/')}/{base}", True)
+                        add_target(
+                            f"{target_dir.rstrip('/')}/{base}",
+                            True,
+                            seg_inherited=seg_inherited,
+                            skip_braces=skip_braces,
+                        )
             elif len(pos) >= 2:
                 dst = pos[-1]
                 for item in pos:
-                    add_target(item, True)
+                    add_target(item, True, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 if dst.endswith("/") or _is_dir_safe(dst, repo_root):
                     for src in pos[:-1]:
                         base = Path(src.rstrip("/")).name
                         if base:
-                            add_target(f"{dst.rstrip('/')}/{base}", True)
-            continue
+                            add_target(
+                                f"{dst.rstrip('/')}/{base}",
+                                True,
+                                seg_inherited=seg_inherited,
+                                skip_braces=skip_braces,
+                            )
+            return finish_writer()
 
         if cmd_name == "rm":
             after_dd = False
-            for tok in norm_argv[1:]:
+            for tok in [*w_argv[1:], *extra_operands]:
                 if not after_dd and tok == "--":
                     after_dd = True
                     continue
                 if not after_dd and tok.startswith("-"):
                     continue
-                add_target(tok, True)
-            continue
+                add_target(tok, True, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            return finish_writer()
 
         if cmd_name == "install":
             dir_mode = False
             target_dir = None
             pos = []
             j = 1
-            n = len(norm_argv)
+            n = len(w_argv)
             after_dd = False
             while j < n:
-                tok = norm_argv[j]
+                tok = w_argv[j]
                 if not after_dd and tok == "--":
                     after_dd = True
                     j += 1
@@ -4667,7 +5841,7 @@ def _shell_write_targets(
                         j += 1
                         continue
                     if tok in ("-t", "--target-directory") and j + 1 < n:
-                        target_dir = norm_argv[j + 1]
+                        target_dir = w_argv[j + 1]
                         j += 2
                         continue
                     if tok.startswith("--target-directory="):
@@ -4688,32 +5862,43 @@ def _shell_write_targets(
                         continue
                 pos.append(tok)
                 j += 1
+            pos.extend(extra_operands)
             if dir_mode:
                 for p in pos:
-                    add_target(p, False)
+                    add_target(p, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
             elif target_dir is not None:
-                add_target(target_dir, False)
+                add_target(target_dir, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 for src in pos:
                     base = Path(src.rstrip("/")).name
                     if base:
-                        add_target(f"{target_dir.rstrip('/')}/{base}", False)
+                        add_target(
+                            f"{target_dir.rstrip('/')}/{base}",
+                            False,
+                            seg_inherited=seg_inherited,
+                            skip_braces=skip_braces,
+                        )
             elif len(pos) >= 2:
                 dst = pos[-1]
-                add_target(dst, False)
+                add_target(dst, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 if dst.endswith("/") or _is_dir_safe(dst, repo_root):
                     for src in pos[:-1]:
                         base = Path(src.rstrip("/")).name
                         if base:
-                            add_target(f"{dst.rstrip('/')}/{base}", False)
-            continue
+                            add_target(
+                                f"{dst.rstrip('/')}/{base}",
+                                False,
+                                seg_inherited=seg_inherited,
+                                skip_braces=skip_braces,
+                            )
+            return finish_writer()
 
-        git_sub = _git_subcommand(norm_argv)
+        git_sub = _git_subcommand(w_argv)
         if git_sub is not None and git_sub[0] == "apply":
             sub_args = git_sub[1]
             if any(t in ("--check", "--stat", "--numstat", "--summary", "--dry-run") for t in sub_args):
-                continue
+                return False
             strip_level: int | None = 1
-            patch_files: list[str] = list(seg.input_redirects)
+            patch_files: list[str] = list(input_redirects)
             j = 0
             n = len(sub_args)
             after_dd = False
@@ -4740,6 +5925,7 @@ def _shell_write_targets(
                         continue
                 patch_files.append(tok)
                 j += 1
+            patch_files.extend(extra_operands)
             found_targets: list[str] = []
             for pf in patch_files:
                 ptxt = _read_existing(pf, repo_root)
@@ -4753,17 +5939,17 @@ def _shell_write_targets(
                     found_targets.extend(_extract_patch_targets(body_text, strip_level))
             if found_targets:
                 for t in found_targets:
-                    add_target(t, False)
-            else:
+                    add_target(t, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            elif not unknown_fallback and not find_start_points:
                 has_opaque_patch = True
-            continue
+            return finish_writer()
 
         if cmd_name == "patch":
-            args = norm_argv[1:]
+            args = w_argv[1:]
             if any(t in ("--dry-run", "--check") for t in args):
-                continue
+                return False
             strip_level = None
-            patch_files = list(seg.input_redirects)
+            patch_files = list(input_redirects)
             explicit_targets: list[str] = []
             pos = []
             j = 0
@@ -4816,6 +6002,7 @@ def _shell_write_targets(
                 explicit_targets.append(pos[0])
             if len(pos) >= 2:
                 patch_files.append(pos[1])
+            patch_files.extend(extra_operands)
             found_targets = list(explicit_targets)
             for pf in patch_files:
                 ptxt = _read_existing(pf, repo_root)
@@ -4829,31 +6016,127 @@ def _shell_write_targets(
                     found_targets.extend(_extract_patch_targets(body_text, strip_level))
             if found_targets:
                 for t in found_targets:
-                    add_target(t, False)
-            else:
+                    add_target(t, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            elif not unknown_fallback and not find_start_points:
                 has_opaque_patch = True
+            return finish_writer()
+
+        return False
+
+    for seg in segments:
+        for _op, target in seg.redirects:
+            add_target(target, False, seg_inherited=seg.inherited_targets)
+
+        norm_argv, operands_from_stdin = _unwrap_argv(seg.argv)
+        if not norm_argv:
             continue
+        cmd_name = Path(norm_argv[0]).name
+
+        if cmd_name == "find":
+            start_points, has_delete, exec_argvs = _find_actions(norm_argv)
+            if has_delete:
+                for sp in start_points:
+                    add_target(sp, True, is_unknown=True)
+            for sub_argv in exec_argvs:
+                sub_norm, _sub_stdin = _unwrap_argv(sub_argv)
+                if not sub_norm:
+                    continue
+                has_braces = any("{}" in tok for tok in sub_norm)
+                sp_list = start_points if has_braces else ()
+                if scan_writer_argv(
+                    sub_norm,
+                    find_start_points=sp_list,
+                    skip_braces=True,
+                ):
+                    continue
+                sub_family = _interpreter_family(Path(sub_norm[0]).name)
+                if sub_family in ("perl", "ruby"):
+                    is_inplace, code_snippets, file_args = _parse_perl_ruby_args(sub_norm)
+                    wrote = is_inplace
+                    if is_inplace:
+                        for f in file_args:
+                            add_target(f, False, skip_braces=True)
+                    for snippet in code_snippets:
+                        if scan_inline_code(sub_family, snippet, file_args, skip_braces=True):
+                            wrote = True
+                    if wrote and has_braces:
+                        for sp in start_points:
+                            add_target(sp, True, is_unknown=True)
+                elif sub_family == "python":
+                    code_snippets, extra_args = _parse_python_args(sub_norm)
+                    for snippet in code_snippets:
+                        if scan_inline_code("python", snippet, extra_args, skip_braces=True):
+                            if has_braces:
+                                for sp in start_points:
+                                    add_target(sp, True, is_unknown=True)
+                elif sub_family == "node":
+                    code_snippets, extra_args = _parse_node_args(sub_norm)
+                    for snippet in code_snippets:
+                        if scan_inline_code("node", snippet, extra_args, skip_braces=True):
+                            if has_braces:
+                                for sp in start_points:
+                                    add_target(sp, True, is_unknown=True)
+            continue
+
+        if operands_from_stdin:
+            repl_tok = _xargs_replace_token(seg.argv)
+            if seg.piped_literal is not None:
+                words = seg.piped_literal.split()
+                if repl_tok is not None:
+                    for w in words:
+                        expanded_argv = [
+                            norm_argv[0],
+                            *(tok.replace(repl_tok, w) for tok in norm_argv[1:]),
+                        ]
+                        scan_writer_argv(
+                            expanded_argv,
+                            input_redirects=seg.input_redirects,
+                            seg_inherited=seg.inherited_targets,
+                        )
+                    continue
+                if scan_writer_argv(
+                    norm_argv,
+                    input_redirects=seg.input_redirects,
+                    extra_operands=words,
+                    seg_inherited=seg.inherited_targets,
+                ):
+                    continue
+            else:
+                if scan_writer_argv(
+                    norm_argv,
+                    input_redirects=seg.input_redirects,
+                    unknown_fallback=True,
+                    seg_inherited=seg.inherited_targets,
+                ):
+                    continue
+        else:
+            if scan_writer_argv(
+                norm_argv,
+                input_redirects=seg.input_redirects,
+                seg_inherited=seg.inherited_targets,
+            ):
+                continue
 
         family = _interpreter_family(cmd_name)
         if family in ("perl", "ruby"):
             is_inplace, code_snippets, file_args = _parse_perl_ruby_args(norm_argv)
             if is_inplace:
                 for f in file_args:
-                    add_target(f, False)
+                    add_target(f, False, seg_inherited=seg.inherited_targets)
             for snippet in code_snippets:
-                scan_inline_code(family, snippet, file_args)
+                scan_inline_code(family, snippet, file_args, seg_inherited=seg.inherited_targets)
             continue
 
         if family == "python":
             code_snippets, extra_args = _parse_python_args(norm_argv)
             for snippet in code_snippets:
-                scan_inline_code("python", snippet, extra_args)
+                scan_inline_code("python", snippet, extra_args, seg_inherited=seg.inherited_targets)
             continue
 
         if family == "node":
             code_snippets, extra_args = _parse_node_args(norm_argv)
             for snippet in code_snippets:
-                scan_inline_code("node", snippet, extra_args)
+                scan_inline_code("node", snippet, extra_args, seg_inherited=seg.inherited_targets)
             continue
 
     # Scan interpreter heredocs (including piped forms like `cat << 'EOF' | python3`)
@@ -4867,18 +6150,33 @@ def _shell_write_targets(
                 extra = [t for t in na[1:] if not t.startswith("-") and t != "-"]
                 scan_inline_code(fam, body_text, extra)
 
-    return sorted(merged.items()), has_opaque_patch
+    return [(rel, merged[rel], unknown_map.get(rel, False)) for rel in sorted(merged)], has_opaque_patch
 
 
-def _run_gate_script(
-    repo_root: Path, script_rel: str, extra_args: list[str] | None = None, timeout: int = 10
-) -> tuple[int, str]:
+_STOP_GATES: tuple[tuple[str, list[str]], ...] = (
+    ("scripts/check_docs_chain.py", []),
+    ("scripts/generate_docs_index.py", ["--check"]),
+    ("scripts/agent_surfaces.py", ["check"]),
+    ("scripts/build_bootstrap.py", ["--check"]),
+)
+
+
+def _resolve_gate_script(repo_root: Path, script_rel: str) -> Path | None:
     script = (
         repo_root / ".sdlc" / script_rel if script_rel.startswith("scripts/") else repo_root / script_rel
     )
     if not script.is_file():
         script = repo_root / script_rel
     if not script.is_file():
+        return None
+    return script
+
+
+def _run_gate_script(
+    repo_root: Path, script_rel: str, extra_args: list[str] | None = None, timeout: float = 10.0
+) -> tuple[int, str]:
+    script = _resolve_gate_script(repo_root, script_rel)
+    if script is None:
         return 0, ""
     cmd = [sys.executable, str(script), *(extra_args or [])]
     try:
@@ -5017,27 +6315,36 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
     write_targets, has_opaque_patch = _shell_write_targets(segments, heredocs, repo_root)
     protected_paths = tuple(str(p) for p in (cfg.get("protected_paths") or ()))
 
+    def maybe_hint(reason: str, is_unknown: bool) -> str:
+        return reason + _UNKNOWN_TARGET_SUFFIX if is_unknown else reason
+
     # 1. protected_paths (unconditional)
-    for target_rel, is_dir_dest in write_targets:
+    for target_rel, is_dir_dest, is_unknown in write_targets:
         for prot in protected_paths:
             if _matches_path_rule(target_rel, prot, include_parent_dir_match=is_dir_dest):
                 return _deny(
-                    f"SDLC Policy Violation: shell command modifies `{target_rel}`, which matches "
-                    f"sdlc-guard.json protected_paths (`{prot}`)."
+                    maybe_hint(
+                        f"SDLC Policy Violation: shell command modifies `{target_rel}`, which matches "
+                        f"sdlc-guard.json protected_paths (`{prot}`).",
+                        is_unknown,
+                    )
                 )
 
     # 2. live_receipt_path
     if cfg.get("enable_live_receipt_gate"):
-        for target_rel, is_dir_dest in write_targets:
+        for target_rel, is_dir_dest, is_unknown in write_targets:
             if _matches_path_rule(target_rel, receipt_rel, include_parent_dir_match=is_dir_dest):
                 return _deny(
-                    f"SDLC Policy Violation: `{receipt_rel}` is minted exclusively by "
-                    "scripts/verify_live_receipt.py and may not be edited or forged via shell commands."
+                    maybe_hint(
+                        f"SDLC Policy Violation: `{receipt_rel}` is minted exclusively by "
+                        "scripts/verify_live_receipt.py and may not be edited or forged via shell commands.",
+                        is_unknown,
+                    )
                 )
 
     # 3. Draft spec/plan shell-write block
     if cfg.get("block_self_promotion", True):
-        for target_rel, is_dir_dest in write_targets:
+        for target_rel, is_dir_dest, is_unknown in write_targets:
             is_spec_target = (
                 cfg.get("require_design_confirm", True)
                 and target_rel != "docs/specs/README.md"
@@ -5054,21 +6361,24 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
             )
             if is_spec_target or is_plan_target:
                 return _deny(
-                    f"SDLC Policy Violation: cannot modify `{target_rel}` via shell commands "
-                    "(block_self_promotion enabled). Use structured Write/Edit tools for revisions "
-                    "and pause for human promotion out of `status: draft`."
+                    maybe_hint(
+                        f"SDLC Policy Violation: cannot modify `{target_rel}` via shell commands "
+                        "(block_self_promotion enabled). Use structured Write/Edit tools for revisions "
+                        "and pause for human promotion out of `status: draft`.",
+                        is_unknown,
+                    )
                 )
 
     # 4. code_prefixes
     code_prefixes = tuple(str(p) for p in (cfg.get("code_prefixes") or ()))
-    for target_rel, is_dir_dest in write_targets:
+    for target_rel, is_dir_dest, is_unknown in write_targets:
         if any(
             _matches_path_rule(target_rel, prefix, include_parent_dir_match=is_dir_dest)
             for prefix in code_prefixes
         ):
             reason = _code_edit_block_reason(target_rel, repo_root, cfg)
             if reason is not None:
-                return _deny(reason)
+                return _deny(maybe_hint(reason, is_unknown))
 
     # 5. Opaque patch / git-apply fallback
     if has_opaque_patch:
@@ -5236,6 +6546,20 @@ def check_write(
     )
     if promo_reason is not None:
         return _deny(promo_reason)
+
+    stamp_reason = _approval_stamp_block_reason(
+        rel,
+        path_text,
+        content,
+        previous,
+        repo_root,
+        cfg,
+        is_partial_edit=is_partial_edit,
+        edits=edits,
+        replace_all=replace_all,
+    )
+    if stamp_reason is not None:
+        return _deny(stamp_reason)
 
     # Hard Confirm for Design (Stage 2): new design specs must start at YAML status: draft
     if (
@@ -5505,9 +6829,63 @@ def evaluate_pre_tool_use(
     return {"decision": "allow"}
 
 
-def evaluate_stop(payload: dict[str, Any]) -> dict[str, str]:
-    _ = payload
-    return {"decision": "allow"}
+def evaluate_stop(payload: dict[str, Any], *, repo_root: Path | None = None) -> dict[str, str]:
+    start = time.monotonic()
+    is_antigravity = "terminationReason" in payload
+    if is_antigravity:
+        if payload.get("continuationActive") or payload.get("terminationReason") != "NO_TOOL_CALL":
+            return {"decision": "allow"}
+    elif payload.get("stop_hook_active"):
+        return {"decision": "allow"}
+
+    root = (repo_root or _default_repo_root()).resolve()
+    cfg = load_config(root)
+    if not cfg.get("enable_stop_gate", True):
+        return {"decision": "allow"}
+
+    try:
+        status_proc = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=normal"],
+            capture_output=True,
+            text=True,
+            cwd=root,
+            timeout=2.0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {"decision": "allow"}
+    if status_proc.returncode != 0 or not status_proc.stdout.strip():
+        return {"decision": "allow"}
+
+    failures: list[str] = []
+    for rel, args in _STOP_GATES:
+        gate_timeout = min(2.0, 8.0 - (time.monotonic() - start))
+        if gate_timeout < 0.5:
+            break
+        resolved = _resolve_gate_script(root, rel)
+        if resolved is None:
+            continue
+        code, out = _run_gate_script(root, rel, args, timeout=gate_timeout)
+        if code != 0:
+            try:
+                resolved_rel = resolved.relative_to(root).as_posix()
+            except ValueError:
+                resolved_rel = rel
+            cmd_str = " ".join(["python3", resolved_rel, *args])
+            non_empty = [ln.strip() for ln in out.splitlines() if ln.strip()]
+            tail = " | ".join(non_empty[-10:])[:300]
+            failures.append(f"- {cmd_str} (exit {code}): {tail}")
+
+    if not failures:
+        return {"decision": "allow"}
+
+    header = (
+        f"SDLC Stop gate: {len(failures)} fast check(s) fail on the current working tree. "
+        "Fix them, or tell the user which checks still fail and why, before ending the turn."
+    )
+    reason = (header + "\n" + "\n".join(failures))[:2000]
+    if is_antigravity:
+        return {"decision": "continue", "reason": reason}
+    return {"decision": "deny", "reason": reason}
 
 
 def evaluate_payload(
@@ -5515,13 +6893,13 @@ def evaluate_payload(
 ) -> dict[str, str]:
     if "toolCall" in payload or "tool_name" in payload:
         return evaluate_pre_tool_use(payload, repo_root=repo_root)
-    if "terminationReason" in payload:
-        return evaluate_stop(payload)
+    if "terminationReason" in payload or payload.get("hook_event_name") == "Stop":
+        return evaluate_stop(payload, repo_root=repo_root)
     return {"decision": "allow"}
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Dual-harness PreToolUse SDLC Safety Guard")
+    parser = argparse.ArgumentParser(description="Dual-harness PreToolUse & Stop SDLC Safety Guard")
     parser.add_argument("--repo-root", default=None, help="Override repository root (for tests)")
     args = parser.parse_args(argv)
     repo_root = Path(args.repo_root).resolve() if args.repo_root else _default_repo_root()
@@ -5589,6 +6967,10 @@ Checks:
    architecture diagram (`flowchart`, `graph`, `architecture-beta`, `block-beta`,
    or C4) and either a Mermaid `sequenceDiagram` block or explicit `N/A` in the
    Sequence Diagram section.
+8. Approval stamps (`require_approval_stamp`, `approval_stamp_since`): validates
+   `approved_by`, `approved_on`, and `approval_ref` on specs and plans; enforces
+   stamp presence from cutoff, blocks stamped drafts, and ensures plan
+   `approved_on` does not predate its parent spec approval.
 
 Exit codes: 0 clean, 1 violations found.
 """
@@ -5597,6 +6979,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import datetime
 import fnmatch
 import json
 import pathlib
@@ -5753,6 +7136,9 @@ class Artifact:
     status: str | None
     parent: str | None
     shipped: str | None
+    approved_by: str | None = None
+    approved_on: str | None = None
+    approval_ref: str | None = None
 
 
 def _load_guard_config(repo: pathlib.Path) -> dict[str, Any]:
@@ -5768,20 +7154,172 @@ def _load_guard_config(repo: pathlib.Path) -> dict[str, Any]:
         return {}
 
 
+def _front_matter_value(rest: str) -> str:
+    """Decode one flat YAML scalar: quoted (single or double) or plain with ` #` comments."""
+    if rest[:1] in ("'", '"'):
+        quote = rest[0]
+        out: list[str] = []
+        i = 1
+        while i < len(rest):
+            ch = rest[i]
+            if quote == '"' and ch == "\\" and i + 1 < len(rest):
+                out.append(rest[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and rest[i + 1 : i + 2] == "'":
+                    out.append("'")
+                    i += 2
+                    continue
+                tail = rest[i + 1 :].strip()
+                if not tail or tail.startswith("#"):
+                    return "".join(out)
+                return rest
+            out.append(ch)
+            i += 1
+        return rest
+    for i, ch in enumerate(rest):
+        if ch == "#" and (i == 0 or rest[i - 1] in " \t"):
+            return rest[:i].rstrip()
+    return rest
+
+
+def _split_front_matter(text: str) -> tuple[dict[str, str] | None, str]:
+    """Parse a leading flat YAML front matter block (stdlib only).
+
+    CRLF/CR/BOM-safe and quote-aware. Kept byte-identical in agent_guard.py,
+    check_docs_chain.py, generate_docs_index.py, and agent_surfaces.py
+    (tests/unit/test_front_matter_parity.py). Returns (fields, body); fields is
+    None when the text has no closed `---` block, and body is then the input text.
+    """
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm.startswith("\ufeff"):
+        norm = norm[1:]
+    lines = norm.split("\n")
+    if lines[0].rstrip() != "---":
+        return None, text
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        return None, text
+    fields: dict[str, str] = {}
+    for raw in lines[1:end]:
+        if not raw.strip() or raw[0] in " \t" or raw.startswith("#"):
+            continue
+        key, sep, rest = raw.partition(":")
+        key = key.strip()
+        if (
+            not sep
+            or not key
+            or not (key[0].isalpha() or key[0] == "_")
+            or not all(c.isalnum() or c in "_-" for c in key)
+        ):
+            continue
+        fields[key] = _front_matter_value(rest.strip())
+    return fields, "\n".join(lines[end + 1 :])
+
+
 def read_front_matter(path: pathlib.Path) -> dict[str, str] | None:
     """Parse leading flat YAML `---` front matter without external dependencies."""
     text = path.read_text(encoding="utf-8", errors="ignore")
-    if not text.startswith("---\n"):
-        return None
-    end = text.find("\n---\n", 4)
-    if end == -1:
-        return None
-    fields: dict[str, str] = {}
-    for line in text[4:end].split("\n"):
-        if ":" in line:
-            key, _, value = line.partition(":")
-            fields[key.strip()] = value.split("#")[0].strip()
-    return fields
+    return _split_front_matter(text)[0]
+
+
+def _approval_stamp_problems(
+    fields: dict[str, str], file_date: str | None, today: datetime.date
+) -> list[str]:
+    """Validate optional/required approval stamp fields (`approved_by`, `approved_on`, `approval_ref`).
+
+    Kept byte-identical in agent_guard.py and check_docs_chain.py
+    (tests/unit/test_front_matter_parity.py).
+    """
+    raw_by = fields.get("approved_by") or ""
+    raw_on = fields.get("approved_on") or ""
+    raw_ref = fields.get("approval_ref") or ""
+    approved_by = raw_by.strip()
+    approved_on = raw_on.strip()
+    approval_ref = raw_ref.strip()
+
+    problems: list[str] = []
+    has_by = bool(approved_by)
+    has_on = bool(approved_on)
+
+    if has_by != has_on:
+        problems.append("approved_by and approved_on must both be set")
+
+    if has_by:
+        denylisted_agents = {
+            "agent",
+            "ai",
+            "assistant",
+            "bot",
+            "llm",
+            "model",
+            "architect",
+            "engineer",
+            "verifier",
+            "product-owner",
+            "coordinator",
+            "claude",
+            "claude code",
+            "codex",
+            "gemini",
+            "copilot",
+            "cursor",
+            "antigravity",
+            "jetski",
+            "dsh",
+            "deepseek",
+        }
+        placeholders = {"tbd", "todo", "n/a", "none", "unknown", "-"}
+        if "\n" in approved_by or "\r" in approved_by or len(approved_by) > 100:
+            problems.append(
+                f"approved_by `{approved_by}` must name the approving human (single line of 1-100 characters)"
+            )
+        elif any(ch in approved_by for ch in "<>[]"):
+            problems.append(
+                f"approved_by `{approved_by}` must name the approving human (placeholder brackets are not allowed)"
+            )
+        else:
+            norm = approved_by.lower()
+            if norm.startswith("@"):
+                norm = norm[1:]
+            if norm in denylisted_agents:
+                problems.append(
+                    f"approved_by `{approved_by}` must name the approving human (cannot be an agent or role name)"
+                )
+            elif norm in placeholders:
+                problems.append(
+                    f"approved_by `{approved_by}` must name the approving human (placeholder value)"
+                )
+
+    if has_on:
+        parsed_on: datetime.date | None = None
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", approved_on):
+            try:
+                parsed_on = datetime.date.fromisoformat(approved_on)
+            except ValueError:
+                parsed_on = None
+        if parsed_on is None:
+            problems.append(f"approved_on `{approved_on}` must be a real YYYY-MM-DD date")
+        else:
+            if file_date:
+                try:
+                    file_dt = datetime.date.fromisoformat(file_date)
+                except ValueError:
+                    file_dt = None
+                if file_dt is not None and parsed_on < file_dt:
+                    problems.append(
+                        f"approved_on {approved_on} is earlier than the artifact date {file_date}"
+                    )
+            if parsed_on > today + datetime.timedelta(days=1):
+                problems.append(f"approved_on {approved_on} is in the future")
+
+    if approval_ref and (
+        "\n" in approval_ref or "\r" in approval_ref or len(approval_ref) > 200
+    ):
+        problems.append("approval_ref must be a single line of at most 200 characters")
+
+    return problems
 
 
 def read_artifacts(
@@ -5841,6 +7379,9 @@ def read_artifacts(
                     status=status or None,
                     parent=parent or None,
                     shipped=fields.get("shipped") or None,
+                    approved_by=(fields.get("approved_by") or "").strip() or None,
+                    approved_on=(fields.get("approved_on") or "").strip() or None,
+                    approval_ref=(fields.get("approval_ref") or "").strip() or None,
                 )
             )
     return artifacts
@@ -6266,6 +7807,98 @@ def check_spec_alternatives(
     return checked
 
 
+def check_approval_stamps(
+    artifacts: list[Artifact],
+    problems: list[str],
+    *,
+    require_approval_stamp: bool = False,
+    approval_stamp_since: str = "",
+) -> int:
+    """Validate R1-R4 approval stamp rules on specs and plans."""
+    today = datetime.date.today()
+    checked = 0
+    valid_spec_dates: dict[str, tuple[str, datetime.date]] = {}
+
+    for art in artifacts:
+        if art.kind not in ("spec", "plan"):
+            continue
+        has_by = bool(art.approved_by)
+        has_on = bool(art.approved_on)
+        has_ref = bool(art.approval_ref)
+        has_stamp = has_by or has_on or has_ref
+
+        if art.status == "draft":
+            if has_stamp:
+                problems.append(
+                    f"{art.rel}: draft artifact carries an approval stamp; remove it or promote the artifact"
+                )
+            continue
+
+        needs_stamp = False
+        if require_approval_stamp and not _LEGACY_NUMBERED.match(art.name):
+            if (art.kind == "spec" and art.status == "approved") or (
+                art.kind == "plan" and art.status in ("approved", "in-progress", "shipped")
+            ):
+                if not approval_stamp_since:
+                    needs_stamp = True
+                else:
+                    date_match = _DATED_PREFIX.match(art.name)
+                    if date_match and date_match.group(1) >= approval_stamp_since:
+                        needs_stamp = True
+        if needs_stamp and not (has_by and has_on):
+            problems.append(
+                f"{art.rel}: status `{art.status}` requires `approved_by:` and `approved_on:` "
+                "front matter (AGENTS.md rule 2)"
+            )
+
+        if has_stamp:
+            checked += 1
+            date_match = _DATED_PREFIX.match(art.name)
+            file_date = date_match.group(1) if date_match else None
+            stamp_fields: dict[str, str] = {}
+            if art.approved_by:
+                stamp_fields["approved_by"] = art.approved_by
+            if art.approved_on:
+                stamp_fields["approved_on"] = art.approved_on
+            if art.approval_ref:
+                stamp_fields["approval_ref"] = art.approval_ref
+            stamp_errs = _approval_stamp_problems(stamp_fields, file_date, today)
+            for err in stamp_errs:
+                problems.append(f"{art.rel}: {err}")
+            if (
+                art.kind == "spec"
+                and art.approved_on
+                and not any(e.startswith("approved_on ") for e in stamp_errs)
+                and re.fullmatch(r"\d{4}-\d{2}-\d{2}", art.approved_on)
+            ):
+                spec_dt: datetime.date | None = None
+                try:
+                    spec_dt = datetime.date.fromisoformat(art.approved_on)
+                except ValueError:
+                    spec_dt = None
+                if spec_dt is not None:
+                    valid_spec_dates[art.rel] = (art.approved_on, spec_dt)
+
+    for art in artifacts:
+        if art.kind != "plan" or art.status == "draft" or art.parent in (None, "none"):
+            continue
+        if not art.approved_on or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", art.approved_on):
+            continue
+        try:
+            plan_dt = datetime.date.fromisoformat(art.approved_on)
+        except ValueError:
+            continue
+        parent_info = valid_spec_dates.get(str(art.parent))
+        if parent_info is not None:
+            spec_on_str, spec_dt = parent_info
+            if plan_dt < spec_dt:
+                problems.append(
+                    f"{art.rel}: approved_on {art.approved_on} is earlier than parent spec approval {spec_on_str}"
+                )
+
+    return checked
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify SDLC docs chain integrity.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
@@ -6314,7 +7947,24 @@ def main(argv: list[str] | None = None) -> int:
     code_prefixes = tuple(str(p) for p in (guard_cfg.get("code_prefixes") or DEFAULT_CODE_PREFIXES))
     protected_paths = tuple(str(p) for p in (guard_cfg.get("protected_paths") or ()))
     enforce_plan_file_boundary = bool(guard_cfg.get("enforce_plan_file_boundary", False))
+    require_approval_stamp = bool(guard_cfg.get("require_approval_stamp", False))
+    guard_cfg_rel = ".sdlc/guard.json" if (repo / ".sdlc" / "guard.json").is_file() else "sdlc-guard.json"
+    since_raw = guard_cfg.get("approval_stamp_since", "")
+    approval_stamp_since = ""
     problems: list[str] = []
+    if since_raw not in (None, ""):
+        since_candidate = since_raw if isinstance(since_raw, str) else ""
+        since_valid = False
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since_candidate):
+            try:
+                datetime.date.fromisoformat(since_candidate)
+                since_valid = True
+            except ValueError:
+                since_valid = False
+        if since_valid:
+            approval_stamp_since = since_candidate
+        else:
+            problems.append(f"{guard_cfg_rel}: approval_stamp_since must be YYYY-MM-DD or empty")
 
     artifacts = read_artifacts(docs, repo, problems, legacy_max_number=legacy_max_number)
     rules = check_slug_consistency(artifacts, repo, problems)
@@ -6336,6 +7986,12 @@ def main(argv: list[str] | None = None) -> int:
         problems,
         require_spec_alternatives=require_spec_alternatives,
         spec_alternatives_since=spec_alternatives_since,
+    )
+    stamps = check_approval_stamps(
+        artifacts,
+        problems,
+        require_approval_stamp=require_approval_stamp,
+        approval_stamp_since=approval_stamp_since,
     )
     code_checked = 0
     if args.require_plan_for_code:
@@ -6361,7 +8017,7 @@ def main(argv: list[str] | None = None) -> int:
         f"docs-chain: {len(artifacts)} YAML artifacts, {citations} citations, "
         f"{commits} shipped commits, {boxes} shipped plans, {mapped} feature-map checks, "
         f"{spec_diagrams} spec diagram check(s), {spec_alternatives} spec alternatives check(s), "
-        f"{rules} cross-artifact rules{extra}, all consistent"
+        f"{stamps} approval stamps, {rules} cross-artifact rules{extra}, all consistent"
     )
     return 0
 
@@ -6402,19 +8058,73 @@ ORDER = {"intent": 0, "spec": 1, "plan": 2, "report": 3}
 _SKIP_FILES = frozenset({"README.md", "00-ROADMAP.md"})
 
 
+def _front_matter_value(rest: str) -> str:
+    """Decode one flat YAML scalar: quoted (single or double) or plain with ` #` comments."""
+    if rest[:1] in ("'", '"'):
+        quote = rest[0]
+        out: list[str] = []
+        i = 1
+        while i < len(rest):
+            ch = rest[i]
+            if quote == '"' and ch == "\\" and i + 1 < len(rest):
+                out.append(rest[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and rest[i + 1 : i + 2] == "'":
+                    out.append("'")
+                    i += 2
+                    continue
+                tail = rest[i + 1 :].strip()
+                if not tail or tail.startswith("#"):
+                    return "".join(out)
+                return rest
+            out.append(ch)
+            i += 1
+        return rest
+    for i, ch in enumerate(rest):
+        if ch == "#" and (i == 0 or rest[i - 1] in " \t"):
+            return rest[:i].rstrip()
+    return rest
+
+
+def _split_front_matter(text: str) -> tuple[dict[str, str] | None, str]:
+    """Parse a leading flat YAML front matter block (stdlib only).
+
+    CRLF/CR/BOM-safe and quote-aware. Kept byte-identical in agent_guard.py,
+    check_docs_chain.py, generate_docs_index.py, and agent_surfaces.py
+    (tests/unit/test_front_matter_parity.py). Returns (fields, body); fields is
+    None when the text has no closed `---` block, and body is then the input text.
+    """
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm.startswith("\ufeff"):
+        norm = norm[1:]
+    lines = norm.split("\n")
+    if lines[0].rstrip() != "---":
+        return None, text
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        return None, text
+    fields: dict[str, str] = {}
+    for raw in lines[1:end]:
+        if not raw.strip() or raw[0] in " \t" or raw.startswith("#"):
+            continue
+        key, sep, rest = raw.partition(":")
+        key = key.strip()
+        if (
+            not sep
+            or not key
+            or not (key[0].isalpha() or key[0] == "_")
+            or not all(c.isalnum() or c in "_-" for c in key)
+        ):
+            continue
+        fields[key] = _front_matter_value(rest.strip())
+    return fields, "\n".join(lines[end + 1 :])
+
+
 def front_matter(path: pathlib.Path) -> dict[str, str]:
     text = path.read_text(encoding="utf-8", errors="ignore")
-    if not text.startswith("---\n"):
-        return {}
-    end = text.find("\n---\n", 4)
-    if end == -1:
-        return {}
-    out: dict[str, str] = {}
-    for line in text[4:end].split("\n"):
-        if ":" in line:
-            key, _, val = line.partition(":")
-            out[key.strip()] = val.split("#")[0].strip()
-    return out
+    return _split_front_matter(text)[0] or {}
 
 
 def collect(docs: pathlib.Path) -> dict[str, list[tuple[pathlib.Path, dict[str, str]]]]:
@@ -6832,10 +8542,14 @@ Adapters (never hand-edit; regenerate with `sync`):
   .github/agents/<name>.agent.md         (GitHub Copilot, when present or --tools copilot)
 
 Usage:
-  python3 agent_surfaces.py sync  [--root DIR] [--tools codex,copilot]
+  python3 agent_surfaces.py sync  [--root DIR] [--tools codex,copilot] [--copy]
   python3 agent_surfaces.py check [--root DIR]
 
-`check` is read-only and exits 1 with one line per violation.
+`sync` uses relative symlinks by default and falls back to copying with
+`.agent-surfaces-copy` when symlinks are unavailable (or always with `--copy`).
+`check` is read-only and exits 1 with one line per violation (rules 1-11:
+legacy surfaces, symlinks/copies, skills, agents, adapters, wiring, trigger matrix,
+legacy tokens, relative links, skill/subagent cross-references, budgets/sections).
 """
 
 from __future__ import annotations
@@ -6845,11 +8559,13 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
 GENERATED_TOML = "# GENERATED by agent_surfaces.py - do not edit"
 GENERATED_MD = "<!-- GENERATED by agent_surfaces.py - do not edit -->"
+COPY_MARKER = ".agent-surfaces-copy"
 
 SYMLINKS = (
     (".claude/skills", "../.agents/skills"),
@@ -6908,6 +8624,48 @@ COPILOT_TOOL_MAP = {
 MATRIX_HEADING = "## SDLC Trigger Matrix"
 _BACKTICK = re.compile(r"`([^`]+)`")
 _GUARD_PATH = re.compile(r"([^\s\"']*agent_guard\.py)")
+_INLINE_CODE = re.compile(r"```.*?```|``.*?``|`[^`]*`")
+_MD_LINK = re.compile(r'\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
+_SKILL_REF = re.compile(r"`([a-z0-9][a-z0-9-]*)` skill\b")
+_AGENT_REF = re.compile(r"`([a-z0-9][a-z0-9-]*)` subagent\b")
+_SLASH_SKILL = re.compile(r"`/([a-z0-9][a-z0-9-]*)`")
+
+SKILL_WORD_CAP = 600
+SKILL_SUPPORT_WORD_CAP = 1200
+AGENT_WORD_CAP = 600
+DESCRIPTION_CHAR_CAP = 1024
+CATALOG_SKILLS = frozenset(
+    {
+        "adversarial-review",
+        "bug-fix",
+        "drift-report",
+        "intent-capture",
+        "plan-author",
+        "pr-review",
+        "secure-api-design",
+        "spec-architect",
+        "tdd",
+        "verifier-loop",
+    }
+)
+CATALOG_AGENTS = frozenset({"product-owner", "architect", "engineer", "verifier"})
+REQUIRED_SKILL_SECTIONS = ("## Do NOT use when", "## Output checklist")
+
+COMPANION_SKILLS = frozenset(
+    {
+        "brainstorming",
+        "writing-plans",
+        "test-driven-development",
+        "subagent-driven-development",
+        "executing-plans",
+        "systematic-debugging",
+        "using-git-worktrees",
+        "verification-before-completion",
+        "requesting-code-review",
+        "receiving-code-review",
+        "finishing-a-development-branch",
+    }
+)
 
 
 # ---------------------------------------------------------------------------
@@ -6922,25 +8680,76 @@ def _resolve_default_root(script_file: str | pathlib.Path) -> pathlib.Path:
     return script_dir.parent
 
 
+def _front_matter_value(rest: str) -> str:
+    """Decode one flat YAML scalar: quoted (single or double) or plain with ` #` comments."""
+    if rest[:1] in ("'", '"'):
+        quote = rest[0]
+        out: list[str] = []
+        i = 1
+        while i < len(rest):
+            ch = rest[i]
+            if quote == '"' and ch == "\\" and i + 1 < len(rest):
+                out.append(rest[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and rest[i + 1 : i + 2] == "'":
+                    out.append("'")
+                    i += 2
+                    continue
+                tail = rest[i + 1 :].strip()
+                if not tail or tail.startswith("#"):
+                    return "".join(out)
+                return rest
+            out.append(ch)
+            i += 1
+        return rest
+    for i, ch in enumerate(rest):
+        if ch == "#" and (i == 0 or rest[i - 1] in " \t"):
+            return rest[:i].rstrip()
+    return rest
+
+
+def _split_front_matter(text: str) -> tuple[dict[str, str] | None, str]:
+    """Parse a leading flat YAML front matter block (stdlib only).
+
+    CRLF/CR/BOM-safe and quote-aware. Kept byte-identical in agent_guard.py,
+    check_docs_chain.py, generate_docs_index.py, and agent_surfaces.py
+    (tests/unit/test_front_matter_parity.py). Returns (fields, body); fields is
+    None when the text has no closed `---` block, and body is then the input text.
+    """
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm.startswith("\ufeff"):
+        norm = norm[1:]
+    lines = norm.split("\n")
+    if lines[0].rstrip() != "---":
+        return None, text
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        return None, text
+    fields: dict[str, str] = {}
+    for raw in lines[1:end]:
+        if not raw.strip() or raw[0] in " \t" or raw.startswith("#"):
+            continue
+        key, sep, rest = raw.partition(":")
+        key = key.strip()
+        if (
+            not sep
+            or not key
+            or not (key[0].isalpha() or key[0] == "_")
+            or not all(c.isalnum() or c in "_-" for c in key)
+        ):
+            continue
+        fields[key] = _front_matter_value(rest.strip())
+    return fields, "\n".join(lines[end + 1 :])
+
+
 def parse_front_matter(text: str) -> tuple[dict[str, str] | None, str]:
     """Return (fields, body). fields is None when no front matter block exists."""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
+    fields, body = _split_front_matter(text)
+    if fields is None:
         return None, text
-    for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
-            fields: dict[str, str] = {}
-            for raw in lines[1:idx]:
-                if ":" not in raw or raw.startswith((" ", "\t")):
-                    continue
-                key, value = raw.split(":", 1)
-                value = value.strip()
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                    value = value[1:-1]
-                fields[key.strip()] = value
-            body = "\n".join(lines[idx + 1 :]).strip("\n")
-            return fields, body
-    return None, text
+    return fields, body.strip("\n")
 
 
 def _read(path: pathlib.Path) -> str | None:
@@ -7051,27 +8860,110 @@ def _adapter_files(directory: pathlib.Path, suffix: str) -> list[pathlib.Path]:
 # ---------------------------------------------------------------------------
 
 
-def sync(root: pathlib.Path, tools: tuple[str, ...] | list[str] = ()) -> list[str]:
-    """Regenerate symlinks and adapters. Returns action lines; lines starting with ERROR failed."""
+def _is_placeholder(path: pathlib.Path, target: str) -> bool:
+    if path.is_symlink() or not path.is_file():
+        return False
+    text = _read(path)
+    return text is not None and text.strip() == target
+
+
+def _tree_files(root_dir: pathlib.Path, exclude_name: str | None = None) -> dict[str, bytes]:
+    if not root_dir.is_dir():
+        return {}
+    files: dict[str, bytes] = {}
+    for path in sorted(root_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        rel_path = path.relative_to(root_dir).as_posix()
+        if exclude_name is not None and rel_path == exclude_name:
+            continue
+        files[rel_path] = path.read_bytes()
+    return files
+
+
+def _mark_copy_ignored(root: pathlib.Path, rel: str) -> None:
+    if not (root / ".git").exists():
+        return
+    subprocess.run(
+        ["git", "update-index", "--skip-worktree", "--", rel],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    res = subprocess.run(
+        ["git", "rev-parse", "--git-path", "info/exclude"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode == 0 and res.stdout.strip():
+        raw_path = pathlib.Path(res.stdout.strip())
+        exclude = raw_path if raw_path.is_absolute() else (root / raw_path)
+    elif (root / ".git").is_dir():
+        exclude = root / ".git" / "info" / "exclude"
+    else:
+        return
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    existing = _read(exclude) or ""
+    entry = f"/{rel}/"
+    if entry not in [line.strip() for line in existing.splitlines()]:
+        prefix = "" if (not existing or existing.endswith("\n")) else "\n"
+        exclude.write_text(existing + prefix + entry + "\n", encoding="utf-8")
+
+
+def _try_symlink(link: pathlib.Path, target: str) -> bool:
+    try:
+        link.symlink_to(target)
+        return True
+    except (OSError, NotImplementedError):
+        return False
+
+
+def sync(
+    root: pathlib.Path,
+    tools: tuple[str, ...] | list[str] = (),
+    force_copy: bool = False,
+) -> list[str]:
+    """Regenerate symlinks (or copies) and adapters. Lines starting with ERROR failed."""
     root = root.resolve()
     actions: list[str] = []
 
     for rel, target in SYMLINKS:
         link = root / rel
+        source_rel = target.removeprefix("../")
+        source = root / source_rel
         if link.is_symlink():
-            if os.readlink(link) == target:
+            if not force_copy and os.readlink(link) == target:
                 actions.append(f"ok      {rel} -> {target}")
                 continue
             link.unlink()
+        elif _is_placeholder(link, target):
+            link.unlink()
+        elif link.is_dir() and (link / COPY_MARKER).is_file():
+            shutil.rmtree(link)
         elif link.exists():
             actions.append(
                 f"ERROR   {rel} is a physical path; move its contents into "
-                f"{target.removeprefix('../')} and delete it, then re-run sync"
+                f"{source_rel} and delete it, then re-run sync"
             )
             continue
+
         link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(target)
-        actions.append(f"linked  {rel} -> {target}")
+        if not force_copy and _try_symlink(link, target):
+            actions.append(f"linked  {rel} -> {target}")
+            continue
+        if not source.is_dir():
+            actions.append(f"ERROR   {source_rel} is missing; cannot copy to {rel}")
+            continue
+        shutil.copytree(source, link, symlinks=False)
+        (link / COPY_MARKER).write_text(
+            f"GENERATED by agent_surfaces.py sync --copy; do not edit or commit. Source: {target}\n",
+            encoding="utf-8",
+        )
+        _mark_copy_ignored(root, rel)
+        reason = "(forced)" if force_copy else "(symlinks unavailable)"
+        actions.append(f"copied  {rel} <- {source_rel} {reason}")
 
     for tool, rel_dir, suffix, renderer, marker in ADAPTERS:
         directory = root / rel_dir
@@ -7121,13 +9013,34 @@ def _check_legacy_paths(root: pathlib.Path) -> list[str]:
     ]
 
 
-def _check_symlinks(root: pathlib.Path, in_git: bool) -> list[str]:
+def _check_symlinks(
+    root: pathlib.Path, in_git: bool, notes: list[str] | None = None
+) -> list[str]:
     out: list[str] = []
     for rel, target in SYMLINKS:
         link = root / rel
         if not link.is_symlink():
-            state = "is a physical path" if link.exists() else "is missing"
-            out.append(f"rule 2: `{rel}` {state}; expected symlink -> {target} (run sync)")
+            if _is_placeholder(link, target):
+                out.append(
+                    f"rule 2: `{rel}` is a symlink placeholder file (core.symlinks=false); "
+                    "run agent_surfaces.py sync"
+                )
+            elif link.is_dir() and (link / COPY_MARKER).is_file():
+                source_rel = target.removeprefix("../")
+                source = root / source_rel
+                if source.is_dir() and _tree_files(link, exclude_name=COPY_MARKER) == _tree_files(
+                    source
+                ):
+                    if notes is not None:
+                        notes.append(f"rule 2: `{rel}` is a local copy; never commit it")
+                else:
+                    out.append(
+                        f"rule 2: `{rel}` copy drifted from {source_rel}; "
+                        "run agent_surfaces.py sync --copy"
+                    )
+            else:
+                state = "is a physical path" if link.exists() else "is missing"
+                out.append(f"rule 2: `{rel}` {state}; expected symlink -> {target} (run sync)")
             continue
         if os.readlink(link) != target:
             out.append(f"rule 2: `{rel}` points to {os.readlink(link)}; expected {target}")
@@ -7387,13 +9300,195 @@ def _check_tokens(root: pathlib.Path) -> list[str]:
     return out
 
 
+def _iter_markdown_surfaces(root: pathlib.Path) -> list[pathlib.Path]:
+    files: list[pathlib.Path] = []
+    for rel in ("AGENTS.md", "CLAUDE.md", "DSH.md"):
+        candidate = root / rel
+        if candidate.is_file():
+            files.append(candidate)
+    for sub in ("skills", "agents"):
+        base = root / ".agents" / sub
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*.md")):
+            if not path.is_file():
+                continue
+            if any(part.startswith(".") for part in path.relative_to(base).parts):
+                continue
+            files.append(path)
+    return files
+
+
+def _non_fenced_lines(text: str) -> list[tuple[int, str]]:
+    lines: list[tuple[int, str]] = []
+    in_fence = False
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        stripped = line.lstrip()
+        if stripped.startswith("```") and (in_fence or "```" not in stripped[3:]):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        lines.append((lineno, line))
+    return lines
+
+
+def _check_links(root: pathlib.Path) -> list[str]:
+    out: list[str] = []
+    for path in _iter_markdown_surfaces(root):
+        text = _read(path)
+        if text is None:
+            continue
+        rel = path.relative_to(root).as_posix()
+        for lineno, line in _non_fenced_lines(text):
+            prose = _INLINE_CODE.sub("", line)
+            for match in _MD_LINK.finditer(prose):
+                target = match.group(1)
+                if target.startswith(("http://", "https://", "mailto:", "#")):
+                    continue
+                target_path = target.split("#", 1)[0]
+                try:
+                    exists = (path.parent / target_path).exists()
+                except OSError:
+                    exists = False
+                if not exists:
+                    out.append(f"rule 9: {rel}:{lineno}: broken link `{target}`")
+    return out
+
+
+def _check_cross_references(root: pathlib.Path) -> list[str]:
+    disk_skills = set(list_skills(root))
+    valid_skills = disk_skills | COMPANION_SKILLS
+    valid_agents = set(load_agents(root))
+    out: list[str] = []
+    for path in _iter_markdown_surfaces(root):
+        text = _read(path)
+        if text is None:
+            continue
+        rel = path.relative_to(root).as_posix()
+        for lineno, line in _non_fenced_lines(text):
+            for match in _SKILL_REF.finditer(line):
+                name = match.group(1)
+                if name not in valid_skills:
+                    out.append(f"rule 10: {rel}:{lineno}: unknown skill `{name}`")
+            for match in _AGENT_REF.finditer(line):
+                name = match.group(1)
+                if name not in valid_agents:
+                    out.append(f"rule 10: {rel}:{lineno}: unknown subagent `{name}`")
+            if rel == "AGENTS.md":
+                for match in _SLASH_SKILL.finditer(line):
+                    name = match.group(1)
+                    if name not in disk_skills:
+                        out.append(f"rule 10: {rel}:{lineno}: unknown skill `{name}`")
+    return out
+
+
+def _check_skill_sections(body: str, skill_name: str) -> list[str]:
+    found: set[str] = set()
+    has_bullet: set[str] = set()
+    current: str | None = None
+    for _lineno, line in _non_fenced_lines(body):
+        stripped = line.strip()
+        if stripped in REQUIRED_SKILL_SECTIONS:
+            current = stripped
+            found.add(current)
+        elif stripped.startswith("## "):
+            current = None
+        elif current is not None and line.lstrip().startswith("- "):
+            has_bullet.add(current)
+    problems: list[str] = []
+    for heading in REQUIRED_SKILL_SECTIONS:
+        if heading not in found:
+            problems.append(f"rule 11: skill `{skill_name}` is missing the `{heading}` section")
+        elif heading not in has_bullet:
+            problems.append(
+                f"rule 11: skill `{skill_name}` `{heading}` section needs at least one `- ` item"
+            )
+    return problems
+
+
+def _check_budgets_and_sections(root: pathlib.Path, notes: list[str] | None) -> list[str]:
+    out: list[str] = []
+
+    def _emit(is_catalog: bool, msg: str) -> None:
+        if is_catalog:
+            out.append(msg)
+        elif notes is not None:
+            notes.append(msg)
+
+    for name in list_skills(root):
+        is_catalog = name in CATALOG_SKILLS
+        skill_dir = root / ".agents" / "skills" / name
+        skill_md = skill_dir / "SKILL.md"
+        text = _read(skill_md)
+        if text is not None:
+            words = len(text.split())
+            if words > SKILL_WORD_CAP:
+                _emit(
+                    is_catalog,
+                    f"rule 11: skill `{name}` has {words} words (cap {SKILL_WORD_CAP})",
+                )
+            fields, body = parse_front_matter(text)
+            if fields is not None:
+                desc = fields.get("description", "")
+                if len(desc) > DESCRIPTION_CHAR_CAP:
+                    _emit(
+                        is_catalog,
+                        f"rule 11: skill `{name}` description has {len(desc)} characters "
+                        f"(cap {DESCRIPTION_CHAR_CAP})",
+                    )
+                section_source = body
+            else:
+                section_source = text
+            for problem in _check_skill_sections(section_source, name):
+                _emit(is_catalog, problem)
+
+        for support in sorted(skill_dir.rglob("*.md")):
+            if not support.is_file() or support == skill_md:
+                continue
+            if any(part.startswith(".") for part in support.relative_to(skill_dir).parts):
+                continue
+            s_text = _read(support)
+            if s_text is None:
+                continue
+            s_words = len(s_text.split())
+            if s_words > SKILL_SUPPORT_WORD_CAP:
+                rel = support.relative_to(root).as_posix()
+                _emit(
+                    is_catalog,
+                    f"rule 11: {rel} has {s_words} words (cap {SKILL_SUPPORT_WORD_CAP})",
+                )
+
+    for stem, (fields, _) in load_agents(root).items():
+        is_catalog = stem in CATALOG_AGENTS
+        agent_md = root / ".agents" / "agents" / f"{stem}.md"
+        text = _read(agent_md)
+        if text is None:
+            continue
+        words = len(text.split())
+        if words > AGENT_WORD_CAP:
+            _emit(
+                is_catalog,
+                f"rule 11: subagent `{stem}` has {words} words (cap {AGENT_WORD_CAP})",
+            )
+        if fields is not None:
+            desc = fields.get("description", "")
+            if len(desc) > DESCRIPTION_CHAR_CAP:
+                _emit(
+                    is_catalog,
+                    f"rule 11: subagent `{stem}` description has {len(desc)} characters "
+                    f"(cap {DESCRIPTION_CHAR_CAP})",
+                )
+    return out
+
+
 def check(root: pathlib.Path, notes: list[str] | None = None) -> list[str]:
     """Return violation lines (empty when consistent). Never writes."""
     root = root.resolve()
     in_git = _git_root(root)
     violations: list[str] = []
     violations += _check_legacy_paths(root)
-    violations += _check_symlinks(root, in_git)
+    violations += _check_symlinks(root, in_git, notes)
     violations += _check_skills(root)
     violations += _check_agents(root)
     violations += _check_adapters(root)
@@ -7403,6 +9498,9 @@ def check(root: pathlib.Path, notes: list[str] | None = None) -> list[str]:
         violations += _check_tokens(root)
     elif notes is not None:
         notes.append("rule 8: not run (not inside a git work tree)")
+    violations += _check_links(root)
+    violations += _check_cross_references(root)
+    violations += _check_budgets_and_sections(root, notes)
     return violations
 
 
@@ -7414,21 +9512,32 @@ def check(root: pathlib.Path, notes: list[str] | None = None) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("sync", "check"):
-        p = sub.add_parser(name)
-        p.add_argument("--root", default=None, help="Repository root (default: auto)")
-        if name == "sync":
-            p.add_argument(
-                "--tools",
-                default="",
-                help="Comma-separated adapters to create even if absent: codex,copilot",
-            )
+    sync_p = sub.add_parser(
+        "sync",
+        help="Regenerate symlinks (or copies with --copy) and adapters",
+    )
+    sync_p.add_argument("--root", default=None, help="Repository root (default: auto)")
+    sync_p.add_argument(
+        "--tools",
+        default="",
+        help="Comma-separated adapters to create even if absent: codex,copilot",
+    )
+    sync_p.add_argument(
+        "--copy",
+        action="store_true",
+        help="Copy .claude/{skills,agents} instead of symlinking (fallback when symlinks are unavailable)",
+    )
+    check_p = sub.add_parser(
+        "check",
+        help="Run read-only consistency checks (rules 1-11; rules 9-11 check links, refs, budgets)",
+    )
+    check_p.add_argument("--root", default=None, help="Repository root (default: auto)")
     args = parser.parse_args(argv)
     root = pathlib.Path(args.root).resolve() if args.root else _resolve_default_root(__file__)
 
     if args.command == "sync":
         tools = tuple(t.strip() for t in args.tools.split(",") if t.strip())
-        actions = sync(root, tools)
+        actions = sync(root, tools, force_copy=args.copy)
         for line in actions:
             print(line)
         return 1 if any(line.startswith("ERROR") for line in actions) else 0
@@ -8489,6 +10598,10 @@ cat << EOF > "${GUARD_CFG_REL}"
   ],
   "require_plan_before_code": true,
   "require_design_confirm": true,
+  "block_self_promotion": true,
+  "require_approval_stamp": true,
+  "approval_stamp_since": "",
+  "enable_stop_gate": true,
   "enforce_plan_file_boundary": false,
   "require_spec_mermaid": true,
   "spec_mermaid_since": "",
@@ -10656,6 +12769,7 @@ if has_prev_manifest:
 CATALOG_SKILLS = {
     "intent-capture", "spec-architect", "plan-author", "adversarial-review",
     "secure-api-design", "tdd", "verifier-loop", "pr-review", "drift-report",
+    "bug-fix",
 }
 LEGACY_RULE_FILES = [
     "GEMINI.md", "CODEX.md", ".cursorrules", ".cursor/rules/sdlc.mdc",
@@ -11308,16 +13422,27 @@ if not summary_only:
                 mutated = True
                 if rel in (".sdlc/guard.json", "sdlc-guard.json"):
                     legacy_max = _detect_legacy_max_number()
-                    if legacy_max is not None:
-                        try:
-                            guard_obj = json.loads(dst_path.read_text(encoding="utf-8"))
-                            if isinstance(guard_obj, dict) and guard_obj.get("legacy_max_number", -1) < legacy_max:
+                    try:
+                        guard_obj = json.loads(dst_path.read_text(encoding="utf-8"))
+                        if isinstance(guard_obj, dict):
+                            guard_changed = False
+                            if legacy_max is not None and guard_obj.get("legacy_max_number", -1) < legacy_max:
                                 guard_obj["legacy_max_number"] = legacy_max
+                                guard_changed = True
+                            if (
+                                guard_obj.get("require_approval_stamp") is True
+                                and guard_obj.get("approval_stamp_since") == ""
+                            ):
+                                guard_obj["approval_stamp_since"] = (
+                                    dt.date.today() + dt.timedelta(days=1)
+                                ).isoformat()
+                                guard_changed = True
+                            if guard_changed:
                                 dst_path.write_text(json.dumps(guard_obj, indent=2) + "\n", encoding="utf-8")
-                        except (OSError, json.JSONDecodeError) as exc:
-                            advisories.append(
-                                f"[ADVISORY] {rel} could not be updated with legacy_max_number ({exc})."
-                            )
+                    except (OSError, json.JSONDecodeError) as exc:
+                        advisories.append(
+                            f"[ADVISORY] {rel} could not be updated with legacy_max_number / approval_stamp_since ({exc})."
+                        )
                 if rel == "evals/eval-config.json":
                     eval_cfg_changed = True
                 elif rel == "evals/manifest.json":

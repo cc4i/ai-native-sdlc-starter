@@ -7,9 +7,12 @@ Enforces deterministic, non-negotiable SDLC rules for both:
 
 Hard confirmation gates:
 - Design (Stage 2): new specs in `docs/specs/` require YAML front matter starting at
-  `status: draft`. Existing draft specs/plans cannot be self-promoted by agents.
+  `status: draft`. Existing draft specs/plans cannot be self-promoted by agents when
+  `block_self_promotion` is true. When `block_self_promotion` is false and
+  `require_approval_stamp` is true, promoting out of `draft` requires valid
+  `approved_by` and `approved_on` fields in the same edit.
   While any spec sits at `status: draft`, plan creation and code edits are denied until
-  human confirmation promotes the spec to `status: approved`.
+  confirmation promotes the spec to `status: approved`.
 - Plan (Stage 3): new plans in `docs/plans/` require YAML front matter starting at
   `status: draft`. Editing `code_prefixes` (including cold start with zero YAML plans,
   or via shell writes/deletes/interpreters/patches) requires zero `draft` plans and at
@@ -18,6 +21,8 @@ Hard confirmation gates:
   `git push --no-verify`, direct commits/pushes to `main`/`master` (including refspecs and
   chained `checkout`/`switch`), `protected_paths` mutations across write and shell tools,
   and `gh pr merge --squash`/`--rebase`.
+- Stop gate (`enable_stop_gate`): when uncommitted changes exist on normal stop, runs
+  fast docs, index, surface, and bootstrap `--check` gates within an 8 s budget.
 
 Fail-open on malformed JSON or missing optional scripts so parsing bugs never deadlock sessions.
 """
@@ -25,13 +30,15 @@ Fail-open on malformed JSON or missing optional scripts so parsing bugs never de
 from __future__ import annotations
 
 import argparse
+import datetime
 import fnmatch
 import json
 import re
 import shlex
 import subprocess
 import sys
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +60,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "require_plan_before_code": True,
     "require_design_confirm": True,
     "block_self_promotion": True,
+    "require_approval_stamp": False,
+    "approval_stamp_since": "",
+    "enable_stop_gate": True,
     "enforce_plan_file_boundary": False,
     "legacy_max_number": 12,
     "protected_paths": [],
@@ -74,6 +84,9 @@ _STATUS_SHIPPED_LINE = re.compile(r"^\s*status\s*:\s*shipped\s*(?:#.*)?$", re.MU
 _STATUS_DRAFT_LINE = re.compile(r"^\s*status\s*:\s*draft\s*(?:#.*)?$", re.MULTILINE)
 _STATUS_ANY_LINE = re.compile(r"^\s*status\s*:\s*([^\s#]+)\s*(?:#.*)?$", re.MULTILINE)
 _SHIPPED_SHA = re.compile(r"[0-9a-f]{7,40}")
+_DATED_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2})-")
+_APPROVED_BY_LINE = re.compile(r"^\s*approved_by\s*:\s*\S+", re.MULTILINE)
+_APPROVED_ON_LINE = re.compile(r"^\s*approved_on\s*:\s*\S+", re.MULTILINE)
 _BASE_CANDIDATES = ("origin/main", "main")
 _FILE_MAP_SECTION = re.compile(
     r"^#{2,4}\s+(?:\d+\.\s+)?file\s+change\s+map\b[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
@@ -201,7 +214,7 @@ _GH_PR_MERGE_VALUE_OPTS = frozenset(
 _PY_WRITE_RE = re.compile(
     r"(?:"
     r"\bopen\s*\([^)]*(?:['\"][rwxabt+]*[wax+][rwxabt+]*['\"]|mode\s*=\s*['\"][rwxabt+]*[wax+][rwxabt+]*['\"])"
-    r"|\.(?:write_text|write_bytes|unlink|rmdir|rename|replace)\s*\("
+    r"|\.(?:write_text|write_bytes|unlink|rmdir|rename)\s*\("
     r"|\b(?:os\.(?:remove|unlink|rename|replace|open)|shutil\.(?:copy|copy2|copyfile|copytree|move|rmtree))\s*\("
     r")"
 )
@@ -223,12 +236,50 @@ _RUBY_WRITE_RE = re.compile(
 _DIR_DESTRUCTIVE_RE = re.compile(
     r"(?:"
     r"\bshutil\.(?:rmtree|move)\s*\("
-    r"|\.(?:rmdir|rename|replace)\s*\("
+    r"|\.(?:rmdir|rename)\s*\("
     r"|\bos\.(?:rename|replace)\s*\("
     r"|\b(?:rmSync|rmdir(?:Sync)?|rename(?:Sync)?)\s*\("
     r"|\bFileUtils\.(?:rm_r|rm_rf|mv)\b"
     r"|\bFile\.rename\b"
     r")"
+)
+_REPLACE_CALL_RE = re.compile(r"\.replace\s*\(")
+_SUDO_SHORT_VAL_OPTS = frozenset({"C", "D", "g", "h", "p", "R", "r", "t", "T", "U", "u"})
+_SUDO_LONG_VAL_OPTS = frozenset(
+    {
+        "--close-from",
+        "--chdir",
+        "--group",
+        "--host",
+        "--prompt",
+        "--chroot",
+        "--role",
+        "--type",
+        "--command-timeout",
+        "--other-user",
+        "--user",
+    }
+)
+_TIMEOUT_SHORT_VAL_OPTS = frozenset({"k", "s"})
+_TIMEOUT_LONG_VAL_OPTS = frozenset({"--kill-after", "--signal"})
+_XARGS_SHORT_VAL_OPTS = frozenset({"a", "d", "E", "I", "L", "n", "P", "s"})
+_XARGS_SHORT_OPTVAL_OPTS = frozenset({"e", "i", "l"})
+_XARGS_LONG_VAL_OPTS = frozenset(
+    {
+        "--arg-file",
+        "--delimiter",
+        "--eof",
+        "--replace",
+        "--max-lines",
+        "--max-args",
+        "--max-procs",
+        "--max-chars",
+        "--process-slot-var",
+    }
+)
+_REDIR_TOKEN_RE = re.compile(r"(?:\d*[<>]+.*|\d+>&-|\d+>&\d+)")
+_UNKNOWN_TARGET_SUFFIX = (
+    " (operands supplied by `xargs`/`find` are not statically known; pass explicit paths)"
 )
 _STRING_LITERAL_RE = re.compile(r"'((?:[^'\\\n]|\\.)*)'|\"((?:[^\"\\\n]|\\.)*)\"")
 _JS_TEMPLATE_RE = re.compile(r"`((?:[^`\\\n]|\\.)*)`")
@@ -245,6 +296,10 @@ class _ShellSegment:
     redirects: list[tuple[str, str]]
     input_redirects: list[str]
     opaque: bool = False
+    pipe_from_prev: bool = False
+    herestrings: list[str] = field(default_factory=list)
+    piped_literal: str | None = None
+    inherited_targets: list[tuple[str, bool, bool]] = field(default_factory=list)
 
 
 def _default_repo_root() -> Path:
@@ -343,18 +398,72 @@ def _current_branch(repo_root: Path) -> str | None:
     return done.stdout.strip() or None
 
 
-def _front_matter_fields(text: str) -> dict[str, str] | None:
-    if not text.startswith("---\n"):
-        return None
-    end = text.find("\n---\n", 4)
-    if end == -1:
-        return None
+def _front_matter_value(rest: str) -> str:
+    """Decode one flat YAML scalar: quoted (single or double) or plain with ` #` comments."""
+    if rest[:1] in ("'", '"'):
+        quote = rest[0]
+        out: list[str] = []
+        i = 1
+        while i < len(rest):
+            ch = rest[i]
+            if quote == '"' and ch == "\\" and i + 1 < len(rest):
+                out.append(rest[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and rest[i + 1 : i + 2] == "'":
+                    out.append("'")
+                    i += 2
+                    continue
+                tail = rest[i + 1 :].strip()
+                if not tail or tail.startswith("#"):
+                    return "".join(out)
+                return rest
+            out.append(ch)
+            i += 1
+        return rest
+    for i, ch in enumerate(rest):
+        if ch == "#" and (i == 0 or rest[i - 1] in " \t"):
+            return rest[:i].rstrip()
+    return rest
+
+
+def _split_front_matter(text: str) -> tuple[dict[str, str] | None, str]:
+    """Parse a leading flat YAML front matter block (stdlib only).
+
+    CRLF/CR/BOM-safe and quote-aware. Kept byte-identical in agent_guard.py,
+    check_docs_chain.py, generate_docs_index.py, and agent_surfaces.py
+    (tests/unit/test_front_matter_parity.py). Returns (fields, body); fields is
+    None when the text has no closed `---` block, and body is then the input text.
+    """
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm.startswith("\ufeff"):
+        norm = norm[1:]
+    lines = norm.split("\n")
+    if lines[0].rstrip() != "---":
+        return None, text
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        return None, text
     fields: dict[str, str] = {}
-    for line in text[4:end].split("\n"):
-        if ":" in line:
-            key, _, value = line.partition(":")
-            fields[key.strip()] = value.split("#")[0].strip()
-    return fields
+    for raw in lines[1:end]:
+        if not raw.strip() or raw[0] in " \t" or raw.startswith("#"):
+            continue
+        key, sep, rest = raw.partition(":")
+        key = key.strip()
+        if (
+            not sep
+            or not key
+            or not (key[0].isalpha() or key[0] == "_")
+            or not all(c.isalnum() or c in "_-" for c in key)
+        ):
+            continue
+        fields[key] = _front_matter_value(rest.strip())
+    return fields, "\n".join(lines[end + 1 :])
+
+
+def _front_matter_fields(text: str) -> dict[str, str] | None:
+    return _split_front_matter(text)[0]
 
 
 def _front_matter_status(text: str) -> str | None:
@@ -362,6 +471,104 @@ def _front_matter_status(text: str) -> str | None:
     if fields is None:
         return None
     return fields.get("status") or None
+
+
+def _approval_stamp_problems(
+    fields: dict[str, str], file_date: str | None, today: datetime.date
+) -> list[str]:
+    """Validate optional/required approval stamp fields (`approved_by`, `approved_on`, `approval_ref`).
+
+    Kept byte-identical in agent_guard.py and check_docs_chain.py
+    (tests/unit/test_front_matter_parity.py).
+    """
+    raw_by = fields.get("approved_by") or ""
+    raw_on = fields.get("approved_on") or ""
+    raw_ref = fields.get("approval_ref") or ""
+    approved_by = raw_by.strip()
+    approved_on = raw_on.strip()
+    approval_ref = raw_ref.strip()
+
+    problems: list[str] = []
+    has_by = bool(approved_by)
+    has_on = bool(approved_on)
+
+    if has_by != has_on:
+        problems.append("approved_by and approved_on must both be set")
+
+    if has_by:
+        denylisted_agents = {
+            "agent",
+            "ai",
+            "assistant",
+            "bot",
+            "llm",
+            "model",
+            "architect",
+            "engineer",
+            "verifier",
+            "product-owner",
+            "coordinator",
+            "claude",
+            "claude code",
+            "codex",
+            "gemini",
+            "copilot",
+            "cursor",
+            "antigravity",
+            "jetski",
+            "dsh",
+            "deepseek",
+        }
+        placeholders = {"tbd", "todo", "n/a", "none", "unknown", "-"}
+        if "\n" in approved_by or "\r" in approved_by or len(approved_by) > 100:
+            problems.append(
+                f"approved_by `{approved_by}` must name the approving human (single line of 1-100 characters)"
+            )
+        elif any(ch in approved_by for ch in "<>[]"):
+            problems.append(
+                f"approved_by `{approved_by}` must name the approving human (placeholder brackets are not allowed)"
+            )
+        else:
+            norm = approved_by.lower()
+            if norm.startswith("@"):
+                norm = norm[1:]
+            if norm in denylisted_agents:
+                problems.append(
+                    f"approved_by `{approved_by}` must name the approving human (cannot be an agent or role name)"
+                )
+            elif norm in placeholders:
+                problems.append(
+                    f"approved_by `{approved_by}` must name the approving human (placeholder value)"
+                )
+
+    if has_on:
+        parsed_on: datetime.date | None = None
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", approved_on):
+            try:
+                parsed_on = datetime.date.fromisoformat(approved_on)
+            except ValueError:
+                parsed_on = None
+        if parsed_on is None:
+            problems.append(f"approved_on `{approved_on}` must be a real YYYY-MM-DD date")
+        else:
+            if file_date:
+                try:
+                    file_dt = datetime.date.fromisoformat(file_date)
+                except ValueError:
+                    file_dt = None
+                if file_dt is not None and parsed_on < file_dt:
+                    problems.append(
+                        f"approved_on {approved_on} is earlier than the artifact date {file_date}"
+                    )
+            if parsed_on > today + datetime.timedelta(days=1):
+                problems.append(f"approved_on {approved_on} is in the future")
+
+    if approval_ref and (
+        "\n" in approval_ref or "\r" in approval_ref or len(approval_ref) > 200
+    ):
+        problems.append("approval_ref must be a single line of at most 200 characters")
+
+    return problems
 
 
 def _draft_specs(repo_root: Path) -> list[str]:
@@ -697,6 +904,97 @@ def _draft_promotion_block_reason(
             if match.group(1) != "draft":
                 return deny_msg
     return None
+
+
+def _approval_stamp_block_reason(
+    rel: str,
+    path_text: str,
+    content: str,
+    previous: str | None,
+    repo_root: Path,
+    cfg: dict[str, Any],
+    *,
+    is_partial_edit: bool = False,
+    edits: list[tuple[str, str]] | None = None,
+    replace_all: bool = True,
+) -> str | None:
+    if not cfg.get("require_approval_stamp", False):
+        return None
+
+    is_spec = (
+        cfg.get("require_design_confirm", True)
+        and rel.startswith("docs/specs/")
+        and rel.endswith(".md")
+        and rel != "docs/specs/README.md"
+    )
+    is_plan = (
+        cfg.get("require_plan_before_code", True)
+        and rel.startswith("docs/plans/")
+        and rel.endswith(".md")
+        and rel not in ("docs/plans/README.md", "docs/plans/00-ROADMAP.md")
+    )
+    if not is_spec and not is_plan:
+        return None
+
+    disk_text = _read_existing(path_text, repo_root)
+    if disk_text is None and not is_partial_edit:
+        disk_text = previous
+    if disk_text is None or _front_matter_status(disk_text) != "draft":
+        return None
+
+    date_match = _DATED_PREFIX.match(Path(rel).name)
+    file_date = date_match.group(1) if date_match else None
+    today = datetime.date.today()
+    base_msg = (
+        f"SDLC Policy Violation: promoting `{rel}` out of `status: draft` requires "
+        "`approved_by: <human name>` and `approved_on: YYYY-MM-DD` in the same edit, "
+        "written only after an explicit human approval instruction (AGENTS.md rule 2)."
+    )
+
+    def check_fields(fields: dict[str, str] | None) -> str | None:
+        if fields is not None and (fields.get("status") or None) == "draft":
+            return None
+        if fields is None:
+            return base_msg
+        has_by = bool((fields.get("approved_by") or "").strip())
+        has_on = bool((fields.get("approved_on") or "").strip())
+        problems = _approval_stamp_problems(fields, file_date, today)
+        if problems:
+            return f"{base_msg} {problems[0]}"
+        if not (has_by and has_on):
+            return base_msg
+        return None
+
+    if not is_partial_edit:
+        return check_fields(_front_matter_fields(content))
+
+    effective_edits = edits if edits is not None else [(previous or "", content)]
+    resulting_text, any_matched = _simulate_partial_edits(
+        disk_text, effective_edits, replace_all=replace_all
+    )
+    if any_matched:
+        return check_fields(_front_matter_fields(resulting_text))
+
+    promoting = False
+    for target, replacement in effective_edits:
+        if _STATUS_DRAFT_LINE.search(target) and not _STATUS_DRAFT_LINE.search(replacement):
+            promoting = True
+            break
+        for match in _STATUS_ANY_LINE.finditer(replacement):
+            if match.group(1).strip("'\"") != "draft":
+                promoting = True
+                break
+        if promoting:
+            break
+    if not promoting:
+        return None
+
+    if any(
+        _APPROVED_BY_LINE.search(repl) and _APPROVED_ON_LINE.search(repl)
+        for _, repl in effective_edits
+    ):
+        return None
+    return base_msg
 
 
 def _strip_heredoc_bodies(command: str) -> tuple[str, list[tuple[str, str]]]:
@@ -1047,16 +1345,27 @@ def _tokenize_shell(stripped_command: str) -> list[tuple[str, str]]:
             i = nxt
             continue
 
-        # fd-prefixed output redirections (1>, 1>>, 1>|, 1>&, 2>, 2>>, 2>|, 2>&)
-        if not in_word and ch in ("1", "2") and i + 1 < n and stripped_command[i + 1] == ">":
-            three = stripped_command[i : i + 3]
-            if three in ("1>>", "1>|", "1>&", "2>>", "2>|", "2>&"):
-                tokens.append(("op", three))
-                i += 3
+        # fd-prefixed redirections (1>, 2>>, 3>&-, 4<, etc.)
+        if not in_word and ch.isdigit():
+            k = i
+            while k < n and stripped_command[k].isdigit():
+                k += 1
+            if k < n and stripped_command[k] in (">", "<"):
+                if stripped_command[k : k + 3] in ("<<-", "<<<"):
+                    tokens.append(("word", stripped_command[i:k]))
+                    i = k
+                    continue
+                if stripped_command[k : k + 2] in ("<<", ">>", ">|", ">&", "<>"):
+                    op = stripped_command[k : k + 2]
+                    fd_op = (stripped_command[i:k] + op) if stripped_command[i:k] in ("1", "2") else op
+                    tokens.append(("op", fd_op))
+                    i = k + 2
+                    continue
+                op = stripped_command[k]
+                fd_op = (stripped_command[i:k] + op) if stripped_command[i:k] in ("1", "2") else op
+                tokens.append(("op", fd_op))
+                i = k + 1
                 continue
-            tokens.append(("op", stripped_command[i : i + 2]))
-            i += 2
-            continue
 
         three = stripped_command[i : i + 3]
         if three in ("<<-", "<<<", "&>>"):
@@ -1117,16 +1426,26 @@ def _parse_shell_segments(stripped_command: str, *, _depth: int = 0) -> list[_Sh
     argv: list[str] = []
     redirects: list[tuple[str, str]] = []
     input_redirects: list[str] = []
+    herestrings: list[str] = []
+    next_pipe_from_prev = False
 
     def emit_segment() -> None:
-        nonlocal argv, redirects, input_redirects
-        if argv or redirects or input_redirects:
+        nonlocal argv, redirects, input_redirects, herestrings, next_pipe_from_prev
+        if argv or redirects or input_redirects or herestrings:
             segments.append(
-                _ShellSegment(argv=argv, redirects=redirects, input_redirects=input_redirects)
+                _ShellSegment(
+                    argv=argv,
+                    redirects=redirects,
+                    input_redirects=input_redirects,
+                    pipe_from_prev=next_pipe_from_prev,
+                    herestrings=herestrings,
+                )
             )
             argv = []
             redirects = []
             input_redirects = []
+            herestrings = []
+        next_pipe_from_prev = False
 
     idx = 0
     total = len(tokens)
@@ -1134,10 +1453,20 @@ def _parse_shell_segments(stripped_command: str, *, _depth: int = 0) -> list[_Sh
         kind, val = tokens[idx]
         if kind == "op":
             if val in _SEGMENT_SEPARATORS:
+                if (
+                    val == "\n"
+                    and not (argv or redirects or input_redirects or herestrings)
+                    and next_pipe_from_prev
+                ):
+                    idx += 1
+                    continue
                 emit_segment()
+                next_pipe_from_prev = val in ("|", "|&")
                 idx += 1
                 continue
             if val in _HEREDOC_OPS:
+                if val == "<<<" and idx + 1 < total and tokens[idx + 1][0] == "word":
+                    herestrings.append(tokens[idx + 1][1])
                 idx += 2 if idx + 1 < total and tokens[idx + 1][0] == "word" else 1
                 continue
             if val in _OUTPUT_REDIRECT_OPS:
@@ -1218,80 +1547,392 @@ def _nested_shell_code(argv: list[str]) -> str | None:
     return None
 
 
+def _shell_reads_stdin(argv: list[str]) -> bool:
+    """Return True when `bash|sh|zsh|dash|ksh` executes shell commands from stdin."""
+    norm = _normalize_argv(argv)
+    if not norm:
+        return False
+    name = Path(norm[0]).name
+    if name not in _NESTED_SHELL_BINS:
+        return False
+    has_c = False
+    has_s = False
+    j = 1
+    n = len(norm)
+    while j < n:
+        tok = norm[j]
+        if tok == "--":
+            j += 1
+            break
+        if tok in ("--rcfile", "--init-file"):
+            j += 2
+            continue
+        if tok.startswith("--"):
+            j += 1
+            continue
+        if len(tok) > 1 and tok[0] in ("-", "+"):
+            flags = tok[1:]
+            if tok[0] == "-":
+                if "c" in flags:
+                    has_c = True
+                if "s" in flags:
+                    has_s = True
+            j += 1 + sum(1 for ch in flags if ch in ("o", "O"))
+            continue
+        break
+    if has_c:
+        return False
+    return has_s or j >= n
+
+
+def _literal_pipe_input(prev_seg: _ShellSegment) -> str | None:
+    norm_prev = _normalize_argv(prev_seg.argv)
+    if not norm_prev:
+        return None
+    cmd = Path(norm_prev[0]).name
+    if cmd == "echo":
+        j = 1
+        n = len(norm_prev)
+        while j < n:
+            tok = norm_prev[j]
+            if len(tok) > 1 and tok[0] == "-" and all(ch in "neE" for ch in tok[1:]):
+                j += 1
+                continue
+            break
+        return " ".join(norm_prev[j:])
+    if cmd == "printf":
+        return " ".join(norm_prev[1:]).replace("\\n", "\n")
+    return None
+
+
+def _find_actions(argv: list[str]) -> tuple[list[str], bool, list[list[str]]]:
+    norm = _normalize_argv(argv)
+    if not norm or Path(norm[0]).name != "find":
+        return [], False, []
+    j = 1
+    n = len(norm)
+    while j < n:
+        tok = norm[j]
+        if tok in ("-H", "-L", "-P"):
+            j += 1
+            continue
+        if tok.startswith("-O") and (len(tok) == 2 or tok[2:].isdigit()):
+            j += 1
+            continue
+        if tok == "-D":
+            j += 2
+            continue
+        if tok.startswith("-D") and len(tok) > 2:
+            j += 1
+            continue
+        break
+
+    start_points: list[str] = []
+    while j < n:
+        tok = norm[j]
+        if tok.startswith(("-", "(", "!", ",")):
+            break
+        start_points.append(tok)
+        j += 1
+    if not start_points:
+        start_points = ["."]
+
+    has_delete = False
+    exec_argvs: list[list[str]] = []
+    while j < n:
+        tok = norm[j]
+        if tok == "-delete":
+            has_delete = True
+            j += 1
+            continue
+        if tok in ("-exec", "-execdir", "-ok", "-okdir"):
+            j += 1
+            cmd_tokens: list[str] = []
+            while j < n:
+                ctok = norm[j]
+                if ctok in (";", "+"):
+                    j += 1
+                    break
+                cmd_tokens.append(ctok)
+                j += 1
+            if cmd_tokens:
+                exec_argvs.append(cmd_tokens)
+            continue
+        j += 1
+
+    return start_points, has_delete, exec_argvs
+
+
 def _expand_shell_command(
     command: str, *, _depth: int = 0
 ) -> tuple[list[_ShellSegment], list[tuple[str, str]]]:
-    """Strip heredocs, parse segments, and recursively re-parse `sh -c` / `eval` code in place.
+    """Strip heredocs, parse segments, and recursively re-parse nested/stdin shell code in place.
 
     Nesting beyond `_MAX_SHELL_NESTING` yields an opaque segment so callers fail closed.
     """
     stripped, heredocs = _strip_heredoc_bodies(command)
     segments: list[_ShellSegment] = []
     all_heredocs = list(heredocs)
-    for seg in _parse_shell_segments(stripped):
+    parsed = _parse_shell_segments(stripped)
+
+    for idx, seg in enumerate(parsed):
+        if seg.pipe_from_prev and idx > 0:
+            seg.piped_literal = _literal_pipe_input(parsed[idx - 1])
         segments.append(seg)
+
+        _unwrapped, operands_from_stdin = _unwrap_argv(seg.argv)
+        xargs_dyn: list[tuple[str, bool, bool]] = []
+        if operands_from_stdin:
+            if seg.piped_literal is not None:
+                xargs_dyn = [(w, False, False) for w in seg.piped_literal.split()]
+            else:
+                xargs_dyn = [(".", True, True)]
+
+        nested_snippets: list[tuple[str, list[tuple[str, bool, bool]]]] = []
         nested = _nested_shell_code(seg.argv)
-        if nested is None:
-            continue
-        if _depth >= _MAX_SHELL_NESTING:
-            segments.append(_opaque_segment())
-            continue
-        inner_segments, inner_heredocs = _expand_shell_command(nested, _depth=_depth + 1)
-        segments.extend(inner_segments)
-        all_heredocs.extend(inner_heredocs)
+        if nested is not None:
+            nested_snippets.append((nested, xargs_dyn))
+        if _shell_reads_stdin(seg.argv):
+            for hs in seg.herestrings:
+                nested_snippets.append((hs, []))
+            if seg.piped_literal:
+                nested_snippets.append((seg.piped_literal, []))
+
+        for snippet, dyn_targets in nested_snippets:
+            if _depth >= _MAX_SHELL_NESTING:
+                segments.append(_opaque_segment())
+                continue
+            inner_segments, inner_heredocs = _expand_shell_command(snippet, _depth=_depth + 1)
+            if dyn_targets:
+                for iseg in inner_segments:
+                    iseg.inherited_targets.extend(dyn_targets)
+            segments.extend(inner_segments)
+            all_heredocs.extend(inner_heredocs)
+
+        find_starts, _has_delete, find_execs = _find_actions(seg.argv)
+        for sub_argv in find_execs:
+            sub_nested = _nested_shell_code(sub_argv)
+            if sub_nested is None:
+                continue
+            if _depth >= _MAX_SHELL_NESTING:
+                segments.append(_opaque_segment())
+                continue
+            inner_segments, inner_heredocs = _expand_shell_command(sub_nested, _depth=_depth + 1)
+            if any("{}" in tok for tok in sub_argv):
+                dyn = [(sp, True, True) for sp in find_starts]
+                for iseg in inner_segments:
+                    iseg.inherited_targets.extend(dyn)
+            segments.extend(inner_segments)
+            all_heredocs.extend(inner_heredocs)
+
+    for hdr_line, body_text in heredocs:
+        hdr_segs = _parse_shell_segments(hdr_line)
+        if any(_shell_reads_stdin(hs.argv) for hs in hdr_segs):
+            if _depth >= _MAX_SHELL_NESTING:
+                segments.append(_opaque_segment())
+            elif body_text.strip():
+                inner_segments, inner_heredocs = _expand_shell_command(
+                    body_text, _depth=_depth + 1
+                )
+                segments.extend(inner_segments)
+                all_heredocs.extend(inner_heredocs)
+
     return segments, all_heredocs
 
 
-def _normalize_argv(argv: list[str]) -> list[str]:
-    i = 0
-    n = len(argv)
-    while i < n:
-        tok = argv[i]
+def _unwrap_argv(argv: list[str]) -> tuple[list[str], bool]:
+    cur = list(argv)
+    operands_from_stdin = False
+    while cur:
+        tok = cur[0]
         if _ENV_ASSIGN_RE.match(tok):
-            i += 1
+            cur = cur[1:]
             continue
         cmd = Path(tok).name
         if cmd == "env":
-            i += 1
-            while i < n:
-                t = argv[i]
+            j = 1
+            n = len(cur)
+            while j < n:
+                t = cur[j]
                 if t == "--":
-                    i += 1
+                    j += 1
                     break
                 if t in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"):
-                    i += 2
+                    j += 2
                     continue
                 if t.startswith("-") or _ENV_ASSIGN_RE.match(t):
-                    i += 1
+                    j += 1
                     continue
                 break
+            cur = cur[j:]
             continue
         if cmd == "command":
-            i += 1
-            while i < n and argv[i].startswith("-"):
-                if argv[i] == "--":
-                    i += 1
+            j = 1
+            n = len(cur)
+            while j < n and cur[j].startswith("-"):
+                if cur[j] == "--":
+                    j += 1
                     break
-                i += 1
+                j += 1
+            cur = cur[j:]
             continue
         if cmd == "nohup":
-            i += 1
+            cur = cur[1:]
             continue
         if cmd == "time":
-            i += 1
-            while i < n and argv[i] == "-p":
-                i += 1
+            j = 1
+            n = len(cur)
+            while j < n and cur[j] == "-p":
+                j += 1
+            cur = cur[j:]
             continue
         if cmd == "nice":
-            i += 1
-            while i < n and argv[i].startswith("-"):
-                if argv[i] in ("-n", "--adjustment"):
-                    i += 2
+            j = 1
+            n = len(cur)
+            while j < n and cur[j].startswith("-"):
+                if cur[j] in ("-n", "--adjustment"):
+                    j += 2
                     continue
-                i += 1
+                j += 1
+            cur = cur[j:]
+            continue
+        if cmd == "sudo":
+            j = 1
+            n = len(cur)
+            is_edit = False
+            is_shell = False
+            while j < n:
+                t = cur[j]
+                if t == "--":
+                    j += 1
+                    break
+                if t in _SUDO_LONG_VAL_OPTS:
+                    j += 2
+                    continue
+                if any(t.startswith(opt + "=") for opt in _SUDO_LONG_VAL_OPTS):
+                    j += 1
+                    continue
+                if t.startswith("--"):
+                    j += 1
+                    continue
+                if t.startswith("-") and len(t) > 1:
+                    consumed_next = False
+                    for idx, ch in enumerate(t[1:]):
+                        if ch == "e":
+                            is_edit = True
+                        elif ch in ("s", "i"):
+                            is_shell = True
+                        if ch in _SUDO_SHORT_VAL_OPTS:
+                            if idx == len(t) - 2:
+                                consumed_next = True
+                            break
+                    j += 2 if consumed_next else 1
+                    continue
+                break
+            rem = cur[j:]
+            if is_edit:
+                return ["sudoedit", *rem], operands_from_stdin
+            if is_shell:
+                return (
+                    ["sh", "-c", " ".join(rem)] if rem else ["sh"]
+                ), operands_from_stdin
+            cur = rem
+            continue
+        if cmd == "timeout":
+            j = 1
+            n = len(cur)
+            while j < n:
+                t = cur[j]
+                if t == "--":
+                    j += 1
+                    break
+                if t in _TIMEOUT_LONG_VAL_OPTS:
+                    j += 2
+                    continue
+                if any(t.startswith(opt + "=") for opt in _TIMEOUT_LONG_VAL_OPTS):
+                    j += 1
+                    continue
+                if t in ("--preserve-status", "--foreground", "--verbose"):
+                    j += 1
+                    continue
+                if t.startswith("--"):
+                    j += 1
+                    continue
+                if t.startswith("-") and len(t) > 1:
+                    consumed_next = False
+                    for idx, ch in enumerate(t[1:]):
+                        if ch in _TIMEOUT_SHORT_VAL_OPTS:
+                            if idx == len(t) - 2:
+                                consumed_next = True
+                            break
+                    j += 2 if consumed_next else 1
+                    continue
+                break
+            if j < n:
+                j += 1
+            cur = cur[j:]
+            continue
+        if cmd == "exec":
+            j = 1
+            n = len(cur)
+            while j < n:
+                t = cur[j]
+                if t == "--":
+                    j += 1
+                    break
+                if t == "-a":
+                    j += 2
+                    continue
+                if t.startswith("-a") and len(t) > 2:
+                    j += 1
+                    continue
+                if t.startswith("-") and len(t) > 1 and all(ch in "cl" for ch in t[1:]):
+                    j += 1
+                    continue
+                break
+            rem = cur[j:]
+            if not rem or all(_REDIR_TOKEN_RE.fullmatch(t) for t in rem):
+                return [], operands_from_stdin
+            cur = rem
+            continue
+        if cmd == "xargs":
+            operands_from_stdin = True
+            j = 1
+            n = len(cur)
+            while j < n:
+                t = cur[j]
+                if t == "--":
+                    j += 1
+                    break
+                if t in _XARGS_LONG_VAL_OPTS:
+                    j += 2
+                    continue
+                if any(t.startswith(opt + "=") for opt in _XARGS_LONG_VAL_OPTS):
+                    j += 1
+                    continue
+                if t.startswith("--"):
+                    j += 1
+                    continue
+                if t.startswith("-") and len(t) > 1:
+                    consumed_next = False
+                    for idx, ch in enumerate(t[1:]):
+                        if ch in _XARGS_SHORT_VAL_OPTS:
+                            if idx == len(t) - 2:
+                                consumed_next = True
+                            break
+                        if ch in _XARGS_SHORT_OPTVAL_OPTS:
+                            break
+                    j += 2 if consumed_next else 1
+                    continue
+                break
+            cur = cur[j:]
             continue
         break
-    return argv[i:]
+    return cur, operands_from_stdin
+
+
+def _normalize_argv(argv: list[str]) -> list[str]:
+    return _unwrap_argv(argv)[0]
 
 
 def _git_subcommand(argv: list[str]) -> tuple[str, list[str]] | None:
@@ -1557,22 +2198,83 @@ def _interpreter_family(cmd_name: str) -> str | None:
     return None
 
 
+def _has_path_replace_call(code: str) -> bool:
+    for match in _REPLACE_CALL_RE.finditer(code):
+        before = code[: match.start()]
+        if re.search(r"(?<![A-Za-z0-9_])os$", before):
+            continue
+        i = match.end()
+        n = len(code)
+        depth = 1
+        in_sq = False
+        in_dq = False
+        escaped = False
+        top_commas = 0
+        has_non_ws = False
+        matched_close = False
+        while i < n:
+            ch = code[i]
+            if escaped:
+                escaped = False
+                i += 1
+                continue
+            if in_sq:
+                if ch == "\\":
+                    escaped = True
+                elif ch == "'":
+                    in_sq = False
+                i += 1
+                continue
+            if in_dq:
+                if ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_dq = False
+                i += 1
+                continue
+            if ch == "'":
+                in_sq = True
+                has_non_ws = True
+            elif ch == '"':
+                in_dq = True
+                has_non_ws = True
+            elif ch in "([{":
+                depth += 1
+                has_non_ws = True
+            elif ch in ")]}":
+                depth -= 1
+                if depth == 0:
+                    if ch == ")":
+                        matched_close = True
+                        break
+                    return True
+            elif ch == "," and depth == 1:
+                top_commas += 1
+            elif not ch.isspace():
+                has_non_ws = True
+            i += 1
+        if not matched_close:
+            return True
+        if top_commas == 0 and has_non_ws:
+            return True
+    return False
+
+
 def _code_has_write_primitive(code: str, lang: str) -> tuple[bool, bool]:
+    path_replace = _has_path_replace_call(code)
+    is_dir_dest = bool(_DIR_DESTRUCTIVE_RE.search(code)) or path_replace
     if lang == "python":
-        has_write = bool(_PY_WRITE_RE.search(code))
-        is_dir_dest = bool(_DIR_DESTRUCTIVE_RE.search(code))
+        has_write = bool(_PY_WRITE_RE.search(code)) or path_replace
         return has_write, is_dir_dest
     if lang == "node":
         has_write = bool(_NODE_WRITE_RE.search(code))
-        is_dir_dest = bool(_DIR_DESTRUCTIVE_RE.search(code))
         return has_write, is_dir_dest
     if lang == "perl":
         has_write = bool(_PERL_WRITE_RE.search(code))
-        is_dir_dest = bool(_DIR_DESTRUCTIVE_RE.search(code)) or bool(re.search(r"\brename\b", code))
+        is_dir_dest = is_dir_dest or bool(re.search(r"\brename\b", code))
         return has_write, is_dir_dest
     if lang == "ruby":
         has_write = bool(_RUBY_WRITE_RE.search(code))
-        is_dir_dest = bool(_DIR_DESTRUCTIVE_RE.search(code))
         return has_write, is_dir_dest
     return False, False
 
@@ -1680,63 +2382,304 @@ def _parse_node_args(argv: list[str]) -> tuple[list[str], list[str]]:
     return code_snippets, extra_args
 
 
+def _xargs_replace_token(argv: list[str]) -> str | None:
+    cur = list(argv)
+    while cur:
+        tok = cur[0]
+        if _ENV_ASSIGN_RE.match(tok):
+            cur = cur[1:]
+            continue
+        cmd = Path(tok).name
+        if cmd in ("env", "command", "nohup", "time", "nice", "sudo", "timeout", "exec"):
+            if cmd == "nohup":
+                cur = cur[1:]
+                continue
+            j = 1
+            n = len(cur)
+            if cmd == "env":
+                while j < n:
+                    t = cur[j]
+                    if t == "--":
+                        j += 1
+                        break
+                    if t in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"):
+                        j += 2
+                        continue
+                    if t.startswith("-") or _ENV_ASSIGN_RE.match(t):
+                        j += 1
+                        continue
+                    break
+            elif cmd == "command":
+                while j < n and cur[j].startswith("-"):
+                    if cur[j] == "--":
+                        j += 1
+                        break
+                    j += 1
+            elif cmd == "time":
+                while j < n and cur[j] == "-p":
+                    j += 1
+            elif cmd == "nice":
+                while j < n and cur[j].startswith("-"):
+                    if cur[j] in ("-n", "--adjustment"):
+                        j += 2
+                        continue
+                    j += 1
+            elif cmd == "sudo":
+                while j < n:
+                    t = cur[j]
+                    if t == "--":
+                        j += 1
+                        break
+                    if t in _SUDO_LONG_VAL_OPTS:
+                        j += 2
+                        continue
+                    if any(t.startswith(opt + "=") for opt in _SUDO_LONG_VAL_OPTS):
+                        j += 1
+                        continue
+                    if t.startswith("--"):
+                        j += 1
+                        continue
+                    if t.startswith("-") and len(t) > 1:
+                        consumed_next = False
+                        for idx, ch in enumerate(t[1:]):
+                            if ch in _SUDO_SHORT_VAL_OPTS:
+                                if idx == len(t) - 2:
+                                    consumed_next = True
+                                break
+                        j += 2 if consumed_next else 1
+                        continue
+                    break
+            elif cmd == "timeout":
+                while j < n:
+                    t = cur[j]
+                    if t == "--":
+                        j += 1
+                        break
+                    if t in _TIMEOUT_LONG_VAL_OPTS:
+                        j += 2
+                        continue
+                    if any(t.startswith(opt + "=") for opt in _TIMEOUT_LONG_VAL_OPTS):
+                        j += 1
+                        continue
+                    if t.startswith("--"):
+                        j += 1
+                        continue
+                    if t.startswith("-") and len(t) > 1:
+                        consumed_next = False
+                        for idx, ch in enumerate(t[1:]):
+                            if ch in _TIMEOUT_SHORT_VAL_OPTS:
+                                if idx == len(t) - 2:
+                                    consumed_next = True
+                                break
+                        j += 2 if consumed_next else 1
+                        continue
+                    break
+                if j < n:
+                    j += 1
+            elif cmd == "exec":
+                while j < n:
+                    t = cur[j]
+                    if t == "--":
+                        j += 1
+                        break
+                    if t == "-a":
+                        j += 2
+                        continue
+                    if t.startswith("-"):
+                        j += 1
+                        continue
+                    break
+            cur = cur[j:]
+            continue
+        if cmd == "xargs":
+            j = 1
+            n = len(cur)
+            repl_tok: str | None = None
+            while j < n:
+                t = cur[j]
+                if t == "--":
+                    break
+                if t == "--replace":
+                    if j + 1 < n:
+                        repl_tok = cur[j + 1]
+                        j += 2
+                        continue
+                    repl_tok = "{}"
+                    j += 1
+                    continue
+                if t.startswith("--replace="):
+                    repl_tok = t.split("=", 1)[1]
+                    j += 1
+                    continue
+                if t in _XARGS_LONG_VAL_OPTS:
+                    j += 2
+                    continue
+                if any(t.startswith(opt + "=") for opt in _XARGS_LONG_VAL_OPTS):
+                    j += 1
+                    continue
+                if t.startswith("--"):
+                    j += 1
+                    continue
+                if t.startswith("-") and len(t) > 1:
+                    consumed_next = False
+                    for idx, ch in enumerate(t[1:]):
+                        if ch == "I":
+                            rest = t[2 + idx :]
+                            if rest:
+                                repl_tok = rest
+                            elif j + 1 < n:
+                                repl_tok = cur[j + 1]
+                                consumed_next = True
+                            break
+                        if ch == "i":
+                            rest = t[2 + idx :]
+                            repl_tok = rest or "{}"
+                            break
+                        if ch in _XARGS_SHORT_VAL_OPTS:
+                            if idx == len(t) - 2:
+                                consumed_next = True
+                            break
+                        if ch in _XARGS_SHORT_OPTVAL_OPTS:
+                            break
+                    j += 2 if consumed_next else 1
+                    continue
+                break
+            return repl_tok
+        break
+    return None
+
+
 def _shell_write_targets(
     segments: list[_ShellSegment],
     heredocs: list[tuple[str, str]],
     repo_root: Path,
-) -> tuple[list[tuple[str, bool]], bool]:
+) -> tuple[list[tuple[str, bool, bool]], bool]:
     merged: dict[str, bool] = {}
+    unknown_map: dict[str, bool] = {}
     has_opaque_patch = False
 
-    def add_target(raw_path: str, is_dir_destructive: bool) -> None:
+    def add_target(
+        raw_path: str,
+        is_dir_destructive: bool,
+        *,
+        is_unknown: bool = False,
+        seg_inherited: list[tuple[str, bool, bool]] | tuple[tuple[str, bool, bool], ...] = (),
+        skip_braces: bool = False,
+    ) -> None:
         cleaned = raw_path.strip().strip("'\"")
         if not cleaned or cleaned == "-" or cleaned.startswith("/dev/"):
             return
+        if skip_braces and "{}" in cleaned:
+            return
+        if "$" in cleaned and seg_inherited:
+            for inh_path, inh_dir, inh_unk in seg_inherited:
+                add_target(inh_path, is_dir_destructive or inh_dir, is_unknown=inh_unk)
+            return
         rel = _relative(cleaned, repo_root)
         merged[rel] = merged.get(rel, False) or is_dir_destructive
+        if rel not in unknown_map:
+            unknown_map[rel] = is_unknown
+        else:
+            unknown_map[rel] = unknown_map[rel] and is_unknown
 
-    def scan_inline_code(lang: str, code: str, extra_args: list[str]) -> None:
+    def scan_inline_code(
+        lang: str,
+        code: str,
+        extra_args: list[str],
+        *,
+        seg_inherited: list[tuple[str, bool, bool]] | tuple[tuple[str, bool, bool], ...] = (),
+        skip_braces: bool = False,
+    ) -> bool:
         has_write, is_dir_dest = _code_has_write_primitive(code, lang)
         if not has_write:
-            return
+            return False
         for cand in _extract_code_paths(code, lang):
-            add_target(cand, is_dir_dest)
+            add_target(cand, is_dir_dest, seg_inherited=seg_inherited, skip_braces=skip_braces)
         for arg in extra_args:
-            add_target(arg, is_dir_dest)
+            add_target(arg, is_dir_dest, seg_inherited=seg_inherited, skip_braces=skip_braces)
+        return True
 
     # Pre-parse heredoc header lines once for patch/git-apply and interpreter matching
     parsed_heredocs: list[tuple[list[_ShellSegment], str]] = []
     for hdr_line, body_text in heredocs:
         parsed_heredocs.append((_parse_shell_segments(hdr_line), body_text))
 
-    for seg in segments:
-        for _op, target in seg.redirects:
-            add_target(target, False)
+    def scan_writer_argv(
+        w_argv: list[str],
+        *,
+        input_redirects: list[str] | tuple[str, ...] = (),
+        extra_operands: list[str] | tuple[str, ...] = (),
+        unknown_fallback: bool = False,
+        find_start_points: list[str] | tuple[str, ...] = (),
+        seg_inherited: list[tuple[str, bool, bool]] | tuple[tuple[str, bool, bool], ...] = (),
+        skip_braces: bool = False,
+    ) -> bool:
+        nonlocal has_opaque_patch
+        if not w_argv:
+            return False
+        cmd_name = Path(w_argv[0]).name
 
-        norm_argv = _normalize_argv(seg.argv)
-        if not norm_argv:
-            continue
-        cmd_name = Path(norm_argv[0]).name
+        def finish_writer() -> bool:
+            if unknown_fallback:
+                add_target(".", True, is_unknown=True)
+            for sp in find_start_points:
+                add_target(sp, True, is_unknown=True)
+            return True
 
         if cmd_name == "tee":
             after_dd = False
-            for tok in norm_argv[1:]:
+            for tok in [*w_argv[1:], *extra_operands]:
                 if not after_dd and tok == "--":
                     after_dd = True
                     continue
                 if not after_dd and tok.startswith("-"):
                     continue
-                add_target(tok, False)
-            continue
+                add_target(tok, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            return finish_writer()
+
+        if cmd_name == "sudoedit":
+            j = 1
+            n = len(w_argv)
+            after_dd = False
+            while j < n:
+                tok = w_argv[j]
+                if not after_dd and tok == "--":
+                    after_dd = True
+                    j += 1
+                    continue
+                if not after_dd:
+                    if tok in _SUDO_LONG_VAL_OPTS:
+                        j += 2
+                        continue
+                    if any(tok.startswith(opt + "=") for opt in _SUDO_LONG_VAL_OPTS):
+                        j += 1
+                        continue
+                    if tok.startswith("--"):
+                        j += 1
+                        continue
+                    if tok.startswith("-") and len(tok) > 1:
+                        consumed_next = False
+                        for idx, ch in enumerate(tok[1:]):
+                            if ch in _SUDO_SHORT_VAL_OPTS:
+                                if idx == len(tok) - 2:
+                                    consumed_next = True
+                                break
+                        j += 2 if consumed_next else 1
+                        continue
+                add_target(tok, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+                j += 1
+            for tok in extra_operands:
+                add_target(tok, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            return finish_writer()
 
         if cmd_name == "sed":
             is_inplace = False
             files: list[str] = []
             j = 1
-            n = len(norm_argv)
+            n = len(w_argv)
             after_dd = False
             while j < n:
-                tok = norm_argv[j]
+                tok = w_argv[j]
                 if not after_dd and tok == "--":
                     after_dd = True
                     j += 1
@@ -1764,26 +2707,27 @@ def _shell_write_targets(
                 if tok:
                     files.append(tok)
                 j += 1
-            if is_inplace:
-                for f in files:
-                    add_target(f, False)
-            continue
+            if not is_inplace:
+                return False
+            for f in [*files, *extra_operands]:
+                add_target(f, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            return finish_writer()
 
         if cmd_name == "cp":
             target_dir: str | None = None
             pos: list[str] = []
             j = 1
-            n = len(norm_argv)
+            n = len(w_argv)
             after_dd = False
             while j < n:
-                tok = norm_argv[j]
+                tok = w_argv[j]
                 if not after_dd and tok == "--":
                     after_dd = True
                     j += 1
                     continue
                 if not after_dd:
                     if tok in ("-t", "--target-directory") and j + 1 < n:
-                        target_dir = norm_argv[j + 1]
+                        target_dir = w_argv[j + 1]
                         j += 2
                         continue
                     if tok.startswith("--target-directory="):
@@ -1798,37 +2742,48 @@ def _shell_write_targets(
                         continue
                 pos.append(tok)
                 j += 1
+            pos.extend(extra_operands)
             if target_dir is not None:
-                add_target(target_dir, False)
+                add_target(target_dir, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 for src in pos:
                     base = Path(src.rstrip("/")).name
                     if base:
-                        add_target(f"{target_dir.rstrip('/')}/{base}", False)
+                        add_target(
+                            f"{target_dir.rstrip('/')}/{base}",
+                            False,
+                            seg_inherited=seg_inherited,
+                            skip_braces=skip_braces,
+                        )
             elif len(pos) >= 2:
                 dst = pos[-1]
-                add_target(dst, False)
+                add_target(dst, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 if dst.endswith("/") or _is_dir_safe(dst, repo_root):
                     for src in pos[:-1]:
                         base = Path(src.rstrip("/")).name
                         if base:
-                            add_target(f"{dst.rstrip('/')}/{base}", False)
-            continue
+                            add_target(
+                                f"{dst.rstrip('/')}/{base}",
+                                False,
+                                seg_inherited=seg_inherited,
+                                skip_braces=skip_braces,
+                            )
+            return finish_writer()
 
         if cmd_name == "mv":
             target_dir = None
             pos = []
             j = 1
-            n = len(norm_argv)
+            n = len(w_argv)
             after_dd = False
             while j < n:
-                tok = norm_argv[j]
+                tok = w_argv[j]
                 if not after_dd and tok == "--":
                     after_dd = True
                     j += 1
                     continue
                 if not after_dd:
                     if tok in ("-t", "--target-directory") and j + 1 < n:
-                        target_dir = norm_argv[j + 1]
+                        target_dir = w_argv[j + 1]
                         j += 2
                         continue
                     if tok.startswith("--target-directory="):
@@ -1843,44 +2798,55 @@ def _shell_write_targets(
                         continue
                 pos.append(tok)
                 j += 1
+            pos.extend(extra_operands)
             if target_dir is not None:
-                add_target(target_dir, True)
+                add_target(target_dir, True, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 for src in pos:
-                    add_target(src, True)
+                    add_target(src, True, seg_inherited=seg_inherited, skip_braces=skip_braces)
                     base = Path(src.rstrip("/")).name
                     if base:
-                        add_target(f"{target_dir.rstrip('/')}/{base}", True)
+                        add_target(
+                            f"{target_dir.rstrip('/')}/{base}",
+                            True,
+                            seg_inherited=seg_inherited,
+                            skip_braces=skip_braces,
+                        )
             elif len(pos) >= 2:
                 dst = pos[-1]
                 for item in pos:
-                    add_target(item, True)
+                    add_target(item, True, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 if dst.endswith("/") or _is_dir_safe(dst, repo_root):
                     for src in pos[:-1]:
                         base = Path(src.rstrip("/")).name
                         if base:
-                            add_target(f"{dst.rstrip('/')}/{base}", True)
-            continue
+                            add_target(
+                                f"{dst.rstrip('/')}/{base}",
+                                True,
+                                seg_inherited=seg_inherited,
+                                skip_braces=skip_braces,
+                            )
+            return finish_writer()
 
         if cmd_name == "rm":
             after_dd = False
-            for tok in norm_argv[1:]:
+            for tok in [*w_argv[1:], *extra_operands]:
                 if not after_dd and tok == "--":
                     after_dd = True
                     continue
                 if not after_dd and tok.startswith("-"):
                     continue
-                add_target(tok, True)
-            continue
+                add_target(tok, True, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            return finish_writer()
 
         if cmd_name == "install":
             dir_mode = False
             target_dir = None
             pos = []
             j = 1
-            n = len(norm_argv)
+            n = len(w_argv)
             after_dd = False
             while j < n:
-                tok = norm_argv[j]
+                tok = w_argv[j]
                 if not after_dd and tok == "--":
                     after_dd = True
                     j += 1
@@ -1891,7 +2857,7 @@ def _shell_write_targets(
                         j += 1
                         continue
                     if tok in ("-t", "--target-directory") and j + 1 < n:
-                        target_dir = norm_argv[j + 1]
+                        target_dir = w_argv[j + 1]
                         j += 2
                         continue
                     if tok.startswith("--target-directory="):
@@ -1912,32 +2878,43 @@ def _shell_write_targets(
                         continue
                 pos.append(tok)
                 j += 1
+            pos.extend(extra_operands)
             if dir_mode:
                 for p in pos:
-                    add_target(p, False)
+                    add_target(p, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
             elif target_dir is not None:
-                add_target(target_dir, False)
+                add_target(target_dir, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 for src in pos:
                     base = Path(src.rstrip("/")).name
                     if base:
-                        add_target(f"{target_dir.rstrip('/')}/{base}", False)
+                        add_target(
+                            f"{target_dir.rstrip('/')}/{base}",
+                            False,
+                            seg_inherited=seg_inherited,
+                            skip_braces=skip_braces,
+                        )
             elif len(pos) >= 2:
                 dst = pos[-1]
-                add_target(dst, False)
+                add_target(dst, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
                 if dst.endswith("/") or _is_dir_safe(dst, repo_root):
                     for src in pos[:-1]:
                         base = Path(src.rstrip("/")).name
                         if base:
-                            add_target(f"{dst.rstrip('/')}/{base}", False)
-            continue
+                            add_target(
+                                f"{dst.rstrip('/')}/{base}",
+                                False,
+                                seg_inherited=seg_inherited,
+                                skip_braces=skip_braces,
+                            )
+            return finish_writer()
 
-        git_sub = _git_subcommand(norm_argv)
+        git_sub = _git_subcommand(w_argv)
         if git_sub is not None and git_sub[0] == "apply":
             sub_args = git_sub[1]
             if any(t in ("--check", "--stat", "--numstat", "--summary", "--dry-run") for t in sub_args):
-                continue
+                return False
             strip_level: int | None = 1
-            patch_files: list[str] = list(seg.input_redirects)
+            patch_files: list[str] = list(input_redirects)
             j = 0
             n = len(sub_args)
             after_dd = False
@@ -1964,6 +2941,7 @@ def _shell_write_targets(
                         continue
                 patch_files.append(tok)
                 j += 1
+            patch_files.extend(extra_operands)
             found_targets: list[str] = []
             for pf in patch_files:
                 ptxt = _read_existing(pf, repo_root)
@@ -1977,17 +2955,17 @@ def _shell_write_targets(
                     found_targets.extend(_extract_patch_targets(body_text, strip_level))
             if found_targets:
                 for t in found_targets:
-                    add_target(t, False)
-            else:
+                    add_target(t, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            elif not unknown_fallback and not find_start_points:
                 has_opaque_patch = True
-            continue
+            return finish_writer()
 
         if cmd_name == "patch":
-            args = norm_argv[1:]
+            args = w_argv[1:]
             if any(t in ("--dry-run", "--check") for t in args):
-                continue
+                return False
             strip_level = None
-            patch_files = list(seg.input_redirects)
+            patch_files = list(input_redirects)
             explicit_targets: list[str] = []
             pos = []
             j = 0
@@ -2040,6 +3018,7 @@ def _shell_write_targets(
                 explicit_targets.append(pos[0])
             if len(pos) >= 2:
                 patch_files.append(pos[1])
+            patch_files.extend(extra_operands)
             found_targets = list(explicit_targets)
             for pf in patch_files:
                 ptxt = _read_existing(pf, repo_root)
@@ -2053,31 +3032,127 @@ def _shell_write_targets(
                     found_targets.extend(_extract_patch_targets(body_text, strip_level))
             if found_targets:
                 for t in found_targets:
-                    add_target(t, False)
-            else:
+                    add_target(t, False, seg_inherited=seg_inherited, skip_braces=skip_braces)
+            elif not unknown_fallback and not find_start_points:
                 has_opaque_patch = True
+            return finish_writer()
+
+        return False
+
+    for seg in segments:
+        for _op, target in seg.redirects:
+            add_target(target, False, seg_inherited=seg.inherited_targets)
+
+        norm_argv, operands_from_stdin = _unwrap_argv(seg.argv)
+        if not norm_argv:
             continue
+        cmd_name = Path(norm_argv[0]).name
+
+        if cmd_name == "find":
+            start_points, has_delete, exec_argvs = _find_actions(norm_argv)
+            if has_delete:
+                for sp in start_points:
+                    add_target(sp, True, is_unknown=True)
+            for sub_argv in exec_argvs:
+                sub_norm, _sub_stdin = _unwrap_argv(sub_argv)
+                if not sub_norm:
+                    continue
+                has_braces = any("{}" in tok for tok in sub_norm)
+                sp_list = start_points if has_braces else ()
+                if scan_writer_argv(
+                    sub_norm,
+                    find_start_points=sp_list,
+                    skip_braces=True,
+                ):
+                    continue
+                sub_family = _interpreter_family(Path(sub_norm[0]).name)
+                if sub_family in ("perl", "ruby"):
+                    is_inplace, code_snippets, file_args = _parse_perl_ruby_args(sub_norm)
+                    wrote = is_inplace
+                    if is_inplace:
+                        for f in file_args:
+                            add_target(f, False, skip_braces=True)
+                    for snippet in code_snippets:
+                        if scan_inline_code(sub_family, snippet, file_args, skip_braces=True):
+                            wrote = True
+                    if wrote and has_braces:
+                        for sp in start_points:
+                            add_target(sp, True, is_unknown=True)
+                elif sub_family == "python":
+                    code_snippets, extra_args = _parse_python_args(sub_norm)
+                    for snippet in code_snippets:
+                        if scan_inline_code("python", snippet, extra_args, skip_braces=True):
+                            if has_braces:
+                                for sp in start_points:
+                                    add_target(sp, True, is_unknown=True)
+                elif sub_family == "node":
+                    code_snippets, extra_args = _parse_node_args(sub_norm)
+                    for snippet in code_snippets:
+                        if scan_inline_code("node", snippet, extra_args, skip_braces=True):
+                            if has_braces:
+                                for sp in start_points:
+                                    add_target(sp, True, is_unknown=True)
+            continue
+
+        if operands_from_stdin:
+            repl_tok = _xargs_replace_token(seg.argv)
+            if seg.piped_literal is not None:
+                words = seg.piped_literal.split()
+                if repl_tok is not None:
+                    for w in words:
+                        expanded_argv = [
+                            norm_argv[0],
+                            *(tok.replace(repl_tok, w) for tok in norm_argv[1:]),
+                        ]
+                        scan_writer_argv(
+                            expanded_argv,
+                            input_redirects=seg.input_redirects,
+                            seg_inherited=seg.inherited_targets,
+                        )
+                    continue
+                if scan_writer_argv(
+                    norm_argv,
+                    input_redirects=seg.input_redirects,
+                    extra_operands=words,
+                    seg_inherited=seg.inherited_targets,
+                ):
+                    continue
+            else:
+                if scan_writer_argv(
+                    norm_argv,
+                    input_redirects=seg.input_redirects,
+                    unknown_fallback=True,
+                    seg_inherited=seg.inherited_targets,
+                ):
+                    continue
+        else:
+            if scan_writer_argv(
+                norm_argv,
+                input_redirects=seg.input_redirects,
+                seg_inherited=seg.inherited_targets,
+            ):
+                continue
 
         family = _interpreter_family(cmd_name)
         if family in ("perl", "ruby"):
             is_inplace, code_snippets, file_args = _parse_perl_ruby_args(norm_argv)
             if is_inplace:
                 for f in file_args:
-                    add_target(f, False)
+                    add_target(f, False, seg_inherited=seg.inherited_targets)
             for snippet in code_snippets:
-                scan_inline_code(family, snippet, file_args)
+                scan_inline_code(family, snippet, file_args, seg_inherited=seg.inherited_targets)
             continue
 
         if family == "python":
             code_snippets, extra_args = _parse_python_args(norm_argv)
             for snippet in code_snippets:
-                scan_inline_code("python", snippet, extra_args)
+                scan_inline_code("python", snippet, extra_args, seg_inherited=seg.inherited_targets)
             continue
 
         if family == "node":
             code_snippets, extra_args = _parse_node_args(norm_argv)
             for snippet in code_snippets:
-                scan_inline_code("node", snippet, extra_args)
+                scan_inline_code("node", snippet, extra_args, seg_inherited=seg.inherited_targets)
             continue
 
     # Scan interpreter heredocs (including piped forms like `cat << 'EOF' | python3`)
@@ -2091,18 +3166,33 @@ def _shell_write_targets(
                 extra = [t for t in na[1:] if not t.startswith("-") and t != "-"]
                 scan_inline_code(fam, body_text, extra)
 
-    return sorted(merged.items()), has_opaque_patch
+    return [(rel, merged[rel], unknown_map.get(rel, False)) for rel in sorted(merged)], has_opaque_patch
 
 
-def _run_gate_script(
-    repo_root: Path, script_rel: str, extra_args: list[str] | None = None, timeout: int = 10
-) -> tuple[int, str]:
+_STOP_GATES: tuple[tuple[str, list[str]], ...] = (
+    ("scripts/check_docs_chain.py", []),
+    ("scripts/generate_docs_index.py", ["--check"]),
+    ("scripts/agent_surfaces.py", ["check"]),
+    ("scripts/build_bootstrap.py", ["--check"]),
+)
+
+
+def _resolve_gate_script(repo_root: Path, script_rel: str) -> Path | None:
     script = (
         repo_root / ".sdlc" / script_rel if script_rel.startswith("scripts/") else repo_root / script_rel
     )
     if not script.is_file():
         script = repo_root / script_rel
     if not script.is_file():
+        return None
+    return script
+
+
+def _run_gate_script(
+    repo_root: Path, script_rel: str, extra_args: list[str] | None = None, timeout: float = 10.0
+) -> tuple[int, str]:
+    script = _resolve_gate_script(repo_root, script_rel)
+    if script is None:
         return 0, ""
     cmd = [sys.executable, str(script), *(extra_args or [])]
     try:
@@ -2241,27 +3331,36 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
     write_targets, has_opaque_patch = _shell_write_targets(segments, heredocs, repo_root)
     protected_paths = tuple(str(p) for p in (cfg.get("protected_paths") or ()))
 
+    def maybe_hint(reason: str, is_unknown: bool) -> str:
+        return reason + _UNKNOWN_TARGET_SUFFIX if is_unknown else reason
+
     # 1. protected_paths (unconditional)
-    for target_rel, is_dir_dest in write_targets:
+    for target_rel, is_dir_dest, is_unknown in write_targets:
         for prot in protected_paths:
             if _matches_path_rule(target_rel, prot, include_parent_dir_match=is_dir_dest):
                 return _deny(
-                    f"SDLC Policy Violation: shell command modifies `{target_rel}`, which matches "
-                    f"sdlc-guard.json protected_paths (`{prot}`)."
+                    maybe_hint(
+                        f"SDLC Policy Violation: shell command modifies `{target_rel}`, which matches "
+                        f"sdlc-guard.json protected_paths (`{prot}`).",
+                        is_unknown,
+                    )
                 )
 
     # 2. live_receipt_path
     if cfg.get("enable_live_receipt_gate"):
-        for target_rel, is_dir_dest in write_targets:
+        for target_rel, is_dir_dest, is_unknown in write_targets:
             if _matches_path_rule(target_rel, receipt_rel, include_parent_dir_match=is_dir_dest):
                 return _deny(
-                    f"SDLC Policy Violation: `{receipt_rel}` is minted exclusively by "
-                    "scripts/verify_live_receipt.py and may not be edited or forged via shell commands."
+                    maybe_hint(
+                        f"SDLC Policy Violation: `{receipt_rel}` is minted exclusively by "
+                        "scripts/verify_live_receipt.py and may not be edited or forged via shell commands.",
+                        is_unknown,
+                    )
                 )
 
     # 3. Draft spec/plan shell-write block
     if cfg.get("block_self_promotion", True):
-        for target_rel, is_dir_dest in write_targets:
+        for target_rel, is_dir_dest, is_unknown in write_targets:
             is_spec_target = (
                 cfg.get("require_design_confirm", True)
                 and target_rel != "docs/specs/README.md"
@@ -2278,21 +3377,24 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
             )
             if is_spec_target or is_plan_target:
                 return _deny(
-                    f"SDLC Policy Violation: cannot modify `{target_rel}` via shell commands "
-                    "(block_self_promotion enabled). Use structured Write/Edit tools for revisions "
-                    "and pause for human promotion out of `status: draft`."
+                    maybe_hint(
+                        f"SDLC Policy Violation: cannot modify `{target_rel}` via shell commands "
+                        "(block_self_promotion enabled). Use structured Write/Edit tools for revisions "
+                        "and pause for human promotion out of `status: draft`.",
+                        is_unknown,
+                    )
                 )
 
     # 4. code_prefixes
     code_prefixes = tuple(str(p) for p in (cfg.get("code_prefixes") or ()))
-    for target_rel, is_dir_dest in write_targets:
+    for target_rel, is_dir_dest, is_unknown in write_targets:
         if any(
             _matches_path_rule(target_rel, prefix, include_parent_dir_match=is_dir_dest)
             for prefix in code_prefixes
         ):
             reason = _code_edit_block_reason(target_rel, repo_root, cfg)
             if reason is not None:
-                return _deny(reason)
+                return _deny(maybe_hint(reason, is_unknown))
 
     # 5. Opaque patch / git-apply fallback
     if has_opaque_patch:
@@ -2460,6 +3562,20 @@ def check_write(
     )
     if promo_reason is not None:
         return _deny(promo_reason)
+
+    stamp_reason = _approval_stamp_block_reason(
+        rel,
+        path_text,
+        content,
+        previous,
+        repo_root,
+        cfg,
+        is_partial_edit=is_partial_edit,
+        edits=edits,
+        replace_all=replace_all,
+    )
+    if stamp_reason is not None:
+        return _deny(stamp_reason)
 
     # Hard Confirm for Design (Stage 2): new design specs must start at YAML status: draft
     if (
@@ -2729,9 +3845,63 @@ def evaluate_pre_tool_use(
     return {"decision": "allow"}
 
 
-def evaluate_stop(payload: dict[str, Any]) -> dict[str, str]:
-    _ = payload
-    return {"decision": "allow"}
+def evaluate_stop(payload: dict[str, Any], *, repo_root: Path | None = None) -> dict[str, str]:
+    start = time.monotonic()
+    is_antigravity = "terminationReason" in payload
+    if is_antigravity:
+        if payload.get("continuationActive") or payload.get("terminationReason") != "NO_TOOL_CALL":
+            return {"decision": "allow"}
+    elif payload.get("stop_hook_active"):
+        return {"decision": "allow"}
+
+    root = (repo_root or _default_repo_root()).resolve()
+    cfg = load_config(root)
+    if not cfg.get("enable_stop_gate", True):
+        return {"decision": "allow"}
+
+    try:
+        status_proc = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=normal"],
+            capture_output=True,
+            text=True,
+            cwd=root,
+            timeout=2.0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {"decision": "allow"}
+    if status_proc.returncode != 0 or not status_proc.stdout.strip():
+        return {"decision": "allow"}
+
+    failures: list[str] = []
+    for rel, args in _STOP_GATES:
+        gate_timeout = min(2.0, 8.0 - (time.monotonic() - start))
+        if gate_timeout < 0.5:
+            break
+        resolved = _resolve_gate_script(root, rel)
+        if resolved is None:
+            continue
+        code, out = _run_gate_script(root, rel, args, timeout=gate_timeout)
+        if code != 0:
+            try:
+                resolved_rel = resolved.relative_to(root).as_posix()
+            except ValueError:
+                resolved_rel = rel
+            cmd_str = " ".join(["python3", resolved_rel, *args])
+            non_empty = [ln.strip() for ln in out.splitlines() if ln.strip()]
+            tail = " | ".join(non_empty[-10:])[:300]
+            failures.append(f"- {cmd_str} (exit {code}): {tail}")
+
+    if not failures:
+        return {"decision": "allow"}
+
+    header = (
+        f"SDLC Stop gate: {len(failures)} fast check(s) fail on the current working tree. "
+        "Fix them, or tell the user which checks still fail and why, before ending the turn."
+    )
+    reason = (header + "\n" + "\n".join(failures))[:2000]
+    if is_antigravity:
+        return {"decision": "continue", "reason": reason}
+    return {"decision": "deny", "reason": reason}
 
 
 def evaluate_payload(
@@ -2739,13 +3909,13 @@ def evaluate_payload(
 ) -> dict[str, str]:
     if "toolCall" in payload or "tool_name" in payload:
         return evaluate_pre_tool_use(payload, repo_root=repo_root)
-    if "terminationReason" in payload:
-        return evaluate_stop(payload)
+    if "terminationReason" in payload or payload.get("hook_event_name") == "Stop":
+        return evaluate_stop(payload, repo_root=repo_root)
     return {"decision": "allow"}
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Dual-harness PreToolUse SDLC Safety Guard")
+    parser = argparse.ArgumentParser(description="Dual-harness PreToolUse & Stop SDLC Safety Guard")
     parser.add_argument("--repo-root", default=None, help="Override repository root (for tests)")
     args = parser.parse_args(argv)
     repo_root = Path(args.repo_root).resolve() if args.repo_root else _default_repo_root()

@@ -8,9 +8,11 @@ from src.agent.semantic_reviewer import (
     ClaudeReviewer,
     GeminiReviewer,
     OpenAIReviewer,
+    _parse_findings_report,
     get_semantic_reviewer,
 )
-from src.models.review import Verdict
+from src.models import parse_severity
+from src.models.review import Severity, Verdict
 
 
 class TestSemanticReviewer(unittest.TestCase):
@@ -35,14 +37,14 @@ class TestSemanticReviewer(unittest.TestCase):
 
         findings = [
             {
-                "severity": "Important",
+                "severity": "Blocker",
                 "title": "XSS Bug",
                 "message": "Raw HTML rendered",
                 "file_path": "web.py",
                 "line_number": 12,
             },
             {
-                "severity": "Consider",
+                "severity": "Important",
                 "title": "Timeout",
                 "message": "Missing timeout",
                 "file_path": "req.py",
@@ -82,6 +84,8 @@ class TestSemanticReviewer(unittest.TestCase):
         self.assertEqual(report.verdict, Verdict.CHANGES_REQUESTED)
         # 1 Blocker + 1 Important + 5 Nits (capped from 7) = 7 findings
         self.assertEqual(len(report.findings), 7)
+        self.assertEqual(report.findings[0].severity, Severity.BLOCKER)
+        self.assertEqual(report.findings[1].severity, Severity.IMPORTANT)
         self.assertEqual(report.findings[0].rule_id, "CLAUDE-3.7")
 
         # Fallback on network error
@@ -156,6 +160,74 @@ class TestSemanticReviewer(unittest.TestCase):
         prompt = SEMANTIC_REVIEW_SYSTEM_PROMPT.lower()
         self.assertIn("claim-minimality", prompt)
         self.assertIn("speculative", prompt)
+
+    def test_parse_severity_mapping(self):
+        cases = [
+            ("Blocker", Severity.BLOCKER),
+            ("important", Severity.IMPORTANT),
+            ("CONSIDER", Severity.IMPORTANT),
+            ("Nit", Severity.NIT),
+            ("", Severity.IMPORTANT),
+            ("Critical", Severity.IMPORTANT),
+            (None, Severity.IMPORTANT),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(parse_severity(raw), expected)
+
+        report = _parse_findings_report(
+            {
+                "summary": "Parsed",
+                "verdict": "PASS",
+                "findings": [
+                    {"title": "Missing severity", "message": "No severity key"},
+                    {"severity": "Consider", "title": "Legacy label", "message": "Alias"},
+                ],
+            },
+            default_rule_id="SEMANTIC-TEST",
+            model_name="test-model",
+        )
+        self.assertEqual(report.findings[0].severity, Severity.IMPORTANT)
+        self.assertEqual(report.findings[1].severity, Severity.IMPORTANT)
+
+    def test_prompt_uses_blocker_important_nit_ladder(self):
+        self.assertIn(
+            "- Blocker: Breaks behavior, leaks data, or violates a stated policy.",
+            SEMANTIC_REVIEW_SYSTEM_PROMPT,
+        )
+        self.assertIn(
+            "- Important: Real but arguable. Missing guard, fragile assumption.",
+            SEMANTIC_REVIEW_SYSTEM_PROMPT,
+        )
+        self.assertIn(
+            "- Nit: Style, naming, minor phrasing (MAX 5 Nits total, then stop).",
+            SEMANTIC_REVIEW_SYSTEM_PROMPT,
+        )
+        self.assertIn(
+            '"severity": "Blocker" | "Important" | "Nit",',
+            SEMANTIC_REVIEW_SYSTEM_PROMPT,
+        )
+        self.assertNotIn("Consider", SEMANTIC_REVIEW_SYSTEM_PROMPT)
+
+    def test_model_important_is_not_blocker(self):
+        report = _parse_findings_report(
+            {
+                "summary": "Review",
+                "verdict": "CHANGES_REQUESTED",
+                "findings": [
+                    {
+                        "severity": "Important",
+                        "title": "Missing guard",
+                        "message": "Check input bounds",
+                    }
+                ],
+            },
+            default_rule_id="SEMANTIC-TEST",
+            model_name="test-model",
+        )
+        self.assertEqual(len(report.findings), 1)
+        self.assertEqual(report.findings[0].severity, Severity.IMPORTANT)
+        self.assertNotEqual(report.findings[0].severity, Severity.BLOCKER)
 
 
 if __name__ == "__main__":

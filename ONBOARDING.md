@@ -139,7 +139,7 @@ make init && make verify && make eval
      - **Tier 1 (Fast Deterministic)**: AST security analyzer and secret scanner execute in `<0.2s`.
      - **Tier 2 (Gemini, only when the `GEMINI_API_KEY` secret is set)**: Semantic 3-pass review (`Correctness`, `Security`, `Plan Compliance`).
      - **Inline Diff Comments**: Findings inside active diff hunks are published as native GitHub line comments with 1-click ` ```suggestion ` replacement blocks.
-     - **Tally & 5-Nit Cap**: Outputs standardized `Important: n, Consider: n, Nit: n` and caps low-severity nits at 5.
+     - **Tally & 5-Nit Cap**: Outputs standardized `Blocker: n, Important: n, Nit: n` and caps low-severity nits at 5.
   3. **Fix Loop**: The author or a coding agent fixes findings on the same branch and re-runs the review (at most 2 passes). No bot applies fixes automatically.
   4. **Human Approval**: The designated Code Owner reviews findings, verifies `make verify` and `make eval` are green and the plan is stamped `status: shipped` on the branch, and merges with `gh pr merge --merge`.
 

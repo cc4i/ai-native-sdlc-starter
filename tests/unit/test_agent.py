@@ -5,7 +5,7 @@ Unit tests for ReviewAgent orchestrator.
 import unittest
 
 from src.agent.review_agent import ReviewAgent
-from src.models.review import Severity, Verdict
+from src.models.review import Finding, ReviewReport, Severity, Verdict
 
 
 class TestReviewAgent(unittest.TestCase):
@@ -47,6 +47,27 @@ def calculate_tax(amount: float, rate: float) -> float:
         self.assertIn("# PR Review Audit Report", md)
         self.assertIn("BLOCKED", md)
         self.assertIn("Tier 1: Blocker", md)
+
+    def test_render_markdown_tally_uses_blocker_labels(self):
+        findings = [
+            Finding(severity=Severity.BLOCKER, title="B1", message="m1", rule_id="R-1"),
+            Finding(severity=Severity.IMPORTANT, title="I1", message="m2", rule_id="R-2"),
+            Finding(severity=Severity.IMPORTANT, title="I2", message="m3", rule_id="R-3"),
+            *[
+                Finding(severity=Severity.NIT, title=f"N{idx}", message="m", rule_id="R-4")
+                for idx in range(7)
+            ],
+        ]
+        report = ReviewReport(
+            target_name="PR #10",
+            verdict=Verdict.BLOCKED,
+            findings=findings,
+            summary="Blocked",
+        )
+        md = self.agent.render_markdown(report)
+        self.assertIn("**Severity Tally**: `Blocker: 1, Important: 2, Nit: 5`", md)
+        self.assertIn("*Blocker: 1, Important: 2, Nit: 5*", md)
+        self.assertNotIn("Consider", md)
 
 
 if __name__ == "__main__":

@@ -33,12 +33,12 @@ class TestGitHubReviewPublisher(unittest.TestCase):
             findings.append(Finding(severity=Severity.NIT, title=f"N{i}", message="nit"))
 
         tally = self.publisher.calculate_tally(findings)
-        self.assertEqual(tally["important"], 1)
-        self.assertEqual(tally["consider"], 2)
+        self.assertEqual(tally["blocker"], 1)
+        self.assertEqual(tally["important"], 2)
         self.assertEqual(tally["nit"], 5)  # capped at 5
 
         tally_line = self.publisher.format_tally_line(findings)
-        self.assertEqual(tally_line, "Important: 1, Consider: 2, Nit: 5")
+        self.assertEqual(tally_line, "Blocker: 1, Important: 2, Nit: 5")
 
     def test_build_inline_comment_body_with_suggestion(self):
         finding = Finding(
@@ -49,7 +49,7 @@ class TestGitHubReviewPublisher(unittest.TestCase):
             rule_id="SEC-001",
         )
         body = self.publisher.build_inline_comment_body(finding)
-        self.assertIn("🚨 Important: Dangerous eval", body)
+        self.assertIn("🚨 Blocker: Dangerous eval", body)
         self.assertIn("```suggestion", body)
         self.assertIn("ast.literal_eval(user_input)", body)
         self.assertIn("*Rule: `SEC-001`*", body)
@@ -92,7 +92,7 @@ class TestGitHubReviewPublisher(unittest.TestCase):
         # Summary finding is in the review body
         self.assertIn("Additional Findings (File / Global Scope)", payload["body"])
         self.assertIn("Missing config at file top", payload["body"])
-        self.assertIn("Important: 1, Consider: 1, Nit: 0", payload["body"])
+        self.assertIn("Blocker: 1, Important: 1, Nit: 0", payload["body"])
 
     def test_build_review_payload_enforces_nit_cap_on_inline_and_summary(self):
         publisher = GitHubReviewPublisher(nit_cap=3)
@@ -156,7 +156,7 @@ class TestGitHubReviewPublisher(unittest.TestCase):
         self.assertNotIn("Additional Findings (File / Global Scope)", payload["body"])
         self.assertNotIn("Summary Nit 0", payload["body"])
         self.assertNotIn("Summary Nit 1", payload["body"])
-        self.assertIn("Important: 1, Consider: 1, Nit: 3", payload["body"])
+        self.assertIn("Blocker: 1, Important: 1, Nit: 3", payload["body"])
 
     def test_build_review_payload_shares_nit_cap_between_inline_and_summary(self):
         publisher = GitHubReviewPublisher(nit_cap=3)
@@ -209,7 +209,7 @@ class TestGitHubReviewPublisher(unittest.TestCase):
         self.assertIn("Summary Nit 0", payload["body"])
         self.assertIn("Summary Nit 1", payload["body"])
         self.assertNotIn("Summary Nit 2", payload["body"])
-        self.assertIn("Important: 0, Consider: 1, Nit: 3", payload["body"])
+        self.assertIn("Blocker: 0, Important: 1, Nit: 3", payload["body"])
 
     def test_build_review_payload_nit_cap_zero_omits_all_nits(self):
         publisher = GitHubReviewPublisher(nit_cap=0)
@@ -242,7 +242,7 @@ class TestGitHubReviewPublisher(unittest.TestCase):
         self.assertEqual(len(payload["comments"]), 1)
         self.assertIn("Blocker Only", payload["comments"][0]["body"])
         self.assertNotIn("Additional Findings", payload["body"])
-        self.assertIn("Important: 1, Consider: 0, Nit: 0", payload["body"])
+        self.assertIn("Blocker: 1, Important: 0, Nit: 0", payload["body"])
 
     def test_build_review_payload_preserves_dotfile_and_diff_resolved_paths(self):
         dot_diff = """diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
@@ -285,6 +285,78 @@ index 1111111..2222222 100644
         self.assertEqual(len(payload["comments"]), 2)
         self.assertEqual(payload["comments"][0]["path"], ".github/workflows/ci.yml")
         self.assertEqual(payload["comments"][1]["path"], "src/api.py")
+
+    def test_inline_badges_use_blocker_important_nit(self):
+        blocker_body = self.publisher.build_inline_comment_body(
+            Finding(
+                severity=Severity.BLOCKER,
+                title="B",
+                message="m1",
+                file_path="src/api.py",
+                line_number=10,
+            )
+        )
+        important_body = self.publisher.build_inline_comment_body(
+            Finding(
+                severity=Severity.IMPORTANT,
+                title="I",
+                message="m2",
+                file_path="src/api.py",
+                line_number=11,
+            )
+        )
+        nit_body = self.publisher.build_inline_comment_body(
+            Finding(
+                severity=Severity.NIT,
+                title="N",
+                message="m3",
+                file_path="src/api.py",
+                line_number=12,
+            )
+        )
+        self.assertTrue(blocker_body.startswith("### 🚨 Blocker:"))
+        self.assertTrue(important_body.startswith("### ⚠️ Important:"))
+        self.assertTrue(nit_body.startswith("### 💡 Nit:"))
+
+        findings = [
+            Finding(
+                severity=Severity.BLOCKER,
+                title="B",
+                message="m1",
+                file_path="src/api.py",
+                line_number=10,
+            ),
+            Finding(
+                severity=Severity.IMPORTANT,
+                title="I1",
+                message="m2",
+                file_path="src/api.py",
+                line_number=11,
+            ),
+            Finding(
+                severity=Severity.IMPORTANT,
+                title="I2",
+                message="m3",
+                file_path="src/api.py",
+                line_number=12,
+            ),
+            *[
+                Finding(
+                    severity=Severity.NIT,
+                    title=f"N{idx}",
+                    message="m",
+                    file_path="src/api.py",
+                    line_number=12,
+                )
+                for idx in range(7)
+            ],
+        ]
+        report = ReviewReport(target_name="PR #5", verdict=Verdict.BLOCKED, findings=findings)
+        payload = self.publisher.build_review_payload(report=report, diff_parser=self.diff_parser)
+        self.assertIn("Blocker: 1, Important: 2, Nit: 5", payload["body"])
+        self.assertNotIn("Consider", payload["body"])
+        for comment in payload["comments"]:
+            self.assertNotIn("Consider", comment["body"])
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import os
@@ -918,7 +919,9 @@ class TestBootstrapE2E(unittest.TestCase):
             agents_path = target / "AGENTS.md"
             agents_path.write_text(
                 agents_path.read_text(encoding="utf-8").replace(
-                    "| `intent-capture` | `product-owner` |", "| `intent-capture`; `team-style` | `product-owner` |", 1
+                    "| `intent-capture`; `bug-fix` for a reproducible defect | `product-owner` |",
+                    "| `intent-capture`; `bug-fix` for a reproducible defect; `team-style` | `product-owner` |",
+                    1,
                 ),
                 encoding="utf-8",
             )
@@ -1894,6 +1897,118 @@ class TestBootstrapE2E(unittest.TestCase):
             rf = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--force", "--yes"], Path(tmpdir))
             self.assertEqual(rf.returncode, 0, rf.stdout + rf.stderr)
             self.assertEqual(_run(["git", "config", "--get", "core.hooksPath"], target).stdout.strip(), ".githooks")
+
+    def test_layout_tokens_in_shipped_skills(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tidy = Path(tmpdir) / "tidy-skills"
+            res_tidy = _run(["bash", str(BOOTSTRAP_ROOT), str(tidy), "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(res_tidy.returncode, 0, res_tidy.stdout + res_tidy.stderr)
+            self.assertIn("`.sdlc/bands.yaml`", (tidy / ".agents" / "skills" / "intent-capture" / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertIn("`.sdlc/bands.yaml`", (tidy / ".agents" / "skills" / "bug-fix" / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertIn(".sdlc/scripts/generate_docs_index.py", (tidy / ".agents" / "skills" / "bug-fix" / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertIn("`.sdlc/guard.json`", (tidy / ".agents" / "skills" / "drift-report" / "SKILL.md").read_text(encoding="utf-8"))
+            for path in sorted((tidy / ".agents").rglob("*")):
+                if path.is_file() and not path.is_symlink():
+                    text = path.read_text(encoding="utf-8")
+                    for tok in ("@BANDS_CFG_REL@", "@GUARD_CFG_REL@", "@SDLC_SCRIPTS_REL@", "@REVIEW_REL@"):
+                        self.assertNotIn(tok, text, f"Unexpanded token {tok} in {path}")
+
+            flat = Path(tmpdir) / "flat-skills"
+            flat.mkdir()
+            (flat / "sdlc-guard.json").write_text('{"code_prefixes": ["src/"]}\n', encoding="utf-8")
+            res_flat = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(flat), "--stack=python", "--update", "--keep-layout", "--yes"],
+                Path(tmpdir),
+            )
+            self.assertEqual(res_flat.returncode, 0, res_flat.stdout + res_flat.stderr)
+            intent_flat = (flat / ".agents" / "skills" / "intent-capture" / "SKILL.md").read_text(encoding="utf-8")
+            bug_flat = (flat / ".agents" / "skills" / "bug-fix" / "SKILL.md").read_text(encoding="utf-8")
+            drift_flat = (flat / ".agents" / "skills" / "drift-report" / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("`bands.yaml`", intent_flat)
+            self.assertNotIn(".sdlc/bands.yaml", intent_flat)
+            self.assertIn("`bands.yaml`", bug_flat)
+            self.assertIn("scripts/generate_docs_index.py", bug_flat)
+            self.assertIn("`sdlc-guard.json`", drift_flat)
+            self.assertNotIn(".sdlc/guard.json", drift_flat)
+            for path in sorted((flat / ".agents").rglob("*")):
+                if path.is_file() and not path.is_symlink():
+                    text = path.read_text(encoding="utf-8")
+                    for tok in ("@BANDS_CFG_REL@", "@GUARD_CFG_REL@", "@SDLC_SCRIPTS_REL@", "@REVIEW_REL@"):
+                        self.assertNotIn(tok, text, f"Unexpanded token {tok} in {path}")
+
+    def test_secure_api_checklist_and_bug_fix_ship(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "checklist-and-bugfix"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            shipped_checklist = target / ".agents" / "skills" / "secure-api-design" / "checklist.md"
+            starter_checklist = REPO_ROOT / ".agents" / "skills" / "secure-api-design" / "checklist.md"
+            self.assertTrue(shipped_checklist.is_file())
+            self.assertEqual(shipped_checklist.read_bytes(), starter_checklist.read_bytes())
+
+            bug_fix_skill = target / ".agents" / "skills" / "bug-fix" / "SKILL.md"
+            self.assertTrue(bug_fix_skill.is_file())
+            self.assertIn("name: bug-fix\n", bug_fix_skill.read_text(encoding="utf-8"))
+
+            agents_lines = (target / "AGENTS.md").read_text(encoding="utf-8").splitlines()
+            stage1_lines = [line for line in agents_lines if line.startswith("| **1. Intent**")]
+            self.assertEqual(len(stage1_lines), 1, agents_lines)
+            self.assertIn("`bug-fix`", stage1_lines[0])
+
+            surfaces = _run(["python3", ".sdlc/scripts/agent_surfaces.py", "check"], target)
+            self.assertEqual(surfaces.returncode, 0, surfaces.stdout + surfaces.stderr)
+            self.assertIn("agent-surfaces: consistent", surfaces.stdout)
+
+    def test_bootstrapped_guard_config_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "guard-keys"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            guard_cfg = json.loads((target / ".sdlc" / "guard.json").read_text(encoding="utf-8"))
+            self.assertIs(guard_cfg.get("block_self_promotion"), True)
+            self.assertIs(guard_cfg.get("require_approval_stamp"), True)
+            self.assertEqual(guard_cfg.get("approval_stamp_since"), "")
+            self.assertIs(guard_cfg.get("enable_stop_gate"), True)
+
+    def test_update_created_guard_config_sets_approval_stamp_since(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old = self._old_release("10e955f", Path(tmpdir) / "old.sh")
+            target = Path(tmpdir) / "stamp-since-update"
+            res = _run(["bash", str(old), str(target), "--name=StampSince", "--stack=python"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            (target / "sdlc-guard.json").unlink()
+
+            today = datetime.date.today()
+            today_str = today.isoformat()
+            tomorrow_str = (today + datetime.timedelta(days=1)).isoformat()
+            spec_path = target / "docs" / "specs" / f"{today_str}-existing-design.md"
+            spec_path.parent.mkdir(parents=True, exist_ok=True)
+            spec_path.write_text(
+                "---\n"
+                "slug: existing\n"
+                "kind: spec\n"
+                "status: approved\n"
+                "---\n\n"
+                "# Existing Approved Spec\n\n"
+                "## 3.1 System Architecture Diagram\n\n"
+                "```mermaid\nflowchart LR\n    Client --> Service\n```\n\n"
+                "## 3.2 Sequence Diagram\n\n"
+                "N/A: single-hop service.\n\n"
+                "## 4. Alternatives Considered\n\n"
+                "- Rejected polling in favor of direct call.\n",
+                encoding="utf-8",
+            )
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            guard_cfg = json.loads((target / ".sdlc" / "guard.json").read_text(encoding="utf-8"))
+            self.assertEqual(guard_cfg.get("approval_stamp_since"), tomorrow_str)
+
+            chk = _run(["python3", ".sdlc/scripts/check_docs_chain.py"], target)
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+            ver = _run(["make", "verify"], target)
+            self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
 
 
 if __name__ == "__main__":

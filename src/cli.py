@@ -14,13 +14,27 @@ from src.tools.diff_parser import DiffParser
 from src.tools.github_publisher import GitHubReviewPublisher
 
 
+class _DeprecatedStrictFlagAction(argparse.Action):
+    """Forward the hidden deprecated strict flag to strict_semantic_important."""
+
+    def __init__(self, option_strings, dest, **kwargs):
+        super().__init__(option_strings, dest, nargs=0, **kwargs)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(
+            "warning: --strict-semantic-consider is deprecated; use --strict-semantic-important",
+            file=sys.stderr,
+        )
+        setattr(namespace, self.dest, True)
+
+
 def merge_semantic_report(
     report: ReviewReport,
     semantic_report: ReviewReport | None,
     *,
-    strict_semantic_consider: bool = False,
+    strict_semantic_important: bool = False,
 ) -> ReviewReport:
-    """Merge Pass 2 semantic findings into Pass 1 report without blocking on Consider by default."""
+    """Merge Pass 2 semantic findings into Pass 1 report without blocking on Important by default."""
     if not semantic_report or not semantic_report.findings:
         return report
 
@@ -33,10 +47,10 @@ def merge_semantic_report(
 
     advisory_count = sum(1 for f in semantic_report.findings if f.severity == Severity.IMPORTANT)
     if advisory_count and report.verdict == Verdict.PASS:
-        if strict_semantic_consider:
+        if strict_semantic_important:
             report.verdict = Verdict.CHANGES_REQUESTED
             report.summary = (
-                f"Changes Requested: Strict semantic Consider gate flagged {advisory_count} "
+                f"Changes Requested: Strict semantic Important gate flagged {advisory_count} "
                 "advisory finding(s)."
             )
         else:
@@ -118,9 +132,17 @@ def main():
         help="Enable semantic review with configured LLM provider",
     )
     review_pr_parser.add_argument(
-        "--strict-semantic-consider",
+        "--strict-semantic-important",
+        dest="strict_semantic_important",
         action="store_true",
-        help="Escalate semantic 'Consider' findings to blocking CHANGES_REQUESTED (advisory by default)",
+        help="Escalate semantic 'Important' findings to blocking CHANGES_REQUESTED (advisory by default)",
+    )
+    review_pr_parser.add_argument(
+        "--strict-semantic-consider",
+        dest="strict_semantic_important",
+        action=_DeprecatedStrictFlagAction,
+        default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
     )
     review_pr_parser.add_argument("--model", help="LLM model name (optional)", default=None)
 
@@ -213,7 +235,7 @@ def main():
                 report = merge_semantic_report(
                     report,
                     semantic_report,
-                    strict_semantic_consider=getattr(args, "strict_semantic_consider", False),
+                    strict_semantic_important=getattr(args, "strict_semantic_important", False),
                 )
 
         # If --inline-json requested, format and write GitHub PR Review payload

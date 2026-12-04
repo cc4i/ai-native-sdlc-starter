@@ -1,6 +1,6 @@
 ---
 name: tdd
-description: "Stage 3 (Build). Behavioral Test-Driven Development (TDD). Use when building features or fixing bugs test-first with vertical slices, pre-agreed public seams, and boundary-only mocking."
+description: "Stage 3 (Build). Behavioral Test-Driven Development (TDD). Use when building plan steps test-first with vertical slices, pre-agreed public seams, and boundary-only mocking."
 ---
 
 # Test-Driven Development
@@ -32,3 +32,16 @@ A **seam** is the public boundary where behavior is observed without reaching in
 2. **Minimal green**: Write only enough production code to make that test pass.
 3. **Never weaken failing tests**: Fix implementation code unless the test itself is proven to contradict `spec.md`.
 4. **Keep verification green**: Run `make verify` after every atomic slice.
+
+## Do NOT use when
+- Entry point for a reported defect (→ `bug-fix`).
+- No approved or in-progress plan (→ `plan-author`).
+- Docs-only change.
+
+## Output checklist
+- [ ] Each slice's Red observed failing for the expected reason before code.
+- [ ] Minimal Green.
+- [ ] No weakened, skipped, or deleted tests.
+- [ ] Mocks only at boundaries.
+- [ ] `make verify` after each slice.
+- [ ] Plan box ticked per step.

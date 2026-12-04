@@ -101,6 +101,21 @@ class TestGenerateDocsIndex(unittest.TestCase):
         index = (self.repo / "docs" / "INDEX.md").read_text(encoding="utf-8")
         self.assertIn("Legacy numbered milestones", index)
 
+    def test_crlf_and_quoted_front_matter_indexed(self):
+        (self.repo / "docs" / "specs" / "2026-11-30-crlf-design.md").write_bytes(
+            b'---\r\nslug: "crlf-demo"\r\nkind: \'spec\' # note\r\nstatus: "approved"\r\n---\r\n# CRLF\r\n'
+        )
+        res = subprocess.run(
+            [sys.executable, str(GEN_SCRIPT), "--repo", str(self.repo)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        index = (self.repo / "docs" / "INDEX.md").read_text(encoding="utf-8")
+        self.assertIn("## crlf-demo", index)
+        self.assertIn("2026-11-30-crlf-design.md", index)
+        self.assertIn("approved", index)
+
 
 if __name__ == "__main__":
     unittest.main()

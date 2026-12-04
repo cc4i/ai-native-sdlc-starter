@@ -766,6 +766,7 @@ mkdir -p \
     .githooks \
     .claude \
     .agents/skills/adversarial-review \
+    .agents/skills/bug-fix \
     .agents/skills/drift-report \
     .agents/skills/intent-capture \
     .agents/skills/plan-author \
@@ -805,11 +806,13 @@ if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}📝 (2/7) Writing lifecycl
 # ------------------------------------------------------------------------------
 if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}🧠 (3/7) Installing skills, subagents, and dual-harness safety hooks...${RESET}"; fi
 : SDLC_EMBED skill-adversarial-review
+: SDLC_EMBED skill-bug-fix
 : SDLC_EMBED skill-drift-report
 : SDLC_EMBED skill-intent-capture
 : SDLC_EMBED skill-plan-author
 : SDLC_EMBED skill-pr-review
 : SDLC_EMBED skill-secure-api-design
+: SDLC_EMBED skill-secure-api-design-checklist
 : SDLC_EMBED skill-spec-architect
 : SDLC_EMBED skill-tdd
 : SDLC_EMBED skill-tdd-mocking
@@ -870,6 +873,10 @@ cat << EOF > "${GUARD_CFG_REL}"
   ],
   "require_plan_before_code": true,
   "require_design_confirm": true,
+  "block_self_promotion": true,
+  "require_approval_stamp": true,
+  "approval_stamp_since": "",
+  "enable_stop_gate": true,
   "enforce_plan_file_boundary": false,
   "require_spec_mermaid": true,
   "spec_mermaid_since": "",
@@ -1233,6 +1240,7 @@ if has_prev_manifest:
 CATALOG_SKILLS = {
     "intent-capture", "spec-architect", "plan-author", "adversarial-review",
     "secure-api-design", "tdd", "verifier-loop", "pr-review", "drift-report",
+    "bug-fix",
 }
 LEGACY_RULE_FILES = [
     "GEMINI.md", "CODEX.md", ".cursorrules", ".cursor/rules/sdlc.mdc",
@@ -1885,16 +1893,27 @@ if not summary_only:
                 mutated = True
                 if rel in (".sdlc/guard.json", "sdlc-guard.json"):
                     legacy_max = _detect_legacy_max_number()
-                    if legacy_max is not None:
-                        try:
-                            guard_obj = json.loads(dst_path.read_text(encoding="utf-8"))
-                            if isinstance(guard_obj, dict) and guard_obj.get("legacy_max_number", -1) < legacy_max:
+                    try:
+                        guard_obj = json.loads(dst_path.read_text(encoding="utf-8"))
+                        if isinstance(guard_obj, dict):
+                            guard_changed = False
+                            if legacy_max is not None and guard_obj.get("legacy_max_number", -1) < legacy_max:
                                 guard_obj["legacy_max_number"] = legacy_max
+                                guard_changed = True
+                            if (
+                                guard_obj.get("require_approval_stamp") is True
+                                and guard_obj.get("approval_stamp_since") == ""
+                            ):
+                                guard_obj["approval_stamp_since"] = (
+                                    dt.date.today() + dt.timedelta(days=1)
+                                ).isoformat()
+                                guard_changed = True
+                            if guard_changed:
                                 dst_path.write_text(json.dumps(guard_obj, indent=2) + "\n", encoding="utf-8")
-                        except (OSError, json.JSONDecodeError) as exc:
-                            advisories.append(
-                                f"[ADVISORY] {rel} could not be updated with legacy_max_number ({exc})."
-                            )
+                    except (OSError, json.JSONDecodeError) as exc:
+                        advisories.append(
+                            f"[ADVISORY] {rel} could not be updated with legacy_max_number / approval_stamp_since ({exc})."
+                        )
                 if rel == "evals/eval-config.json":
                     eval_cfg_changed = True
                 elif rel == "evals/manifest.json":

@@ -154,7 +154,7 @@ No file is deleted.
 *Characterization tests: a Red step's tests marked **(char)** pin behavior that already holds at `acfd5f3` or that the change must preserve, so they are expected to pass at Red. Never change a (char) test, or the code, to make it fail. "Confirm they fail" applies only to the unmarked tests.*
 
 ### Track A — Execution Group 1: Canonical Front-Matter Parser (three copies) (TDD)
-- [ ] **Step 1.1 (Red)**: Create `tests/unit/test_front_matter_parity.py` with class `TestFrontMatterParity`:
+- [x] **Step 1.1 (Red)**: Create `tests/unit/test_front_matter_parity.py` with class `TestFrontMatterParity`:
   - `test_behavior_table`: the 16 cases from spec §3.3.I, against `scripts.agent_guard._split_front_matter`.
   - `test_copies_are_byte_identical`: `ast.get_source_segment` of `_split_front_matter` and `_front_matter_value` in the 4 scripts.
   - `test_approval_stamp_helper_identical`: `_approval_stamp_problems` in `agent_guard.py` and `check_docs_chain.py`.
@@ -165,12 +165,12 @@ No file is deleted.
   - `tests/unit/test_generate_docs_index.py::test_crlf_and_quoted_front_matter_indexed`.
 
   Run `uv run pytest tests/unit/test_front_matter_parity.py tests/unit/test_agent_guard.py tests/unit/test_check_docs_chain.py tests/unit/test_generate_docs_index.py -q`. Confirm the new tests fail: `ImportError` or `AttributeError` for `_split_front_matter`, and `allow != deny` for the CRLF draft.
-- [ ] **Step 1.2 (Green)**: Paste `_front_matter_value` and `_split_front_matter` verbatim from spec §3.3.I into `agent_guard.py`, `check_docs_chain.py`, and `generate_docs_index.py`, placed directly above the existing parser function. Turn `_front_matter_fields`, `read_front_matter`, and `front_matter` into the delegates of §3.3.I.
-- [ ] **Step 1.3 (Green)**: Add `"require_approval_stamp": true`, `"approval_stamp_since": "2026-12-05"`, and `"enable_stop_gate": false` to `sdlc-guard.json`, right after `"block_self_promotion": false`.
-- [ ] **Step 1.4 (Verify)**: Re-run Step 1.1's command with `-k "not test_copies_are_byte_identical and not test_approval_stamp_helper_identical"`; it exits 0. Also run `python3 scripts/check_docs_chain.py` and `python3 scripts/generate_docs_index.py --check`; both exit 0.
+- [x] **Step 1.2 (Green)**: Paste `_front_matter_value` and `_split_front_matter` verbatim from spec §3.3.I into `agent_guard.py`, `check_docs_chain.py`, and `generate_docs_index.py`, placed directly above the existing parser function. Turn `_front_matter_fields`, `read_front_matter`, and `front_matter` into the delegates of §3.3.I.
+- [x] **Step 1.3 (Green)**: Add `"require_approval_stamp": true`, `"approval_stamp_since": "2026-12-05"`, and `"enable_stop_gate": false` to `sdlc-guard.json`, right after `"block_self_promotion": false`.
+- [x] **Step 1.4 (Verify)**: Re-run Step 1.1's command with `-k "not test_copies_are_byte_identical and not test_approval_stamp_helper_identical"`; it exits 0. Also run `python3 scripts/check_docs_chain.py` and `python3 scripts/generate_docs_index.py --check`; both exit 0.
 
 ### Track A — Execution Group 2: Approval Stamps in Docs Chain and Guard (TDD)
-- [ ] **Step 2.1 (Red)**: Add tests. Fixture dates follow the spec §3.3.J.6 date convention (`<T>` = `datetime.date.today()`; no hard-coded stamp dates).
+- [x] **Step 2.1 (Red)**: Add tests. Fixture dates follow the spec §3.3.J.6 date convention (`<T>` = `datetime.date.today()`; no hard-coded stamp dates).
   - In `tests/unit/test_check_docs_chain.py`:
     - `test_approval_stamp_required_when_enabled` (R1)
     - `test_approval_stamp_validation_rules`: one subTest per invalid value in Scenario 10.3, plus a 201-character `approval_ref`
@@ -186,11 +186,11 @@ No file is deleted.
     - `test_restorative_plan_parent_none_allows_code_edit` (6.2 guard part) **(char)**
 
   Confirm they fail.
-- [ ] **Step 2.2 (Green)**: Implement `_approval_stamp_problems` (byte-identical in both files, with messages verbatim from §3.3.J.5) and `check_approval_stamps` R1–R4 with config parsing (§3.3.J.6). Add the summary count `{n} approval stamps`. Implement `_approval_stamp_block_reason` in `check_write` after `_draft_promotion_block_reason` (§3.3.J.7). Add `require_approval_stamp: False`, `approval_stamp_since: ""`, and `enable_stop_gate: True` to `DEFAULT_CONFIG`; `block_self_promotion` stays `True`. Update the module docstrings.
-- [ ] **Step 2.3 (Verify)**: Run `uv run pytest tests/unit/test_check_docs_chain.py tests/unit/test_agent_guard.py tests/unit/test_front_matter_parity.py -k "not test_copies_are_byte_identical" -q` (exit 0), then `python3 scripts/check_docs_chain.py` (exit 0; the Phase 3 spec's stamp passes R2).
+- [x] **Step 2.2 (Green)**: Implement `_approval_stamp_problems` (byte-identical in both files, with messages verbatim from §3.3.J.5) and `check_approval_stamps` R1–R4 with config parsing (§3.3.J.6). Add the summary count `{n} approval stamps`. Implement `_approval_stamp_block_reason` in `check_write` after `_draft_promotion_block_reason` (§3.3.J.7). Add `require_approval_stamp: False`, `approval_stamp_since: ""`, and `enable_stop_gate: True` to `DEFAULT_CONFIG`; `block_self_promotion` stays `True`. Update the module docstrings.
+- [x] **Step 2.3 (Verify)**: Run `uv run pytest tests/unit/test_check_docs_chain.py tests/unit/test_agent_guard.py tests/unit/test_front_matter_parity.py -k "not test_copies_are_byte_identical" -q` (exit 0), then `python3 scripts/check_docs_chain.py` (exit 0; the Phase 3 spec's stamp passes R2).
 
 ### Track A — Execution Group 3: Guard False Positive & Shell Bypasses (TDD)
-- [ ] **Step 3.1 (Red)**: In `tests/unit/test_agent_guard.py`, add tests built on a temp repo with a draft spec and the default config, unless noted. Each case is a subTest, and the forms and expected decisions are verbatim from the scenarios:
+- [x] **Step 3.1 (Red)**: In `tests/unit/test_agent_guard.py`, add tests built on a temp repo with a draft spec and the default config, unless noted. Each case is a subTest, and the forms and expected decisions are verbatim from the scenarios:
   - `test_str_replace_is_not_a_write` (11.1)
   - `test_stdin_fed_shell_code_is_reparsed` (11.2)
   - `test_sudo_timeout_exec_wrappers` (11.3)
@@ -200,7 +200,7 @@ No file is deleted.
   - `test_existing_nested_shell_cases_unchanged` **(char)**, which re-runs the Phase 1 `test_nested_shell_c_and_eval_are_reparsed_for_all_guards` allow list under the new unwrapping
 
   Confirm the deny cases fail (`allow != deny`) and the `str.replace` cases fail (`deny != allow`). The allow subcases of 11.2–11.5 are **(char)**.
-- [ ] **Step 3.2 (Green)**: Implement §3.3.K.1–K.8 exactly:
+- [x] **Step 3.2 (Green)**: Implement §3.3.K.1–K.8 exactly:
   - `_has_path_replace_call` and the regex edits
   - `_ShellSegment.pipe_from_prev` and `herestrings`
   - `_shell_reads_stdin`
@@ -212,10 +212,10 @@ No file is deleted.
   - the unknown-target suffix in `check_bash`
 
   No `shell=True`, `eval`, or bare `except: pass` (AST gate).
-- [ ] **Step 3.3 (Verify)**: Run `uv run pytest tests/unit/test_agent_guard.py -q` and `uv run pytest tests/unit/test_tools.py -k test_repo_scripts_have_zero_ast_findings -q`; both exit 0.
+- [x] **Step 3.3 (Verify)**: Run `uv run pytest tests/unit/test_agent_guard.py -q` and `uv run pytest tests/unit/test_tools.py -k test_repo_scripts_have_zero_ast_findings -q`; both exit 0.
 
 ### Track A — Execution Group 4: Stop Gate (TDD)
-- [ ] **Step 4.1 (Red)**: In `tests/unit/test_agent_guard.py`, add tests on temp git repos whose gate scripts are stubs at `scripts/*.py` that exit 0, exit 1, sleep 3 s, or are absent:
+- [x] **Step 4.1 (Red)**: In `tests/unit/test_agent_guard.py`, add tests on temp git repos whose gate scripts are stubs at `scripts/*.py` that exit 0, exit 1, sleep 3 s, or are absent:
   - `test_stop_gate_antigravity_continue_on_failing_gate` (7.1)
   - `test_stop_gate_claude_exit_2`: subprocess `main()` with a Claude Stop payload on stdin (7.2)
   - `test_stop_gate_allow_conditions` **(char)**: subTests for `continuationActive`, `stop_hook_active`, `USER_CANCELED`, `ERROR`, `MAX_INVOCATIONS`, `model_stop`, a clean tree, `enable_stop_gate: false`, and a non-git dir (7.3)
@@ -225,7 +225,7 @@ No file is deleted.
   - `test_stop_gate_reason_is_truncated` (300 characters per line, 2,000 total)
 
   In `tests/integration/test_hooks.py`, add `test_claude_settings_wires_stop_hook`. Confirm they fail.
-- [ ] **Step 4.2 (Green)**: Implement §3.3.G.1–G.5:
+- [x] **Step 4.2 (Green)**: Implement §3.3.G.1–G.5:
   - dispatch in `evaluate_payload`
   - `evaluate_stop(payload, repo_root=...)`
   - git status with a 2 s timeout
@@ -234,10 +234,10 @@ No file is deleted.
   - float `timeout` in `_run_gate_script`
 
   Add the `Stop` entry to `.claude/settings.json` exactly as in §3.3.G.4. Keep `test_stop_hook_clean_exit` passing unchanged.
-- [ ] **Step 4.3 (Verify)**: Run `uv run pytest tests/unit/test_agent_guard.py tests/integration/test_hooks.py -q`; it exits 0.
+- [x] **Step 4.3 (Verify)**: Run `uv run pytest tests/unit/test_agent_guard.py tests/integration/test_hooks.py -q`; it exits 0.
 
 ### Track A — Execution Group 5: Track A Done
-- [ ] **Step 5.1 (Verify)**: Run:
+- [x] **Step 5.1 (Verify)**: Run:
   - `uv run pytest tests/unit/test_agent_guard.py tests/unit/test_check_docs_chain.py tests/unit/test_generate_docs_index.py tests/unit/test_verify_live_receipt.py tests/integration/test_hooks.py tests/unit/test_front_matter_parity.py -k "not test_copies_are_byte_identical" -q`
   - `uv run ruff check scripts/agent_guard.py scripts/check_docs_chain.py scripts/generate_docs_index.py tests/unit/test_agent_guard.py tests/unit/test_check_docs_chain.py tests/unit/test_generate_docs_index.py tests/integration/test_hooks.py tests/unit/test_front_matter_parity.py`
   - `/usr/bin/python3 -m py_compile scripts/agent_guard.py scripts/check_docs_chain.py scripts/generate_docs_index.py` (Python 3.9 syntax)
@@ -246,28 +246,28 @@ No file is deleted.
   All exit 0. Post `@coordinator [done] Track A` with the outputs.
 
 ### Track B — Execution Group 6: Rules 9–10 (Links & Cross-References) (TDD)
-- [ ] **Step 6.1 (Red)**: In `tests/unit/test_agent_surfaces.py`, add:
+- [x] **Step 6.1 (Red)**: In `tests/unit/test_agent_surfaces.py`, add:
   - `test_rule9_broken_relative_link` (8.1)
   - `test_rule9_ignores_urls_anchors_fences_and_inline_code` **(char)** (8.1)
   - `test_rule10_unknown_skill_and_subagent_refs` (8.2)
   - `test_rule10_companion_skills_and_plugin_slash_commands_pass` **(char)** (8.2)
 
   Confirm they fail.
-- [ ] **Step 6.2 (Green)**: Implement rules 9 and 10 per §3.3.H.1–H.3 (scanned files, fence and inline-code stripping, `COMPANION_SKILLS`, messages verbatim) and call them from `check()`.
-- [ ] **Step 6.3 (Verify)**: Run `uv run pytest tests/unit/test_agent_surfaces.py -q`; it exits 0.
+- [x] **Step 6.2 (Green)**: Implement rules 9 and 10 per §3.3.H.1–H.3 (scanned files, fence and inline-code stripping, `COMPANION_SKILLS`, messages verbatim) and call them from `check()`.
+- [x] **Step 6.3 (Verify)**: Run `uv run pytest tests/unit/test_agent_surfaces.py -q`; it exits 0.
 
 ### Track B — Execution Group 7: Rule 11 (Budgets & Required Sections) (TDD)
-- [ ] **Step 7.1 (Red)**: Add:
+- [x] **Step 7.1 (Red)**: Add:
   - `test_rule11_catalog_skill_missing_sections` (4.2; the fixture adds a catalog-named skill `tdd`)
   - `test_rule11_budgets`: subTests for a 601-word catalog skill, a 1,025-character description, a 601-word catalog subagent, and a 1,201-word support file (8.3)
   - `test_rule11_custom_skill_reports_notes_only` (4.3; uses `main(["check", "--root", …])` and captures stdout for the `note:` lines)
 
   The existing `_valid_repo` fixture uses non-catalog names (`alpha`, `beta`, `reader`, `writer`), so `test_valid_repo_has_no_violations` stays green. Confirm the new tests fail.
-- [ ] **Step 7.2 (Green)**: Implement §3.3.H.4: the constants, catalog sets, word counting, description length (decoded value), section detection, violations for catalog items, and notes for others. `check()` appends notes to its `notes` list.
-- [ ] **Step 7.3 (Verify)**: Run `uv run pytest tests/unit/test_agent_surfaces.py -q`; it exits 0.
+- [x] **Step 7.2 (Green)**: Implement §3.3.H.4: the constants, catalog sets, word counting, description length (decoded value), section detection, violations for catalog items, and notes for others. `check()` appends notes to its `notes` list.
+- [x] **Step 7.3 (Verify)**: Run `uv run pytest tests/unit/test_agent_surfaces.py -q`; it exits 0.
 
 ### Track B — Execution Group 8: Copy Fallback, Placeholder & Parser Copy (TDD)
-- [ ] **Step 8.1 (Red)**: Add:
+- [x] **Step 8.1 (Red)**: Add:
   - `test_sync_falls_back_to_copy_when_symlink_fails`: patch `pathlib.Path.symlink_to` to raise `OSError` (8.4)
   - `test_sync_copy_flag_forces_copy_and_rebuilds_drift` (8.5)
   - `test_check_copy_mode_parity_and_drift` (8.5)
@@ -277,11 +277,11 @@ No file is deleted.
   - `test_parse_front_matter_crlf_and_quotes` (9.2)
 
   Confirm they fail.
-- [ ] **Step 8.2 (Green)**: Implement §3.3.H.5–H.6: the `--copy` flag, auto fallback, marker text verbatim, `copytree`, skip-worktree, `.git/info/exclude`, placeholder replacement, copy-mode rule 2 and its note, and the docstring. Paste the canonical parser from spec §3.3.I verbatim and turn `parse_front_matter` into the delegate.
-- [ ] **Step 8.3 (Verify)**: Run `uv run pytest tests/unit/test_agent_surfaces.py -q`; it exits 0.
+- [x] **Step 8.2 (Green)**: Implement §3.3.H.5–H.6: the `--copy` flag, auto fallback, marker text verbatim, `copytree`, skip-worktree, `.git/info/exclude`, placeholder replacement, copy-mode rule 2 and its note, and the docstring. Paste the canonical parser from spec §3.3.I verbatim and turn `parse_front_matter` into the delegate.
+- [x] **Step 8.3 (Verify)**: Run `uv run pytest tests/unit/test_agent_surfaces.py -q`; it exits 0.
 
 ### Track B — Execution Group 9: Track B Done
-- [ ] **Step 9.1 (Verify)**: Run:
+- [x] **Step 9.1 (Verify)**: Run:
   - `uv run pytest tests/unit/test_agent_surfaces.py -q`
   - `uv run ruff check scripts/agent_surfaces.py tests/unit/test_agent_surfaces.py`
   - `/usr/bin/python3 -m py_compile scripts/agent_surfaces.py`
@@ -289,7 +289,7 @@ No file is deleted.
   All exit 0. Post `@coordinator [done] Track B`.
 
 ### Track C — Execution Group 10: Severity Model & Prompts (TDD)
-- [ ] **Step 10.1 (Red)**: Add:
+- [x] **Step 10.1 (Red)**: Add:
   - In `tests/unit/test_semantic_reviewer.py`:
     - `test_parse_severity_mapping`: `Blocker`, `important`, `CONSIDER`, `Nit`, `""`, `Critical`, and `None` map to BLOCKER, IMPORTANT, IMPORTANT, NIT, IMPORTANT, IMPORTANT, IMPORTANT
     - `test_prompt_uses_blocker_important_nit_ladder` (prompt contains the 3 ladder lines and the schema line verbatim, and no `Consider`)
@@ -297,11 +297,11 @@ No file is deleted.
   - In `tests/unit/test_gemini_reviewer.py`: `test_gemini_prompt_ladder` and `test_consider_alias_maps_to_important`.
 
   Confirm they fail.
-- [ ] **Step 10.2 (Green)**: Implement `parse_severity` in `src/models/review.py` and export it from `src/models/__init__.py`. Replace the ladder and schema text in both prompts (§3.3.A.4). Call `parse_severity` in both parse loops; keep the 5-Nit cap.
-- [ ] **Step 10.3 (Verify)**: Run `uv run pytest tests/unit/test_semantic_reviewer.py tests/unit/test_gemini_reviewer.py -q`; it exits 0.
+- [x] **Step 10.2 (Green)**: Implement `parse_severity` in `src/models/review.py` and export it from `src/models/__init__.py`. Replace the ladder and schema text in both prompts (§3.3.A.4). Call `parse_severity` in both parse loops; keep the 5-Nit cap.
+- [x] **Step 10.3 (Verify)**: Run `uv run pytest tests/unit/test_semantic_reviewer.py tests/unit/test_gemini_reviewer.py -q`; it exits 0.
 
 ### Track C — Execution Group 11: Output Labels & CLI Flag (TDD)
-- [ ] **Step 11.1 (Red)**: Update the 6 label assertions in `tests/unit/test_github_publisher.py` to `Blocker: …, Important: …, Nit: …` and the keys `blocker`/`important`/`nit`; this follows from spec §3.3.A.9. Add `test_inline_badges_use_blocker_important_nit` (1.1). Add `tests/unit/test_agent.py::test_render_markdown_tally_uses_blocker_labels`. In `tests/unit/test_cli_pr.py`:
+- [x] **Step 11.1 (Red)**: Update the 6 label assertions in `tests/unit/test_github_publisher.py` to `Blocker: …, Important: …, Nit: …` and the keys `blocker`/`important`/`nit`; this follows from spec §3.3.A.9. Add `test_inline_badges_use_blocker_important_nit` (1.1). Add `tests/unit/test_agent.py::test_render_markdown_tally_uses_blocker_labels`. In `tests/unit/test_cli_pr.py`:
   - Rename the kwarg to `strict_semantic_important`.
   - Assert the new summary text (1.3).
   - Add `test_semantic_blocker_blocks_without_strict` (1.4).
@@ -310,11 +310,11 @@ No file is deleted.
     - `python3 -m src.cli review-pr --files src/models/review.py --strict-semantic-consider`: exit 0, stderr has the deprecation warning verbatim
 
   Confirm they fail.
-- [ ] **Step 11.2 (Green)**: Implement §3.3.A.5–A.6 in `github_publisher.py`, `review_agent.py`, and `cli.py`: an `argparse.Action` subclass for the alias, with `help=argparse.SUPPRESS`. Edit the `.github/workflows/ci.yml:133` comment to `# Pass 2 "Important" findings publish as non-blocking advisory feedback by default; pass --strict-semantic-important to fail CI on them.` and `ONBOARDING.md:142` to `` `Blocker: n, Important: n, Nit: n` ``.
-- [ ] **Step 11.3 (Verify)**: Run `uv run pytest tests/unit/test_github_publisher.py tests/unit/test_cli_pr.py tests/unit/test_agent.py -q`; it exits 0.
+- [x] **Step 11.2 (Green)**: Implement §3.3.A.5–A.6 in `github_publisher.py`, `review_agent.py`, and `cli.py`: an `argparse.Action` subclass for the alias, with `help=argparse.SUPPRESS`. Edit the `.github/workflows/ci.yml:133` comment to `# Pass 2 "Important" findings publish as non-blocking advisory feedback by default; pass --strict-semantic-important to fail CI on them.` and `ONBOARDING.md:142` to `` `Blocker: n, Important: n, Nit: n` ``.
+- [x] **Step 11.3 (Verify)**: Run `uv run pytest tests/unit/test_github_publisher.py tests/unit/test_cli_pr.py tests/unit/test_agent.py -q`; it exits 0.
 
 ### Track C — Execution Group 12: Track C Done
-- [ ] **Step 12.1 (Verify)**: Run:
+- [x] **Step 12.1 (Verify)**: Run:
   - `uv run pytest tests/unit/test_github_publisher.py tests/unit/test_cli_pr.py tests/unit/test_agent.py tests/unit/test_semantic_reviewer.py tests/unit/test_gemini_reviewer.py tests/integration/test_pr_review.py tests/integration/test_cli.py -q`
   - `uv run ruff check src/ tests/unit/test_github_publisher.py tests/unit/test_cli_pr.py tests/unit/test_agent.py tests/unit/test_semantic_reviewer.py tests/unit/test_gemini_reviewer.py`
   - `python3 -m src.cli review-pr --files src/cli.py`: prints a `Blocker: 0, Important: 0, Nit: 0` tally and exits 0
@@ -323,7 +323,7 @@ No file is deleted.
   Post `@coordinator [done] Track C`.
 
 ### Track D — Execution Group 13: Rulebook, Agents, Templates & READMEs (TDD)
-- [ ] **Step 13.1 (Red)**: In `tests/unit/test_multi_tool_directives.py`:
+- [x] **Step 13.1 (Red)**: In `tests/unit/test_multi_tool_directives.py`:
   - Add `"bug-fix"` to `SKILLS` and change the `test_skill_catalog` docstring to "Exactly the 10 catalog skills".
   - Add `test_rule2_human_instructed_approval_text`: `AGENTS.md` contains `approved_by: <human name>` and `"ok", "looks good", "continue", and silence are not approval`.
   - Add `test_engineer_never_stamps_shipped` (2.3).
@@ -331,17 +331,17 @@ No file is deleted.
   - Add `test_spec_template_sign_off_mirrors_front_matter`.
 
   Confirm they fail. `test_agent_surfaces_check_passes` is integration-only and excluded from Track D runs.
-- [ ] **Step 13.2 (Green)**: Edit `AGENTS.md`: the rule 1 sentence (§F.4); rule 2 verbatim (§J.1); matrix Stage 1 (skills cell and exit), 2a and 2b (exits and gates), 3 (exit), and 5 (exit), with texts verbatim from §B.5, §F.4, and §J.2. Edit:
+- [x] **Step 13.2 (Green)**: Edit `AGENTS.md`: the rule 1 sentence (§F.4); rule 2 verbatim (§J.1); matrix Stage 1 (skills cell and exit), 2a and 2b (exits and gates), 3 (exit), and 5 (exit), with texts verbatim from §B.5, §F.4, and §J.2. Edit:
   - `engineer.md` step 5 (§B.2)
   - `architect.md` boundary (§J.3)
   - `product-owner.md` (§J.3)
   - the `REVIEW.md` governance bullet (§A.7)
   - `spec.template.md` and `plan.template.md` (§J.4, §B.1)
   - `docs/specs/README.md` rule 2 and `docs/plans/README.md` rules 2 and 9 (§J.9, §B.6)
-- [ ] **Step 13.3 (Verify)**: Run `uv run pytest tests/unit/test_multi_tool_directives.py -k "not test_agent_surfaces_check_passes and not test_skill_catalog and not test_trigger_and_tool_matrices" -q` and `python3 scripts/check_agents_md.py`; both exit 0. The two catalog tests pass after Group 14.
+- [x] **Step 13.3 (Verify)**: Run `uv run pytest tests/unit/test_multi_tool_directives.py -k "not test_agent_surfaces_check_passes and not test_skill_catalog and not test_trigger_and_tool_matrices" -q` and `python3 scripts/check_agents_md.py`; both exit 0. The two catalog tests pass after Group 14.
 
 ### Track D — Execution Group 14: Skill Guardrails, secure-api-design & bug-fix (TDD)
-- [ ] **Step 14.1 (Red)**: Add to `tests/unit/test_multi_tool_directives.py`:
+- [x] **Step 14.1 (Red)**: Add to `tests/unit/test_multi_tool_directives.py`:
   - `test_every_skill_has_guardrail_sections` (4.1, content-level: both headings plus at least one bullet each, for all 10 skills)
   - `test_secure_api_checklist_ids_and_owasp_coverage` (5.1: SEC-01..24 in order, API1–API10 each cited, SKILL.md links `[checklist.md](checklist.md)`, ≤ 600 words)
   - `test_bug_fix_skill_contract` (6.1: front matter, the 7 process steps, `parent: none` rule, `bands.yaml` and `python3 scripts/generate_docs_index.py` present)
@@ -349,7 +349,7 @@ No file is deleted.
   - `test_layout_token_sources_present` (`intent-capture` and `bug-fix` contain `` `bands.yaml` ``; `drift-report` contains `` `sdlc-guard.json` `` and no `src/` and `scripts/` hardcoding)
 
   Create `tests/unit/test_severity_taxonomy.py` per §3.3.A.8 with `test_no_retired_severity_labels_in_live_surfaces` and `test_matcher_catches_fixture_line`. Confirm they fail. The live-scan test stays red until Tracks C and E and the rebuild land; that is expected.
-- [ ] **Step 14.2 (Green)**: Add `## Do NOT use when` and `## Output checklist` to all 9 existing skills, with content verbatim from §3.3.D. Apply:
+- [x] **Step 14.2 (Green)**: Add `## Do NOT use when` and `## Output checklist` to all 9 existing skills, with content verbatim from §3.3.D. Apply:
   - the `tdd` description (§D)
   - the drift-report description and body (§C.2)
   - `plan-author` steps 5 and 7 (§B.4, §J.3)
@@ -357,13 +357,13 @@ No file is deleted.
   - `pr-review` step 5 (§B.3)
 
   Rewrite `secure-api-design/SKILL.md` (§E.1). Create `secure-api-design/checklist.md` (§E.2 table as checkbox lines). Create `bug-fix/SKILL.md` (§F.1–F.3). Keep every SKILL.md at or below 600 words (`wc -w`). Follow the §3.3.L layout-path rule. Verbatim embeds (`adversarial-review`, `secure-api-design` and its checklist, `tdd`, `engineer`, `product-owner`) gain no literal `` `REVIEW.md` ``, `` `sdlc-guard.json` ``, `` `bands.yaml` ``, or `scripts/` path.
-- [ ] **Step 14.3 (Verify)**: Run `uv run pytest tests/unit/test_multi_tool_directives.py -k "not test_agent_surfaces_check_passes" -q`; it exits 0. Run `wc -w .agents/skills/*/SKILL.md .agents/agents/*.md`: every value is ≤ 600.
+- [x] **Step 14.3 (Verify)**: Run `uv run pytest tests/unit/test_multi_tool_directives.py -k "not test_agent_surfaces_check_passes" -q`; it exits 0. Run `wc -w .agents/skills/*/SKILL.md .agents/agents/*.md`: every value is ≤ 600.
 
 ### Track D — Execution Group 15: Adapters (pinned surface tool)
-- [ ] **Step 15.1**: Run `git show acfd5f3:scripts/agent_surfaces.py > "$TMPDIR/as.py"`, then `python3 "$TMPDIR/as.py" sync --root .`. It rewrites `.codex/agents/{architect,engineer,product-owner}.toml` and `.github/agents/{architect,engineer,product-owner}.agent.md`. Never run Track B's in-progress `scripts/agent_surfaces.py`.
+- [x] **Step 15.1**: Run `git show acfd5f3:scripts/agent_surfaces.py > "$TMPDIR/as.py"`, then `python3 "$TMPDIR/as.py" sync --root .`. It rewrites `.codex/agents/{architect,engineer,product-owner}.toml` and `.github/agents/{architect,engineer,product-owner}.agent.md`. Never run Track B's in-progress `scripts/agent_surfaces.py`.
 
 ### Track D — Execution Group 16: Track D Done
-- [ ] **Step 16.1 (Verify)**: Run:
+- [x] **Step 16.1 (Verify)**: Run:
   - `python3 "$TMPDIR/as.py" check --root .` (exit 0, rules 1–8)
   - `python3 scripts/check_agents_md.py` (exit 0)
   - `uv run pytest tests/unit/test_multi_tool_directives.py -k "not test_agent_surfaces_check_passes" -q` (exit 0)
@@ -372,19 +372,19 @@ No file is deleted.
   Post `@coordinator [done] Track D` listing every packed file whose layout paths need an embed change; the expected list is empty beyond §3.3.C and §3.3.F.
 
 ### Track E — Execution Group 17: Packaging Edits (edit-only, parallel)
-- [ ] **Step 17.1**: Edit `scripts/bootstrap/embeds.json`:
+- [x] **Step 17.1**: Edit `scripts/bootstrap/embeds.json`:
   - `skill-intent-capture` tokens become `[["scripts/", "@SDLC_SCRIPTS_REL@/"], ["`bands.yaml`", "`@BANDS_CFG_REL@`"]]`.
   - `skill-drift-report` changes to `"mode": "tokenized"` with `"tokens": [["`sdlc-guard.json`", "`@GUARD_CFG_REL@`"]]`.
   - Insert `skill-bug-fix` (tokenized, source and target `.agents/skills/bug-fix/SKILL.md`, tokens `[["scripts/", "@SDLC_SCRIPTS_REL@/"], ["`bands.yaml`", "`@BANDS_CFG_REL@`"]]`) after `skill-adversarial-review`.
   - Insert `skill-secure-api-design-checklist` (verbatim, source and target `.agents/skills/secure-api-design/checklist.md`) after `skill-secure-api-design`.
-- [ ] **Step 17.2**: Edit `scripts/bootstrap/template.sh`:
+- [x] **Step 17.2**: Edit `scripts/bootstrap/template.sh`:
   - Add `.agents/skills/bug-fix \` after `.agents/skills/adversarial-review \` in the `mkdir -p` list.
   - Add markers `: SDLC_EMBED skill-bug-fix` after `: SDLC_EMBED skill-adversarial-review`, and `: SDLC_EMBED skill-secure-api-design-checklist` after `: SDLC_EMBED skill-secure-api-design`.
   - Add `"bug-fix"` to `CATALOG_SKILLS`.
   - In the guard config heredoc, after `"require_design_confirm": true,`, add `"block_self_promotion": true,`, `"require_approval_stamp": true,`, `"approval_stamp_since": "",`, and `"enable_stop_gate": true,`.
   - In the update `CREATE` branch for the guard config (next to the `legacy_max_number` patch), set `approval_stamp_since` to `(datetime.date.today() + datetime.timedelta(days=1)).isoformat()` (spec §3.3.J.8 as amended, review #86 P5) when `require_approval_stamp` is true and `approval_stamp_since` is `""`. Report JSON errors through the existing `advisories` list.
-- [ ] **Step 17.3**: Edit `scripts/bootstrap/templates/AGENTS.md`: rule 1 sentence, rule 2 (with `` `@GUARD_CFG_REL@` ``), and matrix rows mirroring §B.5, §F.4, and §J.2; the Stage 1 trigger stays `` `@BANDS_CFG_REL@` ``. Edit `templates/REVIEW.md` line 19 (§A.7), `templates/specs-README.md` rule 2, and `templates/plans-README.md` rules 2 and 9 (§J.9, §B.6). Then run `bash -n scripts/bootstrap/template.sh` (exit 0) and `python3 -m json.tool scripts/bootstrap/embeds.json` (exit 0).
-- [ ] **Step 17.4 (Red)**: Edit `tests/unit/test_bootstrap_embed_parity.py`: add `"@BANDS_CFG_REL@": "bands.yaml"` to `LEGACY_TOKENS`, and set `test_parity_set_counts` to 35 verbatim / 13 tokenized. In `tests/integration/test_bootstrap_e2e.py`, add:
+- [x] **Step 17.3**: Edit `scripts/bootstrap/templates/AGENTS.md`: rule 1 sentence, rule 2 (with `` `@GUARD_CFG_REL@` ``), and matrix rows mirroring §B.5, §F.4, and §J.2; the Stage 1 trigger stays `` `@BANDS_CFG_REL@` ``. Edit `templates/REVIEW.md` line 19 (§A.7), `templates/specs-README.md` rule 2, and `templates/plans-README.md` rules 2 and 9 (§J.9, §B.6). Then run `bash -n scripts/bootstrap/template.sh` (exit 0) and `python3 -m json.tool scripts/bootstrap/embeds.json` (exit 0).
+- [x] **Step 17.4 (Red)**: Edit `tests/unit/test_bootstrap_embed_parity.py`: add `"@BANDS_CFG_REL@": "bands.yaml"` to `LEGACY_TOKENS`, and set `test_parity_set_counts` to 35 verbatim / 13 tokenized. In `tests/integration/test_bootstrap_e2e.py`, add:
   - `test_layout_tokens_in_shipped_skills` (3.1 tidy, 3.2 flat)
   - `test_secure_api_checklist_and_bug_fix_ship` (5.2, 6.1 downstream)
   - `test_bootstrapped_guard_config_keys` (the 4 keys and values)
@@ -393,29 +393,29 @@ No file is deleted.
   These stay red until Group 18.
 
 ### Track E — Execution Group 18: Pack-and-Prove (after Tracks A, B, and D post done)
-- [ ] **Step 18.1 (Green)**: Run `python3 scripts/build_bootstrap.py build`, then `python3 scripts/build_bootstrap.py --check`. Both exit 0.
-- [ ] **Step 18.2 (Verify)**: Run `uv run pytest tests/unit/test_build_bootstrap.py tests/unit/test_bootstrap_embed_parity.py tests/unit/test_bootstrap_cli.py tests/integration/test_bootstrap_e2e.py -q` (exit 0) and `bash -n bootstrap.sh && bash -n scripts/bootstrap.sh` (exit 0). Post `@coordinator [done] Track E`.
+- [x] **Step 18.1 (Green)**: Run `python3 scripts/build_bootstrap.py build`, then `python3 scripts/build_bootstrap.py --check`. Both exit 0.
+- [x] **Step 18.2 (Verify)**: Run `uv run pytest tests/unit/test_build_bootstrap.py tests/unit/test_bootstrap_embed_parity.py tests/unit/test_bootstrap_cli.py tests/integration/test_bootstrap_e2e.py -q` (exit 0) and `bash -n bootstrap.sh && bash -n scripts/bootstrap.sh` (exit 0). Post `@coordinator [done] Track E`.
 
 ### Final Group — Execution Group 19: Cross-Track Checks, Docs & Full Verification
-- [ ] **Step 19.1 (Verify)**: Run:
+- [x] **Step 19.1 (Verify)**: Run:
   - `python3 scripts/agent_surfaces.py check` (live: B's rules 9–11 against D's content; exit 0, `agent-surfaces: consistent`)
   - `uv run pytest tests/unit/test_front_matter_parity.py tests/unit/test_severity_taxonomy.py tests/unit/test_multi_tool_directives.py tests/unit/test_py39_compat.py tests/unit/test_sdlc_layout_resolution.py -q` (exit 0)
 
   A failure is fixed by the owning track, then this step re-runs, and Step 18.1 re-runs first when a packed file changed.
-- [ ] **Step 19.2**: Update `docs/FEATURE-MAP.md`:
+- [x] **Step 19.2**: Update `docs/FEATURE-MAP.md`:
   - §1: replace `--strict-semantic-consider` with `--strict-semantic-important` and the Pass 2 wording.
   - §3: "10 skills", plus `bug-fix` and `secure-api-design/checklist.md`.
   - §4: the Stop gate (Antigravity and Claude), approval stamps and the 4 guard keys, and the shell coverage (stdin shells, `sudo`/`timeout`/`exec`/`xargs`/`find`).
 
   Keep its `**Verified against \`748d0d2\` (2026-12-04).**` stamp unchanged in this commit. Stage 5 (Group 20) refreshes it to the implementation SHA, which is the Phase 2 pattern (`748d0d2` kept the old stamp; ship commit `acfd5f3` refreshed it).
-- [ ] **Step 19.3**: Add to `docs/RELEASES.md` a subsection `### Migrating to Phase 3 (severity labels, approval stamps, Stop gate)` with 4 bullets:
+- [x] **Step 19.3**: Add to `docs/RELEASES.md` a subsection `### Migrating to Phase 3 (severity labels, approval stamps, Stop gate)` with 4 bullets:
   - The tally is now `Blocker/Important/Nit`, and `--strict-semantic-consider` is deprecated.
   - New guard keys and their defaults; existing guard configs are untouched.
   - Customized catalog skills preserved by `--update` must gain the two guardrail sections (rule 11).
   - `enable_stop_gate` is the kill switch.
-- [ ] **Step 19.4**: Run `python3 scripts/generate_docs_index.py`. The Phase 3 row in `docs/plans/00-ROADMAP.md` is added by Stage 5 (Group 20).
-- [ ] **Step 19.5**: Set `"enable_stop_gate": true` in `sdlc-guard.json` (spec §3.3.J.8 end state).
-- [ ] **Step 19.6 (Verify)**: Run:
+- [x] **Step 19.4**: Run `python3 scripts/generate_docs_index.py`. The Phase 3 row in `docs/plans/00-ROADMAP.md` is added by Stage 5 (Group 20).
+- [x] **Step 19.5**: Set `"enable_stop_gate": true` in `sdlc-guard.json` (spec §3.3.J.8 end state).
+- [x] **Step 19.6 (Verify)**: Run:
   - `make verify` (exit 0, test count > 323)
   - `make eval` (exit 0)
   - `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`

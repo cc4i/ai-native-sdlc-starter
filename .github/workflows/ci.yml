@@ -130,7 +130,7 @@ jobs:
           mkdir -p docs/reviews reviews
           REPORT_DIR="reviews"
           if [ -d "docs/reviews" ]; then REPORT_DIR="docs/reviews"; fi
-          # Pass 2 "Consider" findings publish as non-blocking advisory feedback by default; pass --strict-semantic-consider to fail CI on Consider.
+          # Pass 2 "Important" findings publish as non-blocking advisory feedback by default; pass --strict-semantic-important to fail CI on them.
           python3 -m src.cli review-pr \
             --base origin/${{ github.base_ref }} \
             --output "${REPORT_DIR}/pr-audit.md" \

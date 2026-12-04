@@ -12,7 +12,7 @@ from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
 from src.agent.gemini_reviewer import GeminiReviewer
-from src.models.review import Finding, ReviewReport, Severity, Verdict
+from src.models.review import Finding, ReviewReport, Severity, Verdict, parse_severity
 
 DEFAULT_CLAUDE_MODEL = "claude-3-7-sonnet-20250219"
 DEFAULT_OPENAI_MODEL = "gpt-4o"
@@ -25,8 +25,8 @@ Follow REVIEW.md strictly:
 3. Pass 3: Plan Compliance (verifying corresponding docs/plans/ artifacts and frontmatter).
 
 Severity Ladder:
-- Important: Breaks behavior, leaks data, or violates a stated policy.
-- Consider: Real but arguable. Missing guard, fragile assumption.
+- Blocker: Breaks behavior, leaks data, or violates a stated policy.
+- Important: Real but arguable. Missing guard, fragile assumption.
 - Nit: Style, naming, minor phrasing (MAX 5 Nits total, then stop).
 
 Do NOT review formatting, import ordering, line length, or type annotations already handled by linters.
@@ -39,7 +39,7 @@ Output valid JSON matching this schema:
   "verdict": "PASS" | "CHANGES_REQUESTED" | "BLOCKED",
   "findings": [
     {
-      "severity": "Important" | "Consider" | "Nit",
+      "severity": "Blocker" | "Important" | "Nit",
       "title": "Short title",
       "message": "Detailed explanation citing why it is a defect",
       "file_path": "path/to/file.py",
@@ -92,13 +92,8 @@ def _parse_findings_report(
 
     nit_count = 0
     for f in raw_findings:
-        sev_str = str(f.get("severity", "Consider")).upper()
-        if sev_str in ("IMPORTANT", "BLOCKER"):
-            severity = Severity.BLOCKER
-        elif sev_str == "CONSIDER":
-            severity = Severity.IMPORTANT
-        else:
-            severity = Severity.NIT
+        severity = parse_severity(f.get("severity"))
+        if severity == Severity.NIT:
             nit_count += 1
             if nit_count > 5:
                 # Enforce strict 5-nit cap

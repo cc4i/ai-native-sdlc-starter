@@ -4,14 +4,18 @@ Tests both MUST-BLOCK violations and neighboring MUST-ALLOW inputs across
 Antigravity/Jetski (toolCall JSON) and Claude Code (tool_name/tool_input exit 2).
 """
 
+import datetime
 import json
 import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import scripts.agent_guard as agent_guard
 from scripts.agent_guard import evaluate_payload, evaluate_pre_tool_use, evaluate_stop
 
 GUARD_SCRIPT = Path(__file__).resolve().parent.parent.parent / "scripts" / "agent_guard.py"
@@ -1424,6 +1428,711 @@ class TestAgentGuard(unittest.TestCase):
             self.assertEqual(
                 res["decision"], "allow", f"Expected allow for safe branch cmd: {cmd} -> {res}"
             )
+
+    def test_crlf_and_quoted_draft_spec_blocks_code_edit(self):
+        (self.repo / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "plans").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "plans" / "2026-12-04-x-plan.md").write_text(
+            "---\nslug: x\nkind: plan\nstatus: in-progress\nparent: none\n---\n- [ ] Task\n",
+            encoding="utf-8",
+        )
+        spec_path = self.repo / "docs" / "specs" / "2026-12-04-x-design.md"
+        src_edit = {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(self.repo / "src" / "app.py"), "Content": "x = 1\n"},
+            }
+        }
+        for label, raw in (
+            ("crlf", "---\r\nslug: x\r\nkind: spec\r\nstatus: draft\r\n---\r\n# X\r\n"),
+            ("double_quoted", '---\nslug: x\nkind: spec\nstatus: "draft"\n---\n# X\n'),
+            ("single_quoted_comment", "---\nslug: x\nkind: spec\nstatus: 'draft' # note\n---\n# X\n"),
+        ):
+            with self.subTest(variant=label):
+                spec_path.write_bytes(raw.encode("utf-8"))
+                res = evaluate_pre_tool_use(src_edit, repo_root=self.repo)
+                self.assertEqual(res["decision"], "deny", f"Expected deny for {label}: {res}")
+                self.assertIn("sits at `status: draft`", res["reason"])
+
+        # Quoted draft plan also blocks code edits (Scenario 9.2)
+        spec_path.unlink()
+        plan_path = self.repo / "docs" / "plans" / "2026-12-04-x-plan.md"
+        for label, raw in (
+            ("plan_double_quoted", '---\nslug: x\nkind: plan\nstatus: "draft"\nparent: none\n---\n'),
+            ("plan_single_quoted", "---\nslug: x\nkind: plan\nstatus: 'draft' # note\nparent: none\n---\n"),
+        ):
+            with self.subTest(variant=label):
+                plan_path.write_bytes(raw.encode("utf-8"))
+                res = evaluate_pre_tool_use(src_edit, repo_root=self.repo)
+                self.assertEqual(res["decision"], "deny", f"Expected deny for {label}: {res}")
+                self.assertIn("sits at `status: draft`", res["reason"])
+
+    def test_promotion_requires_valid_stamp_when_enabled(self):
+        today_dt = datetime.date.today()
+        t = today_dt.isoformat()
+        t_minus_1 = (today_dt - datetime.timedelta(days=1)).isoformat()
+        t_plus_2 = (today_dt + datetime.timedelta(days=2)).isoformat()
+
+        (self.repo / "sdlc-guard.json").write_text(
+            json.dumps({"block_self_promotion": False, "require_approval_stamp": True}),
+            encoding="utf-8",
+        )
+        (self.repo / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+        spec_path = self.repo / "docs" / "specs" / f"{t}-x-design.md"
+        draft_spec = "---\nslug: x\nkind: spec\nstatus: draft\n---\n# X\n"
+        spec_path.write_text(draft_spec, encoding="utf-8")
+
+        expected_base = (
+            f"promoting `docs/specs/{t}-x-design.md` out of `status: draft` requires "
+            "`approved_by: <human name>` and `approved_on: YYYY-MM-DD` in the same edit"
+        )
+        unstamped_payloads = [
+            (
+                "write_file",
+                {
+                    "toolCall": {
+                        "name": "write_file",
+                        "args": {
+                            "Path": str(spec_path),
+                            "Content": "---\nslug: x\nkind: spec\nstatus: approved\n---\n# X\n",
+                        },
+                    }
+                },
+            ),
+            (
+                "claude_edit",
+                {
+                    "tool_name": "Edit",
+                    "tool_input": {
+                        "file_path": str(spec_path),
+                        "old_string": "status: draft",
+                        "new_string": "status: approved",
+                    },
+                },
+            ),
+            (
+                "replace_file_content",
+                {
+                    "toolCall": {
+                        "name": "replace_file_content",
+                        "args": {
+                            "TargetFile": str(spec_path),
+                            "TargetContent": "status: draft",
+                            "ReplacementContent": "status: approved",
+                        },
+                    }
+                },
+            ),
+            (
+                "unmatched_partial_edit",
+                {
+                    "toolCall": {
+                        "name": "edit_file",
+                        "args": {
+                            "Path": str(spec_path),
+                            "Target": "status: draft  # mismatch",
+                            "Replacement": "status: approved",
+                        },
+                    }
+                },
+            ),
+        ]
+        for label, payload in unstamped_payloads:
+            with self.subTest(unstamped=label):
+                res = evaluate_pre_tool_use(payload, repo_root=self.repo)
+                self.assertEqual(res["decision"], "deny", f"Expected deny for {label}: {res}")
+                self.assertIn(expected_base, res["reason"])
+
+        # Unmatched partial edit WITH both stamp lines is allowed
+        unmatched_stamped = {
+            "toolCall": {
+                "name": "edit_file",
+                "args": {
+                    "Path": str(spec_path),
+                    "Target": "status: draft  # mismatch",
+                    "Replacement": f"status: approved\napproved_by: Maintainer\napproved_on: {t}",
+                },
+            }
+        }
+        self.assertEqual(
+            evaluate_pre_tool_use(unmatched_stamped, repo_root=self.repo)["decision"], "allow"
+        )
+
+        # Invalid stamps on promotion fail with the same rule text (Scenario 10.3)
+        invalid_stamps = [
+            ("empty_by", f'approved_by: ""\napproved_on: {t}\n', "approved_by and approved_on must both be set"),
+            ("agent_name", f"approved_by: Claude\napproved_on: {t}\n", "approved_by `Claude` must name the approving human"),
+            ("verifier_mention", f"approved_by: @verifier\napproved_on: {t}\n", "approved_by `@verifier` must name the approving human"),
+            ("tbd", f"approved_by: TBD\napproved_on: {t}\n", "approved_by `TBD` must name the approving human"),
+            ("brackets", f'approved_by: "[name]"\napproved_on: {t}\n', "approved_by `[name]` must name the approving human"),
+            ("too_long_by", f"approved_by: {'A' * 101}\napproved_on: {t}\n", "must name the approving human"),
+            ("bad_date", "approved_by: Maintainer\napproved_on: 2026-13-01\n", "approved_on `2026-13-01` must be a real YYYY-MM-DD date"),
+            ("us_date", "approved_by: Maintainer\napproved_on: 12/06/2026\n", "approved_on `12/06/2026` must be a real YYYY-MM-DD date"),
+            ("before_file_date", f"approved_by: Maintainer\napproved_on: {t_minus_1}\n", f"approved_on {t_minus_1} is earlier than the artifact date {t}"),
+            ("future", f"approved_by: Maintainer\napproved_on: {t_plus_2}\n", f"approved_on {t_plus_2} is in the future"),
+            ("ref_201", f"approved_by: Maintainer\napproved_on: {t}\napproval_ref: {'x' * 201}\n", "approval_ref must be a single line of at most 200 characters"),
+        ]
+        for label, stamp_lines, expected_rule in invalid_stamps:
+            with self.subTest(invalid_stamp=label):
+                payload = {
+                    "tool_name": "Edit",
+                    "tool_input": {
+                        "file_path": str(spec_path),
+                        "old_string": "status: draft",
+                        "new_string": f"status: approved\n{stamp_lines.rstrip()}",
+                    },
+                }
+                res = evaluate_pre_tool_use(payload, repo_root=self.repo)
+                self.assertEqual(res["decision"], "deny", f"Expected deny for {label}: {res}")
+                self.assertIn(expected_rule, res["reason"])
+
+    def test_promotion_with_stamp_allowed_when_self_promotion_disabled(self):
+        t = datetime.date.today().isoformat()
+        (self.repo / "sdlc-guard.json").write_text(
+            json.dumps({"block_self_promotion": False, "require_approval_stamp": True}),
+            encoding="utf-8",
+        )
+        (self.repo / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+        spec_path = self.repo / "docs" / "specs" / f"{t}-x-design.md"
+        spec_path.write_text("---\nslug: x\nkind: spec\nstatus: draft\n---\n# X\n", encoding="utf-8")
+
+        res = evaluate_pre_tool_use(
+            {
+                "tool_name": "Edit",
+                "tool_input": {
+                    "file_path": str(spec_path),
+                    "old_string": "status: draft",
+                    "new_string": f"status: approved\napproved_by: Maintainer\napproved_on: {t}",
+                },
+            },
+            repo_root=self.repo,
+        )
+        self.assertEqual(res["decision"], "allow", res)
+
+    def test_block_self_promotion_still_denies_stamped_promotion(self):
+        t = datetime.date.today().isoformat()
+        (self.repo / "sdlc-guard.json").write_text(
+            json.dumps({"block_self_promotion": True, "require_approval_stamp": True}),
+            encoding="utf-8",
+        )
+        (self.repo / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+        spec_path = self.repo / "docs" / "specs" / f"{t}-x-design.md"
+        spec_path.write_text("---\nslug: x\nkind: spec\nstatus: draft\n---\n# X\n", encoding="utf-8")
+
+        res = evaluate_pre_tool_use(
+            {
+                "tool_name": "Edit",
+                "tool_input": {
+                    "file_path": str(spec_path),
+                    "old_string": "status: draft",
+                    "new_string": f"status: approved\napproved_by: Maintainer\napproved_on: {t}",
+                },
+            },
+            repo_root=self.repo,
+        )
+        self.assertEqual(res["decision"], "deny", res)
+        self.assertIn("cannot self-promote existing design spec", res["reason"])
+
+    def test_restorative_plan_parent_none_allows_code_edit(self):
+        t = datetime.date.today().isoformat()
+        (self.repo / "docs" / "plans").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "plans" / f"{t}-fix-tally-off-by-one-plan.md").write_text(
+            f"---\nslug: fix-tally-off-by-one\nkind: plan\nstatus: approved\nparent: none\n"
+            f"approved_by: Maintainer\napproved_on: {t}\n---\n- [ ] Regression test\n",
+            encoding="utf-8",
+        )
+        res = evaluate_pre_tool_use(
+            {
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": str(self.repo / "src" / "app.py"), "Content": "x = 1\n"},
+                }
+            },
+            repo_root=self.repo,
+        )
+        self.assertEqual(res["decision"], "allow", res)
+
+    def _setup_draft_spec_repo(self, *, block_self_promotion: bool = True) -> Path:
+        t = datetime.date.today().isoformat()
+        (self.repo / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+        spec_path = self.repo / "docs" / "specs" / f"{t}-x-design.md"
+        spec_path.write_text(
+            "---\nslug: x\nkind: spec\nstatus: draft\n---\n# X\n",
+            encoding="utf-8",
+        )
+        (self.repo / "sdlc-guard.json").write_text(
+            json.dumps({"block_self_promotion": block_self_promotion}),
+            encoding="utf-8",
+        )
+        return spec_path
+
+    def test_str_replace_is_not_a_write(self):
+        for bsp in (True, False):
+            self._setup_draft_spec_repo(block_self_promotion=bsp)
+            allow_cmds = (
+                "python3 - <<'PY'\nprint('a.b'.replace(\".\", \"_\"))\nPY",
+                "python3 -c 'print(\"a/b\".replace(\"/\", \".\"))'",
+                "node -e \"const fs = require('fs'); const s = 'a.b'.replace('.', '/'); fs.writeFileSync('out.txt', s)\"",
+            )
+            for cmd in allow_cmds:
+                with self.subTest(bsp=bsp, allow_cmd=cmd):
+                    res = evaluate_pre_tool_use(
+                        {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                        repo_root=self.repo,
+                    )
+                    self.assertEqual(res["decision"], "allow", f"Expected allow (bsp={bsp}): {cmd} -> {res}")
+
+            deny_cmds = (
+                "python3 -c 'import pathlib; pathlib.Path(\"src/a.py\").replace(\"src/b.py\")'",
+                "python3 -c 'import os; os.replace(\"src/a.py\", \"src/b.py\")'",
+            )
+            for cmd in deny_cmds:
+                with self.subTest(bsp=bsp, deny_cmd=cmd):
+                    res = evaluate_pre_tool_use(
+                        {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                        repo_root=self.repo,
+                    )
+                    self.assertEqual(res["decision"], "deny", f"Expected deny (bsp={bsp}): {cmd} -> {res}")
+
+    def test_stdin_fed_shell_code_is_reparsed(self):
+        spec_path = self._setup_draft_spec_repo(block_self_promotion=True)
+        spec_rel = spec_path.relative_to(self.repo).as_posix()
+        deny_spec = f"bash <<'EOF'\nsed -i '' 's/status: draft/status: approved/' {spec_rel}\nEOF"
+        res_spec = evaluate_pre_tool_use(
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": deny_spec}}},
+            repo_root=self.repo,
+        )
+        self.assertEqual(res_spec["decision"], "deny", res_spec)
+
+        for bsp in (True, False):
+            self._setup_draft_spec_repo(block_self_promotion=bsp)
+            deny_cmds = (
+                "bash -s <<EOF\nrm -rf src/x.py\nEOF",
+                "cat <<'EOF' | sh\nrm -rf src/x.py\nEOF",
+                'echo "rm -rf src" | sh',
+                "printf 'rm -rf src/x.py\\n' | bash",
+                'bash <<< "rm -rf src/x.py"',
+            )
+            for cmd in deny_cmds:
+                with self.subTest(bsp=bsp, deny_cmd=cmd):
+                    res = evaluate_pre_tool_use(
+                        {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                        repo_root=self.repo,
+                    )
+                    self.assertEqual(res["decision"], "deny", f"Expected deny (bsp={bsp}): {cmd} -> {res}")
+
+            allow_cmds = (
+                "bash <<'EOF'\necho hello\nEOF",
+                "echo 'git status' | bash",
+                "bash scripts/run.sh < input.txt",
+            )
+            for cmd in allow_cmds:
+                with self.subTest(bsp=bsp, allow_cmd=cmd):
+                    res = evaluate_pre_tool_use(
+                        {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                        repo_root=self.repo,
+                    )
+                    self.assertEqual(res["decision"], "allow", f"Expected allow (bsp={bsp}): {cmd} -> {res}")
+
+    def test_sudo_timeout_exec_wrappers(self):
+        for bsp in (True, False):
+            self._setup_draft_spec_repo(block_self_promotion=bsp)
+            deny_cmds = (
+                "sudo rm -rf src/x.py",
+                "sudo -u root rm -rf src/x.py",
+                "sudo -e src/x.py",
+                "timeout 5 rm -rf src/x.py",
+                "timeout -k 2 5s rm -rf src/x.py",
+                "timeout 5 bash -c 'rm -rf src/x.py'",
+                "exec rm -rf src/x.py",
+                "exec -a foo rm -rf src/x.py",
+                "sudo git push origin main",
+                "timeout 60 git commit -n -m x",
+            )
+            for cmd in deny_cmds:
+                with self.subTest(bsp=bsp, deny_cmd=cmd):
+                    res = evaluate_pre_tool_use(
+                        {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                        repo_root=self.repo,
+                    )
+                    self.assertEqual(res["decision"], "deny", f"Expected deny (bsp={bsp}): {cmd} -> {res}")
+
+            allow_cmds = (
+                "sudo ls /",
+                "timeout 5 make verify-fast",
+                "exec 3>&-",
+            )
+            for cmd in allow_cmds:
+                with self.subTest(bsp=bsp, allow_cmd=cmd):
+                    res = evaluate_pre_tool_use(
+                        {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                        repo_root=self.repo,
+                    )
+                    self.assertEqual(res["decision"], "allow", f"Expected allow (bsp={bsp}): {cmd} -> {res}")
+
+    def test_xargs_operands(self):
+        hint = "(operands supplied by `xargs`/`find` are not statically known; pass explicit paths)"
+        for bsp in (True, False):
+            self._setup_draft_spec_repo(block_self_promotion=bsp)
+            deny_cmds = (
+                "echo src/x.py | xargs sh -c 'rm -f \"$0\"'",
+                "echo x | xargs rm -f src/x.py",
+                "echo src/x.py | xargs rm -f",
+                "git ls-files | xargs rm -f",
+            )
+            for cmd in deny_cmds:
+                with self.subTest(bsp=bsp, deny_cmd=cmd):
+                    res = evaluate_pre_tool_use(
+                        {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                        repo_root=self.repo,
+                    )
+                    self.assertEqual(res["decision"], "deny", f"Expected deny (bsp={bsp}): {cmd} -> {res}")
+                    if cmd == "git ls-files | xargs rm -f":
+                        self.assertTrue(
+                            res["reason"].endswith(hint),
+                            f"Expected unknown-operand hint suffix, got: {res['reason']}",
+                        )
+
+            res_allow = evaluate_pre_tool_use(
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": "git ls-files | xargs grep -n TODO"}}},
+                repo_root=self.repo,
+            )
+            self.assertEqual(res_allow["decision"], "allow", res_allow)
+
+    def test_find_exec_and_delete(self):
+        for bsp in (True, False):
+            self._setup_draft_spec_repo(block_self_promotion=bsp)
+            deny_cmds = (
+                "find src -name '*.py' -exec sh -c 'rm -f \"$1\"' _ {} \\;",
+                "find src -name '*.py' -exec rm -f {} \\;",
+                "find src -name '*.py' -delete",
+                "find . -name '*.pyc' -delete",
+            )
+            for cmd in deny_cmds:
+                with self.subTest(bsp=bsp, deny_cmd=cmd):
+                    res = evaluate_pre_tool_use(
+                        {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                        repo_root=self.repo,
+                    )
+                    self.assertEqual(res["decision"], "deny", f"Expected deny (bsp={bsp}): {cmd} -> {res}")
+
+            res_grep = evaluate_pre_tool_use(
+                {
+                    "toolCall": {
+                        "name": "run_command",
+                        "args": {"CommandLine": "find src -name '*.py' -exec grep -n x {} +"},
+                    }
+                },
+                repo_root=self.repo,
+            )
+            self.assertEqual(res_grep["decision"], "allow", res_grep)
+
+        # Approved plan + no draft spec + block_self_promotion: false -> find src ... -delete allowed
+        t = datetime.date.today().isoformat()
+        spec_file = self.repo / "docs" / "specs" / f"{t}-x-design.md"
+        spec_file.write_text(
+            f"---\nslug: x\nkind: spec\nstatus: approved\napproved_by: Maintainer\napproved_on: {t}\n---\n",
+            encoding="utf-8",
+        )
+        (self.repo / "docs" / "plans").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "plans" / f"{t}-x-plan.md").write_text(
+            f"---\nslug: x\nkind: plan\nstatus: approved\nparent: docs/specs/{t}-x-design.md\n"
+            f"approved_by: Maintainer\napproved_on: {t}\n---\n- [ ] Task\n",
+            encoding="utf-8",
+        )
+        (self.repo / "sdlc-guard.json").write_text(
+            json.dumps({"block_self_promotion": False}),
+            encoding="utf-8",
+        )
+        res_approved = evaluate_pre_tool_use(
+            {
+                "toolCall": {
+                    "name": "run_command",
+                    "args": {"CommandLine": "find src -name '*.pyc' -delete"},
+                }
+            },
+            repo_root=self.repo,
+        )
+        self.assertEqual(res_approved["decision"], "allow", res_approved)
+
+    def test_stdin_shell_nesting_fails_closed(self):
+        self._setup_draft_spec_repo(block_self_promotion=True)
+        cmd = "echo hi"
+        for lvl in range(7):
+            delim = f"EOF{lvl}"
+            cmd = f"bash <<'{delim}'\n{cmd}\n{delim}"
+        res = evaluate_pre_tool_use(
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+            repo_root=self.repo,
+        )
+        self.assertEqual(res["decision"], "deny", res)
+        self.assertIn("deeper than 6 levels", res["reason"])
+
+        # Mixed heredoc + sh -c nesting 7 levels
+        mixed = "echo hi"
+        for lvl in range(7):
+            if lvl % 2 == 0:
+                delim = f"M{lvl}"
+                mixed = f"bash <<'{delim}'\n{mixed}\n{delim}"
+            else:
+                mixed = f"sh -c {shlex.quote(mixed)}"
+        res_mixed = evaluate_pre_tool_use(
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": mixed}}},
+            repo_root=self.repo,
+        )
+        self.assertEqual(res_mixed["decision"], "deny", res_mixed)
+        self.assertIn("deeper than 6 levels", res_mixed["reason"])
+
+    def test_existing_nested_shell_cases_unchanged(self):
+        main_repo = self.repo / "main_nested_char"
+        main_repo.mkdir()
+        _init_git_repo(main_repo, branch="main")
+        for cmd, root in (
+            ("bash -c 'git status'", main_repo),
+            ("bash -c 'echo hello'", main_repo),
+            ("eval 'echo hi'", main_repo),
+            ("sh -c 'cat src/app.py | grep x'", self.repo),
+            ("bash -c 'echo \"git push origin main\"'", main_repo),
+            ("bash scripts/run_checks.sh", self.repo),
+            ("bash -c \"bash -c 'echo nested ok'\"", main_repo),
+        ):
+            with self.subTest(cmd=cmd):
+                res = evaluate_pre_tool_use(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "allow", f"Expected allow for: {cmd} -> {res}")
+
+    def _setup_stop_repo(
+        self,
+        *,
+        dirty: bool = True,
+        enable_stop_gate: bool = True,
+        gate_bodies: dict[str, str] | None = None,
+        git_repo: bool = True,
+    ) -> Path:
+        stop_repo = self.repo / "stop_repo"
+        stop_repo.mkdir(exist_ok=True)
+        if git_repo:
+            _init_git_repo(stop_repo, branch="feat/stop-test")
+        (stop_repo / "scripts").mkdir(parents=True, exist_ok=True)
+        default_body = "import sys\nsys.exit(0)\n"
+        bodies = gate_bodies if gate_bodies is not None else {}
+        for rel in (
+            "scripts/check_docs_chain.py",
+            "scripts/generate_docs_index.py",
+            "scripts/agent_surfaces.py",
+            "scripts/build_bootstrap.py",
+        ):
+            if rel in bodies and bodies[rel] is None:
+                continue
+            (stop_repo / rel).write_text(bodies.get(rel, default_body), encoding="utf-8")
+        (stop_repo / "sdlc-guard.json").write_text(
+            json.dumps({"enable_stop_gate": enable_stop_gate}),
+            encoding="utf-8",
+        )
+        if git_repo:
+            subprocess.run(["git", "add", "--", "."], cwd=stop_repo, check=True)
+            subprocess.run(
+                ["git", "commit", "-m", "add stubs"],
+                cwd=stop_repo,
+                check=True,
+                capture_output=True,
+            )
+        if dirty:
+            (stop_repo / "README.md").write_text("# Dirty\n", encoding="utf-8")
+        return stop_repo
+
+    def test_stop_gate_antigravity_continue_on_failing_gate(self):
+        stop_repo = self._setup_stop_repo(
+            gate_bodies={
+                "scripts/generate_docs_index.py": (
+                    "import sys\nprint('docs-index: docs/INDEX.md is stale.')\nsys.exit(1)\n"
+                )
+            }
+        )
+        payload = {"terminationReason": "NO_TOOL_CALL", "continuationActive": False, "fullyIdle": True}
+        res = evaluate_payload(payload, repo_root=stop_repo)
+        self.assertEqual(res["decision"], "continue", res)
+        self.assertTrue(
+            res["reason"].startswith("SDLC Stop gate: 1 fast check(s) fail on the current working tree."),
+            res["reason"],
+        )
+        self.assertIn("python3 scripts/generate_docs_index.py --check (exit 1)", res["reason"])
+
+        # Subprocess CLI exits 0 with JSON on stdout for Antigravity
+        proc = _run_guard_cli(json.dumps(payload), stop_repo)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        cli_res = json.loads(proc.stdout)
+        self.assertEqual(cli_res["decision"], "continue")
+        self.assertIn("python3 scripts/generate_docs_index.py --check (exit 1)", cli_res["reason"])
+
+    def test_stop_gate_claude_exit_2(self):
+        stop_repo = self._setup_stop_repo(
+            gate_bodies={
+                "scripts/generate_docs_index.py": (
+                    "import sys\nprint('docs-index: stale')\nsys.exit(1)\n"
+                )
+            }
+        )
+        payload = {"hook_event_name": "Stop", "stop_hook_active": False, "session_id": "s"}
+        proc = _run_guard_cli(json.dumps(payload), stop_repo)
+        self.assertEqual(proc.returncode, 2, f"Expected exit 2, got {proc.returncode}: {proc.stdout}")
+        self.assertIn("SDLC Stop gate: 1 fast check(s) fail on the current working tree.", proc.stderr)
+        self.assertIn("python3 scripts/generate_docs_index.py --check (exit 1)", proc.stderr)
+
+    def test_stop_gate_allow_conditions(self):
+        failing_bodies = {
+            "scripts/check_docs_chain.py": "import sys\nprint('broken')\nsys.exit(1)\n"
+        }
+        dirty_repo = self._setup_stop_repo(dirty=True, gate_bodies=failing_bodies)
+        clean_repo = self.repo / "stop_clean"
+        clean_repo.mkdir()
+        _init_git_repo(clean_repo, branch="feat/clean")
+        (clean_repo / "scripts").mkdir()
+        (clean_repo / "scripts" / "check_docs_chain.py").write_text(
+            "import sys\nsys.exit(1)\n", encoding="utf-8"
+        )
+        (clean_repo / "sdlc-guard.json").write_text(
+            json.dumps({"enable_stop_gate": True}), encoding="utf-8"
+        )
+        subprocess.run(["git", "add", "--", "."], cwd=clean_repo, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=clean_repo, check=True, capture_output=True)
+
+        disabled_repo = self.repo / "stop_disabled"
+        disabled_repo.mkdir()
+        _init_git_repo(disabled_repo, branch="feat/disabled")
+        (disabled_repo / "scripts").mkdir()
+        (disabled_repo / "scripts" / "check_docs_chain.py").write_text(
+            "import sys\nsys.exit(1)\n", encoding="utf-8"
+        )
+        (disabled_repo / "sdlc-guard.json").write_text(
+            json.dumps({"enable_stop_gate": False}), encoding="utf-8"
+        )
+        subprocess.run(["git", "add", "--", "."], cwd=disabled_repo, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=disabled_repo, check=True, capture_output=True)
+        (disabled_repo / "README.md").write_text("# Dirty\n", encoding="utf-8")
+
+        with tempfile.TemporaryDirectory(prefix="stop_nongit_") as ng_tmp:
+            non_git_repo = Path(ng_tmp)
+            (non_git_repo / "scripts").mkdir()
+            (non_git_repo / "scripts" / "check_docs_chain.py").write_text(
+                "import sys\nsys.exit(1)\n", encoding="utf-8"
+            )
+            (non_git_repo / "sdlc-guard.json").write_text(
+                json.dumps({"enable_stop_gate": True}), encoding="utf-8"
+            )
+
+            cases = [
+                ("continuationActive", {"terminationReason": "NO_TOOL_CALL", "continuationActive": True}, dirty_repo),
+                ("stop_hook_active", {"hook_event_name": "Stop", "stop_hook_active": True, "session_id": "s"}, dirty_repo),
+                ("USER_CANCELED", {"terminationReason": "USER_CANCELED", "continuationActive": False}, dirty_repo),
+                ("ERROR", {"terminationReason": "ERROR", "continuationActive": False}, dirty_repo),
+                ("MAX_INVOCATIONS", {"terminationReason": "MAX_INVOCATIONS", "continuationActive": False}, dirty_repo),
+                ("model_stop", {"terminationReason": "model_stop", "continuationActive": False}, dirty_repo),
+                ("clean_tree", {"terminationReason": "NO_TOOL_CALL", "continuationActive": False}, clean_repo),
+                ("disabled_gate", {"terminationReason": "NO_TOOL_CALL", "continuationActive": False}, disabled_repo),
+                ("non_git_dir", {"terminationReason": "NO_TOOL_CALL", "continuationActive": False}, non_git_repo),
+            ]
+            for label, payload, repo in cases:
+                with self.subTest(case=label):
+                    res = evaluate_payload(payload, repo_root=repo)
+                    self.assertEqual(res, {"decision": "allow"}, f"Expected allow for {label}: {res}")
+
+    def test_stop_gate_all_pass_allows(self):
+        stop_repo = self._setup_stop_repo(dirty=True)
+        agy_res = evaluate_payload(
+            {"terminationReason": "NO_TOOL_CALL", "continuationActive": False, "fullyIdle": True},
+            repo_root=stop_repo,
+        )
+        self.assertEqual(agy_res, {"decision": "allow"})
+
+        claude_proc = _run_guard_cli(
+            json.dumps({"hook_event_name": "Stop", "stop_hook_active": False, "session_id": "s"}),
+            stop_repo,
+        )
+        self.assertEqual(claude_proc.returncode, 0)
+        self.assertEqual(claude_proc.stdout, "")
+        self.assertEqual(claude_proc.stderr, "")
+
+    def test_stop_gate_timeouts_and_missing_scripts_fail_open(self):
+        # Missing scripts (e.g. build_bootstrap.py absent downstream) + sleeping scripts fail open < 10 s
+        sleep_code = "import time, sys\ntime.sleep(3)\nsys.exit(1)\n"
+        stop_repo = self._setup_stop_repo(
+            dirty=True,
+            gate_bodies={
+                "scripts/check_docs_chain.py": sleep_code,
+                "scripts/generate_docs_index.py": sleep_code,
+                "scripts/agent_surfaces.py": sleep_code,
+                "scripts/build_bootstrap.py": sleep_code,
+            },
+        )
+        t0 = time.monotonic()
+        res = evaluate_payload(
+            {"terminationReason": "NO_TOOL_CALL", "continuationActive": False},
+            repo_root=stop_repo,
+        )
+        elapsed = time.monotonic() - t0
+        self.assertEqual(res, {"decision": "allow"}, res)
+        self.assertLess(elapsed, 10.0, f"Stop gate took {elapsed:.2f}s (>= 10s budget)")
+
+        # Missing script (e.g. build_bootstrap.py absent) also fails open
+        (stop_repo / "scripts" / "build_bootstrap.py").unlink()
+        for rel in (
+            "scripts/check_docs_chain.py",
+            "scripts/generate_docs_index.py",
+            "scripts/agent_surfaces.py",
+        ):
+            (stop_repo / rel).write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+        res_missing = evaluate_payload(
+            {"terminationReason": "NO_TOOL_CALL", "continuationActive": False},
+            repo_root=stop_repo,
+        )
+        self.assertEqual(res_missing, {"decision": "allow"})
+
+    def test_stop_gate_malformed_payload(self):
+        for raw in ("", "   ", "{not-json", "[]"):
+            with self.subTest(raw=raw):
+                proc = _run_guard_cli(raw, self.repo)
+                self.assertEqual(proc.returncode, 0)
+                self.assertEqual(proc.stdout, "")
+
+    def test_stop_gate_reason_is_truncated(self):
+        long_output_script = (
+            "import sys\n"
+            "for i in range(12):\n"
+            "    print(f'line{i}_' + 'A' * 60)\n"
+            "sys.exit(1)\n"
+        )
+        stop_repo = self._setup_stop_repo(
+            dirty=True,
+            gate_bodies={"scripts/check_docs_chain.py": long_output_script},
+        )
+        res = evaluate_payload(
+            {"terminationReason": "NO_TOOL_CALL", "continuationActive": False},
+            repo_root=stop_repo,
+        )
+        self.assertEqual(res["decision"], "continue", res)
+        lines = res["reason"].splitlines()
+        self.assertEqual(len(lines), 2, res["reason"])
+        # Tail after ": " is cut to 300 characters (and keeps last 10 lines only, so line0_ absent)
+        tail = lines[1].split("): ", 1)[1]
+        self.assertLessEqual(len(tail), 300)
+        self.assertNotIn("line0_", lines[1])
+
+        # Total reason is cut to 2,000 characters
+        many_gates = tuple((f"scripts/gate_{i}.py", []) for i in range(10))
+        for i in range(10):
+            (stop_repo / "scripts" / f"gate_{i}.py").write_text(
+                "import sys\nprint('X' * 400)\nsys.exit(1)\n", encoding="utf-8"
+            )
+        with mock.patch.object(agent_guard, "_STOP_GATES", many_gates):
+            res_total = evaluate_payload(
+                {"terminationReason": "NO_TOOL_CALL", "continuationActive": False},
+                repo_root=stop_repo,
+            )
+        self.assertEqual(res_total["decision"], "continue")
+        self.assertEqual(len(res_total["reason"]), 2000)
 
 
 if __name__ == "__main__":

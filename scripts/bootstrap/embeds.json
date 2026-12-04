@@ -92,10 +92,32 @@
       "target": ".agents/skills/adversarial-review/SKILL.md"
     },
     {
+      "id": "skill-bug-fix",
+      "mode": "tokenized",
+      "source": ".agents/skills/bug-fix/SKILL.md",
+      "target": ".agents/skills/bug-fix/SKILL.md",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ],
+        [
+          "`bands.yaml`",
+          "`@BANDS_CFG_REL@`"
+        ]
+      ]
+    },
+    {
       "id": "skill-drift-report",
-      "mode": "verbatim",
+      "mode": "tokenized",
       "source": ".agents/skills/drift-report/SKILL.md",
-      "target": ".agents/skills/drift-report/SKILL.md"
+      "target": ".agents/skills/drift-report/SKILL.md",
+      "tokens": [
+        [
+          "`sdlc-guard.json`",
+          "`@GUARD_CFG_REL@`"
+        ]
+      ]
     },
     {
       "id": "skill-intent-capture",
@@ -106,6 +128,10 @@
         [
           "scripts/",
           "@SDLC_SCRIPTS_REL@/"
+        ],
+        [
+          "`bands.yaml`",
+          "`@BANDS_CFG_REL@`"
         ]
       ]
     },
@@ -138,6 +164,12 @@
       "mode": "verbatim",
       "source": ".agents/skills/secure-api-design/SKILL.md",
       "target": ".agents/skills/secure-api-design/SKILL.md"
+    },
+    {
+      "id": "skill-secure-api-design-checklist",
+      "mode": "verbatim",
+      "source": ".agents/skills/secure-api-design/checklist.md",
+      "target": ".agents/skills/secure-api-design/checklist.md"
     },
     {
       "id": "skill-spec-architect",

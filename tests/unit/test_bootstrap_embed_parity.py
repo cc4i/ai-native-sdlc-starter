@@ -21,6 +21,7 @@ EMBEDS = REPO / "scripts" / "bootstrap" / "embeds.json"
 LEGACY_TOKENS = {
     "@SDLC_SCRIPTS_REL@": "scripts",
     "@GUARD_CFG_REL@": "sdlc-guard.json",
+    "@BANDS_CFG_REL@": "bands.yaml",
     "@REVIEW_REL@": "REVIEW.md",
 }
 _HEREDOC = re.compile(r"cat << 'SDLC_EMBED_EOF' > (\S+)\n(.*?)\nSDLC_EMBED_EOF\n", re.S)
@@ -59,7 +60,7 @@ class TestBootstrapEmbedParity(unittest.TestCase):
     def test_parity_set_counts(self) -> None:
         modes = [e["mode"] for e in _parity_set()]
         self.assertEqual(modes.count("verbatim"), 35)
-        self.assertEqual(modes.count("tokenized"), 11)
+        self.assertEqual(modes.count("tokenized"), 13)
 
     def test_every_surface_file_is_embedded_identically(self) -> None:
         embedded = _embedded()

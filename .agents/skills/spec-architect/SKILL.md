@@ -21,4 +21,20 @@ Use this skill to convert `docs/intent/YYYY-MM-DD-[feature-slug]-intent.md` into
 4. **Zero-Decision Readiness & Save**:
    - Resolve schema, route, and edge-case choices inside the spec so downstream plans obey the Zero-Decision Rule.
    - Format strictly using `docs/templates/spec.template.md` and save to `docs/specs/YYYY-MM-DD-[feature-slug]-design.md` with YAML front matter (`status: draft`).
-5. **Review & Hard Confirm**: Run the `adversarial-review` skill (or the `verifier` subagent) on the draft, apply fixes, regenerate `docs/INDEX.md` with `python3 scripts/generate_docs_index.py`, then ask the human to promote the spec to `status: approved`. Plans and code edits stay blocked while any spec is `draft`.
+5. **Review & Hard Confirm**: Run the `adversarial-review` skill (or the `verifier` subagent) on the draft, apply fixes, regenerate `docs/INDEX.md` with `python3 scripts/generate_docs_index.py`, then ask the human to approve. On explicit approval, set `status: approved`, `approved_by`, and `approved_on` in one edit (AGENTS.md rule 2) and tick the §7 Sign-off line with the same name and date. Plans and code edits stay blocked while any spec is `draft`.
+
+## Do NOT use when
+- The intent is not `accepted` (→ `intent-capture`).
+- An approved spec already covers the change (→ `plan-author`).
+- A restorative bug fix changes no contract (→ `bug-fix`).
+- Reviewing someone else's spec (→ `adversarial-review`).
+
+## Output checklist
+- [ ] `status: draft`, slug equals the intent's.
+- [ ] §3.1 flowchart and §3.2 sequence (or explicit N/A).
+- [ ] Gherkin for every requirement, including failure cases.
+- [ ] §4 Alternatives and §5 Risks filled.
+- [ ] Zero open decisions.
+- [ ] `adversarial-review` run (max 2 passes) with every finding dispositioned.
+- [ ] `docs/INDEX.md` regenerated.
+- [ ] Human asked to approve.

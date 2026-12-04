@@ -29,6 +29,10 @@ Checks:
    architecture diagram (`flowchart`, `graph`, `architecture-beta`, `block-beta`,
    or C4) and either a Mermaid `sequenceDiagram` block or explicit `N/A` in the
    Sequence Diagram section.
+8. Approval stamps (`require_approval_stamp`, `approval_stamp_since`): validates
+   `approved_by`, `approved_on`, and `approval_ref` on specs and plans; enforces
+   stamp presence from cutoff, blocks stamped drafts, and ensures plan
+   `approved_on` does not predate its parent spec approval.
 
 Exit codes: 0 clean, 1 violations found.
 """
@@ -37,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import datetime
 import fnmatch
 import json
 import pathlib
@@ -193,6 +198,9 @@ class Artifact:
     status: str | None
     parent: str | None
     shipped: str | None
+    approved_by: str | None = None
+    approved_on: str | None = None
+    approval_ref: str | None = None
 
 
 def _load_guard_config(repo: pathlib.Path) -> dict[str, Any]:
@@ -208,20 +216,172 @@ def _load_guard_config(repo: pathlib.Path) -> dict[str, Any]:
         return {}
 
 
+def _front_matter_value(rest: str) -> str:
+    """Decode one flat YAML scalar: quoted (single or double) or plain with ` #` comments."""
+    if rest[:1] in ("'", '"'):
+        quote = rest[0]
+        out: list[str] = []
+        i = 1
+        while i < len(rest):
+            ch = rest[i]
+            if quote == '"' and ch == "\\" and i + 1 < len(rest):
+                out.append(rest[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and rest[i + 1 : i + 2] == "'":
+                    out.append("'")
+                    i += 2
+                    continue
+                tail = rest[i + 1 :].strip()
+                if not tail or tail.startswith("#"):
+                    return "".join(out)
+                return rest
+            out.append(ch)
+            i += 1
+        return rest
+    for i, ch in enumerate(rest):
+        if ch == "#" and (i == 0 or rest[i - 1] in " \t"):
+            return rest[:i].rstrip()
+    return rest
+
+
+def _split_front_matter(text: str) -> tuple[dict[str, str] | None, str]:
+    """Parse a leading flat YAML front matter block (stdlib only).
+
+    CRLF/CR/BOM-safe and quote-aware. Kept byte-identical in agent_guard.py,
+    check_docs_chain.py, generate_docs_index.py, and agent_surfaces.py
+    (tests/unit/test_front_matter_parity.py). Returns (fields, body); fields is
+    None when the text has no closed `---` block, and body is then the input text.
+    """
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm.startswith("\ufeff"):
+        norm = norm[1:]
+    lines = norm.split("\n")
+    if lines[0].rstrip() != "---":
+        return None, text
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        return None, text
+    fields: dict[str, str] = {}
+    for raw in lines[1:end]:
+        if not raw.strip() or raw[0] in " \t" or raw.startswith("#"):
+            continue
+        key, sep, rest = raw.partition(":")
+        key = key.strip()
+        if (
+            not sep
+            or not key
+            or not (key[0].isalpha() or key[0] == "_")
+            or not all(c.isalnum() or c in "_-" for c in key)
+        ):
+            continue
+        fields[key] = _front_matter_value(rest.strip())
+    return fields, "\n".join(lines[end + 1 :])
+
+
 def read_front_matter(path: pathlib.Path) -> dict[str, str] | None:
     """Parse leading flat YAML `---` front matter without external dependencies."""
     text = path.read_text(encoding="utf-8", errors="ignore")
-    if not text.startswith("---\n"):
-        return None
-    end = text.find("\n---\n", 4)
-    if end == -1:
-        return None
-    fields: dict[str, str] = {}
-    for line in text[4:end].split("\n"):
-        if ":" in line:
-            key, _, value = line.partition(":")
-            fields[key.strip()] = value.split("#")[0].strip()
-    return fields
+    return _split_front_matter(text)[0]
+
+
+def _approval_stamp_problems(
+    fields: dict[str, str], file_date: str | None, today: datetime.date
+) -> list[str]:
+    """Validate optional/required approval stamp fields (`approved_by`, `approved_on`, `approval_ref`).
+
+    Kept byte-identical in agent_guard.py and check_docs_chain.py
+    (tests/unit/test_front_matter_parity.py).
+    """
+    raw_by = fields.get("approved_by") or ""
+    raw_on = fields.get("approved_on") or ""
+    raw_ref = fields.get("approval_ref") or ""
+    approved_by = raw_by.strip()
+    approved_on = raw_on.strip()
+    approval_ref = raw_ref.strip()
+
+    problems: list[str] = []
+    has_by = bool(approved_by)
+    has_on = bool(approved_on)
+
+    if has_by != has_on:
+        problems.append("approved_by and approved_on must both be set")
+
+    if has_by:
+        denylisted_agents = {
+            "agent",
+            "ai",
+            "assistant",
+            "bot",
+            "llm",
+            "model",
+            "architect",
+            "engineer",
+            "verifier",
+            "product-owner",
+            "coordinator",
+            "claude",
+            "claude code",
+            "codex",
+            "gemini",
+            "copilot",
+            "cursor",
+            "antigravity",
+            "jetski",
+            "dsh",
+            "deepseek",
+        }
+        placeholders = {"tbd", "todo", "n/a", "none", "unknown", "-"}
+        if "\n" in approved_by or "\r" in approved_by or len(approved_by) > 100:
+            problems.append(
+                f"approved_by `{approved_by}` must name the approving human (single line of 1-100 characters)"
+            )
+        elif any(ch in approved_by for ch in "<>[]"):
+            problems.append(
+                f"approved_by `{approved_by}` must name the approving human (placeholder brackets are not allowed)"
+            )
+        else:
+            norm = approved_by.lower()
+            if norm.startswith("@"):
+                norm = norm[1:]
+            if norm in denylisted_agents:
+                problems.append(
+                    f"approved_by `{approved_by}` must name the approving human (cannot be an agent or role name)"
+                )
+            elif norm in placeholders:
+                problems.append(
+                    f"approved_by `{approved_by}` must name the approving human (placeholder value)"
+                )
+
+    if has_on:
+        parsed_on: datetime.date | None = None
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", approved_on):
+            try:
+                parsed_on = datetime.date.fromisoformat(approved_on)
+            except ValueError:
+                parsed_on = None
+        if parsed_on is None:
+            problems.append(f"approved_on `{approved_on}` must be a real YYYY-MM-DD date")
+        else:
+            if file_date:
+                try:
+                    file_dt = datetime.date.fromisoformat(file_date)
+                except ValueError:
+                    file_dt = None
+                if file_dt is not None and parsed_on < file_dt:
+                    problems.append(
+                        f"approved_on {approved_on} is earlier than the artifact date {file_date}"
+                    )
+            if parsed_on > today + datetime.timedelta(days=1):
+                problems.append(f"approved_on {approved_on} is in the future")
+
+    if approval_ref and (
+        "\n" in approval_ref or "\r" in approval_ref or len(approval_ref) > 200
+    ):
+        problems.append("approval_ref must be a single line of at most 200 characters")
+
+    return problems
 
 
 def read_artifacts(
@@ -281,6 +441,9 @@ def read_artifacts(
                     status=status or None,
                     parent=parent or None,
                     shipped=fields.get("shipped") or None,
+                    approved_by=(fields.get("approved_by") or "").strip() or None,
+                    approved_on=(fields.get("approved_on") or "").strip() or None,
+                    approval_ref=(fields.get("approval_ref") or "").strip() or None,
                 )
             )
     return artifacts
@@ -706,6 +869,98 @@ def check_spec_alternatives(
     return checked
 
 
+def check_approval_stamps(
+    artifacts: list[Artifact],
+    problems: list[str],
+    *,
+    require_approval_stamp: bool = False,
+    approval_stamp_since: str = "",
+) -> int:
+    """Validate R1-R4 approval stamp rules on specs and plans."""
+    today = datetime.date.today()
+    checked = 0
+    valid_spec_dates: dict[str, tuple[str, datetime.date]] = {}
+
+    for art in artifacts:
+        if art.kind not in ("spec", "plan"):
+            continue
+        has_by = bool(art.approved_by)
+        has_on = bool(art.approved_on)
+        has_ref = bool(art.approval_ref)
+        has_stamp = has_by or has_on or has_ref
+
+        if art.status == "draft":
+            if has_stamp:
+                problems.append(
+                    f"{art.rel}: draft artifact carries an approval stamp; remove it or promote the artifact"
+                )
+            continue
+
+        needs_stamp = False
+        if require_approval_stamp and not _LEGACY_NUMBERED.match(art.name):
+            if (art.kind == "spec" and art.status == "approved") or (
+                art.kind == "plan" and art.status in ("approved", "in-progress", "shipped")
+            ):
+                if not approval_stamp_since:
+                    needs_stamp = True
+                else:
+                    date_match = _DATED_PREFIX.match(art.name)
+                    if date_match and date_match.group(1) >= approval_stamp_since:
+                        needs_stamp = True
+        if needs_stamp and not (has_by and has_on):
+            problems.append(
+                f"{art.rel}: status `{art.status}` requires `approved_by:` and `approved_on:` "
+                "front matter (AGENTS.md rule 2)"
+            )
+
+        if has_stamp:
+            checked += 1
+            date_match = _DATED_PREFIX.match(art.name)
+            file_date = date_match.group(1) if date_match else None
+            stamp_fields: dict[str, str] = {}
+            if art.approved_by:
+                stamp_fields["approved_by"] = art.approved_by
+            if art.approved_on:
+                stamp_fields["approved_on"] = art.approved_on
+            if art.approval_ref:
+                stamp_fields["approval_ref"] = art.approval_ref
+            stamp_errs = _approval_stamp_problems(stamp_fields, file_date, today)
+            for err in stamp_errs:
+                problems.append(f"{art.rel}: {err}")
+            if (
+                art.kind == "spec"
+                and art.approved_on
+                and not any(e.startswith("approved_on ") for e in stamp_errs)
+                and re.fullmatch(r"\d{4}-\d{2}-\d{2}", art.approved_on)
+            ):
+                spec_dt: datetime.date | None = None
+                try:
+                    spec_dt = datetime.date.fromisoformat(art.approved_on)
+                except ValueError:
+                    spec_dt = None
+                if spec_dt is not None:
+                    valid_spec_dates[art.rel] = (art.approved_on, spec_dt)
+
+    for art in artifacts:
+        if art.kind != "plan" or art.status == "draft" or art.parent in (None, "none"):
+            continue
+        if not art.approved_on or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", art.approved_on):
+            continue
+        try:
+            plan_dt = datetime.date.fromisoformat(art.approved_on)
+        except ValueError:
+            continue
+        parent_info = valid_spec_dates.get(str(art.parent))
+        if parent_info is not None:
+            spec_on_str, spec_dt = parent_info
+            if plan_dt < spec_dt:
+                problems.append(
+                    f"{art.rel}: approved_on {art.approved_on} is earlier than parent spec approval {spec_on_str}"
+                )
+
+    return checked
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify SDLC docs chain integrity.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
@@ -754,7 +1009,24 @@ def main(argv: list[str] | None = None) -> int:
     code_prefixes = tuple(str(p) for p in (guard_cfg.get("code_prefixes") or DEFAULT_CODE_PREFIXES))
     protected_paths = tuple(str(p) for p in (guard_cfg.get("protected_paths") or ()))
     enforce_plan_file_boundary = bool(guard_cfg.get("enforce_plan_file_boundary", False))
+    require_approval_stamp = bool(guard_cfg.get("require_approval_stamp", False))
+    guard_cfg_rel = ".sdlc/guard.json" if (repo / ".sdlc" / "guard.json").is_file() else "sdlc-guard.json"
+    since_raw = guard_cfg.get("approval_stamp_since", "")
+    approval_stamp_since = ""
     problems: list[str] = []
+    if since_raw not in (None, ""):
+        since_candidate = since_raw if isinstance(since_raw, str) else ""
+        since_valid = False
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since_candidate):
+            try:
+                datetime.date.fromisoformat(since_candidate)
+                since_valid = True
+            except ValueError:
+                since_valid = False
+        if since_valid:
+            approval_stamp_since = since_candidate
+        else:
+            problems.append(f"{guard_cfg_rel}: approval_stamp_since must be YYYY-MM-DD or empty")
 
     artifacts = read_artifacts(docs, repo, problems, legacy_max_number=legacy_max_number)
     rules = check_slug_consistency(artifacts, repo, problems)
@@ -776,6 +1048,12 @@ def main(argv: list[str] | None = None) -> int:
         problems,
         require_spec_alternatives=require_spec_alternatives,
         spec_alternatives_since=spec_alternatives_since,
+    )
+    stamps = check_approval_stamps(
+        artifacts,
+        problems,
+        require_approval_stamp=require_approval_stamp,
+        approval_stamp_since=approval_stamp_since,
     )
     code_checked = 0
     if args.require_plan_for_code:
@@ -801,7 +1079,7 @@ def main(argv: list[str] | None = None) -> int:
         f"docs-chain: {len(artifacts)} YAML artifacts, {citations} citations, "
         f"{commits} shipped commits, {boxes} shipped plans, {mapped} feature-map checks, "
         f"{spec_diagrams} spec diagram check(s), {spec_alternatives} spec alternatives check(s), "
-        f"{rules} cross-artifact rules{extra}, all consistent"
+        f"{stamps} approval stamps, {rules} cross-artifact rules{extra}, all consistent"
     )
     return 0
 

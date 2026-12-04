@@ -16,5 +16,5 @@
 - Minor naming or readability improvements.
 
 ## 🔁 Bounded Review Convergence
-- **Non-Blocking Advisory `Consider` (Default)**: Semantic Pass 2 `"Consider"` findings publish as advisory PR feedback unless strict blocking is opted in; deterministic Blockers/Importants remain blocking.
+- **Non-Blocking Advisory Semantic `Important` (Default)**: Semantic Pass 2 `Important` findings publish as advisory PR feedback unless strict blocking is opted in; deterministic Blockers and Importants remain blocking.
 - **Max 2 Passes & Settled Lock**: Review loops execute at most 1 full pass plus 1 diff-only re-check of applied fixes, honoring settled `CONTEST` / `DECLINE` records and halting on churn.

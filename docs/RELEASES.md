@@ -92,6 +92,13 @@ After merging a release-relevant change, cut a tagged release promptly so `relea
 
 After `--update`, generated CI is a single `.github/workflows/sdlc-ci.yml` with checks `Docs & SDLC Gates (zero-dependency)` and `Verify Review Policies & Harness`. Unmodified legacy workflows (`ai-evals.yml`, `ai-pr-review.yml`, `artifact-integrity.yml`) are removed after backup; customized ones are kept and reported as `MANUAL MIGRATION`. The check `Run AI Instruction Evals` is retired (evals run inside `Verify Review Policies & Harness`), so remove it from branch-protection required checks. Pass `--no-ci` to opt out of generated CI (`--with-ci` re-enables it).
 
+### Migrating to Phase 3 (severity labels, approval stamps, Stop gate)
+
+- **Severity taxonomy & CLI flag**: Review outputs, PR comments, and prompts now emit `Blocker / Important / Nit` (tally `Blocker: n, Important: n, Nit: n`); `Consider` is retired as an output label (accepted only as an input alias when parsing LLM output), and `--strict-semantic-consider` is deprecated in favor of `--strict-semantic-important`.
+- **Approval stamps & guard keys**: `agent_guard.py` adds `require_approval_stamp` (`false` in `DEFAULT_CONFIG`; `true` in newly bootstrapped configs), `approval_stamp_since` (`""`), and `enable_stop_gate` (`true`), while keeping `block_self_promotion` (`true`). Existing `sdlc-guard.json` / `.sdlc/guard.json` files are untouched by `--update`; when `--update` creates a new guard config, it sets `approval_stamp_since` to `today + 1 day` so existing artifacts are not retroactively failed.
+- **Skill guardrails (rule 11)**: Customized catalog skills preserved by `--update` must include both `## Do NOT use when` and `## Output checklist` (with at least one `- ` item each) and stay within 600 words (1200 for support files) and 1024-character descriptions; custom non-catalog skills emit notes only.
+- **Stop gate kill switch**: Set `"enable_stop_gate": false` in `sdlc-guard.json` (`.sdlc/guard.json`) to disable the Stop hook gate.
+
 ---
 
 ## 🔄 Post-Release Actions

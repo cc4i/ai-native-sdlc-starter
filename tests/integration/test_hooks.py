@@ -2,6 +2,7 @@
 Integration tests for AI-Native SDLC Git enforcement hooks.
 """
 
+import json
 import os
 import shutil
 import stat
@@ -114,6 +115,23 @@ class TestGitHooksIntegration(unittest.TestCase):
                 f"Expected exit 0 for stdin {stdin_text!r}, got {res.returncode}: {res.stdout}{res.stderr}",
             )
             self.assertTrue(eval_ran, f"Expected make eval to run for {stdin_text!r}")
+
+    def test_claude_settings_wires_stop_hook(self):
+        settings_path = self.root_dir / ".claude" / "settings.json"
+        data = json.loads(settings_path.read_text(encoding="utf-8"))
+        hooks = data.get("hooks", {})
+        stop_entries = hooks.get("Stop")
+        self.assertIsInstance(stop_entries, list)
+        self.assertTrue(stop_entries, ".claude/settings.json must wire Stop hook")
+        commands = [
+            hook.get("command", "")
+            for entry in stop_entries
+            for hook in entry.get("hooks", [])
+        ]
+        self.assertTrue(
+            any("agent_guard.py" in cmd for cmd in commands),
+            f"Expected Stop hook to invoke agent_guard.py, got: {commands}",
+        )
 
 
 if __name__ == "__main__":

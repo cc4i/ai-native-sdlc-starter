@@ -24,14 +24,14 @@ class TestGeminiReviewer(unittest.TestCase):
         reviewer = GeminiReviewer(api_key=mock_auth)
         mock_findings = [
             {
-                "severity": "Important",
+                "severity": "Blocker",
                 "title": "Critical Bug",
                 "message": "SQL Injection",
                 "file_path": "src/db.py",
                 "line_number": 10,
             },
             {
-                "severity": "Consider",
+                "severity": "Important",
                 "title": "Edge Case",
                 "message": "Unhandled None",
                 "file_path": "src/api.py",
@@ -59,7 +59,7 @@ class TestGeminiReviewer(unittest.TestCase):
         report = reviewer._parse_json_result(mock_result)
         self.assertEqual(report.verdict, Verdict.BLOCKED)
 
-        # Total findings: 1 Important + 1 Consider + 5 Nits (capped from 7) = 7 findings
+        # Total findings: 1 Blocker + 1 Important + 5 Nits (capped from 7) = 7 findings
         self.assertEqual(len(report.findings), 7)
         severities = [f.severity for f in report.findings]
         self.assertEqual(severities.count(Severity.BLOCKER), 1)
@@ -103,6 +103,49 @@ class TestGeminiReviewer(unittest.TestCase):
         prompt = GEMINI_REVIEW_SYSTEM_PROMPT.lower()
         self.assertIn("claim-minimality", prompt)
         self.assertIn("speculative", prompt)
+
+    def test_gemini_prompt_ladder(self):
+        self.assertIn(
+            "- Blocker: Breaks behavior, leaks data, or violates a stated policy.",
+            GEMINI_REVIEW_SYSTEM_PROMPT,
+        )
+        self.assertIn(
+            "- Important: Real but arguable. Missing guard, fragile assumption.",
+            GEMINI_REVIEW_SYSTEM_PROMPT,
+        )
+        self.assertIn(
+            "- Nit: Style, naming, minor phrasing (MAX 5 Nits total, then stop).",
+            GEMINI_REVIEW_SYSTEM_PROMPT,
+        )
+        self.assertIn(
+            '"severity": "Blocker" | "Important" | "Nit",',
+            GEMINI_REVIEW_SYSTEM_PROMPT,
+        )
+        self.assertNotIn("Consider", GEMINI_REVIEW_SYSTEM_PROMPT)
+
+    def test_consider_alias_maps_to_important(self):
+        mock_auth = "".join(["mock_", "token_val"])
+        reviewer = GeminiReviewer(api_key=mock_auth)
+        report = reviewer._parse_json_result(
+            {
+                "summary": "Legacy alias test",
+                "verdict": "CHANGES_REQUESTED",
+                "findings": [
+                    {
+                        "severity": "Consider",
+                        "title": "Legacy Consider finding",
+                        "message": "Should map to IMPORTANT",
+                    },
+                    {
+                        "title": "Missing severity",
+                        "message": "Should default to IMPORTANT",
+                    },
+                ],
+            }
+        )
+        self.assertEqual(len(report.findings), 2)
+        self.assertEqual(report.findings[0].severity, Severity.IMPORTANT)
+        self.assertEqual(report.findings[1].severity, Severity.IMPORTANT)
 
     @patch("urllib.request.urlopen")
     def test_review_diff_sends_api_key_in_header_not_url(self, mock_urlopen):
