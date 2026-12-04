@@ -1,7 +1,9 @@
 ---
 slug: skills-agents-and-taxonomy-v2
 kind: plan
-status: draft
+status: in-progress
+approved_by: Maintainer
+approved_on: 2026-12-04
 parent: docs/specs/2026-12-04-skills-agents-and-taxonomy-v2-design.md
 ---
 
@@ -10,6 +12,7 @@ parent: docs/specs/2026-12-04-skills-agents-and-taxonomy-v2-design.md
 **Linked Spec**: [`2026-12-04-skills-agents-and-taxonomy-v2-design.md`](../specs/2026-12-04-skills-agents-and-taxonomy-v2-design.md)  
 **Author**: Architect Agent (`p3-architect`)  
 **Date**: 2026-12-04  
+**Approval**: Approved by Maintainer on 2026-12-04 (explicit chat instruction)  
 
 ---
 

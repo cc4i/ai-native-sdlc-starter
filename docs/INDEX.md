@@ -73,7 +73,7 @@ No design spec (`parent: none`).
 |---|---|---|---|
 | [2026-12-04-skills-agents-and-taxonomy-v2-intent.md](intent/2026-12-04-skills-agents-and-taxonomy-v2-intent.md) | intent | accepted | - |
 | [2026-12-04-skills-agents-and-taxonomy-v2-design.md](specs/2026-12-04-skills-agents-and-taxonomy-v2-design.md) | spec | approved | - |
-| [2026-12-04-skills-agents-and-taxonomy-v2-plan.md](plans/2026-12-04-skills-agents-and-taxonomy-v2-plan.md) | plan | draft | - |
+| [2026-12-04-skills-agents-and-taxonomy-v2-plan.md](plans/2026-12-04-skills-agents-and-taxonomy-v2-plan.md) | plan | in-progress | - |
 
 ## smooth-bootstrap-update
 
