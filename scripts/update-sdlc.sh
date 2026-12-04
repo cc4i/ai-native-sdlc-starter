@@ -42,6 +42,10 @@ Options:
   --force               Force overwrite modified managed files after backup (never overwrites user-owned)
   --tools=<csv|all>     Override optional directive tools (codex,dsh,cursor,copilot,all)
   --install-plugins=<csv|all>  Install companion plugins (egm,superpowers,modern-web-guidance,chrome-devtools,all)
+  --with-live-gate      Enable Tier 3 cryptographic live verification receipt gate
+  --with-eval-integrity Enable Tier 3 eval SHA-256 lock & grader meta-validation
+  --stack=<stack>       Override detected tech stack (python|typescript|go|rust|generic)
+  --name=<name>         Override detected project name
   --yes, -y             Skip the setup wizard and accept defaults
   --keep-layout         Keep a legacy root layout instead of migrating to .sdlc/
   -h, --help            Show this help message
@@ -69,7 +73,7 @@ while [ $# -gt 0 ]; do
             SOURCE_ARG="$2"
             shift
             ;;
-        --dry-run|--interactive|--force|--tools=*|--install-plugins=*|--yes|-y|--keep-layout)
+        --dry-run|--interactive|--force|--tools=*|--install-plugins=*|--with-live-gate|--with-eval-integrity|--stack=*|--name=*|--yes|-y|--keep-layout)
             PASS_ARGS+=("$1")
             ;;
         *)

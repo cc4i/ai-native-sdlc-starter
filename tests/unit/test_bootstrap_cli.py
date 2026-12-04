@@ -1,5 +1,7 @@
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -79,6 +81,59 @@ class TestBootstrapAndMakefileCli(unittest.TestCase):
         self.assertEqual(res.returncode, 0)
         self.assertIn("--from", res.stdout)
         self.assertIn("--dry-run", res.stdout)
+
+    def test_update_sdlc_wrapper_forwards_tier3_stack_and_name_flags(self):
+        """scripts/update-sdlc.sh must document and forward --with-eval-integrity, --with-live-gate, --stack=*, --name=*."""
+        help_res = subprocess.run(
+            ["bash", str(self.update_wrapper), "--help"],
+            cwd=str(self.root_dir),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(help_res.returncode, 0)
+        for flag in ("--with-eval-integrity", "--with-live-gate", "--stack=", "--name="):
+            self.assertIn(flag, help_res.stdout)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo_dir = Path(tmpdir).resolve()
+            wrapper_copy = repo_dir / ".sdlc" / "scripts" / "update-sdlc.sh"
+            wrapper_copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.update_wrapper, wrapper_copy)
+
+            stub = repo_dir / "stub_bootstrap.sh"
+            stub.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$@\"\n", encoding="utf-8")
+            stub.chmod(0o755)
+
+            res = subprocess.run(
+                [
+                    "bash",
+                    str(wrapper_copy),
+                    f"--from={stub}",
+                    "--with-eval-integrity",
+                    "--with-live-gate",
+                    "--stack=python",
+                    "--name=Demo",
+                    "--dry-run",
+                    "--yes",
+                ],
+                cwd=str(repo_dir),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(
+                res.stdout.splitlines(),
+                [
+                    str(repo_dir),
+                    "--update",
+                    "--with-eval-integrity",
+                    "--with-live-gate",
+                    "--stack=python",
+                    "--name=Demo",
+                    "--dry-run",
+                    "--yes",
+                ],
+            )
 
     def test_makefile_without_args_shows_help(self):
         """Running 'make' without arguments must display the help command reference."""

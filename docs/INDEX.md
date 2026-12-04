@@ -51,6 +51,14 @@ No design spec (`parent: none`).
 | [2026-11-30-sdlc-codahive-graduation-phase-3.md](plans/2026-11-30-sdlc-codahive-graduation-phase-3.md) | plan | shipped | a8f3d74 |
 | [2026-12-01-sdlc-codahive-graduation-phase-4.md](plans/2026-12-01-sdlc-codahive-graduation-phase-4.md) | plan | shipped | c3b471d |
 
+## smooth-bootstrap-update
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-04-smooth-bootstrap-update-intent.md](intent/2026-12-04-smooth-bootstrap-update-intent.md) | intent | accepted | - |
+| [2026-12-04-smooth-bootstrap-update-design.md](specs/2026-12-04-smooth-bootstrap-update-design.md) | spec | approved | - |
+| [2026-12-04-smooth-bootstrap-update-plan.md](plans/2026-12-04-smooth-bootstrap-update-plan.md) | plan | shipped | bcc931c |
+
 ## spec-template-mermaid-diagrams
 
 | Artifact | Kind | Status | Shipped |
