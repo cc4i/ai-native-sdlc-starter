@@ -915,7 +915,7 @@ def _split_front_matter(text: str) -> tuple[dict[str, str] | None, str]:
    - `DEFAULT_CONFIG` gains `require_approval_stamp: False`, `approval_stamp_since: ""`, and `enable_stop_gate: True`.
    - This repository's `sdlc-guard.json` keeps `block_self_promotion: false` and adds `"require_approval_stamp": true`, `"approval_stamp_since": "2026-12-05"`, `"enable_stop_gate": true`.
    - The bootstrapped guard config (template.sh heredoc) adds, after `require_design_confirm`, `"block_self_promotion": true`, `"require_approval_stamp": true`, `"approval_stamp_since": ""`, `"enable_stop_gate": true`.
-   - When `--update` CREATES a guard config in an existing repository (the `CREATE` branch that already patches `legacy_max_number`), it sets `approval_stamp_since` to today's date so existing approved artifacts are not retroactively failed. Existing guard configs are user-owned and are not modified.
+   - When `--update` CREATES a guard config in an existing repository (the `CREATE` branch that already patches `legacy_max_number`), it sets `approval_stamp_since` to tomorrow's date (today + 1 day) so existing approved artifacts, including ones dated and approved earlier the same day, are not retroactively failed. *Amended 2026-12-04 by coordinator: `approval_stamp_since` = today+1 on `--update` CREATE, per plan review #86 P5.* Existing guard configs are user-owned and are not modified.
 9. **Docs**: `docs/specs/README.md` rule 2 and `scripts/bootstrap/templates/specs-README.md` rule 2, plus `docs/plans/README.md` rule 2 and `scripts/bootstrap/templates/plans-README.md` rule 2, append: `On approval, the front matter gains \`approved_by\` and \`approved_on\` (AGENTS.md rule 2), validated by \`check_docs_chain.py\` when \`require_approval_stamp\` is on.`
 
 #### K. Guard false positive and bypasses
@@ -1054,7 +1054,7 @@ Integration order (mandatory):
 | Rule 11 caps break downstream custom skills | `make verify` failure after update | Caps and required sections are violations only for catalog skills and agents; custom ones get notes |
 | Copy-mode `.claude/skills` gets committed on Windows | Duplicate skill tree in git | Marker file, `skip-worktree`, `.git/info/exclude` entry, and a `check` note |
 | Renaming tally labels breaks downstream parsers of PR comments | Tooling mismatch | Only this starter ships `src/`. Release notes in `docs/RELEASES.md` name the change. The deprecated flag alias keeps CLI compatibility |
-| `--update` adds stamp enforcement to old repositories | Retroactive failures | Existing guard configs are user-owned and untouched. A newly created config during `--update` gets `approval_stamp_since` = today |
+| `--update` adds stamp enforcement to old repositories | Retroactive failures | Existing guard configs are user-owned and untouched. A newly created config during `--update` gets `approval_stamp_since` = today + 1 day |
 | Parser semantics change (`#` mid-value, quotes) alters a value somewhere | Status misread | Measured 0 field changes across 117 files. The behavior table covers edge cases. One parser removes cross-gate disagreement |
 
 ---
