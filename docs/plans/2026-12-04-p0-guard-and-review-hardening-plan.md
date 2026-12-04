@@ -1,7 +1,8 @@
 ---
 slug: p0-guard-and-review-hardening
 kind: plan
-status: in-progress
+status: shipped
+shipped: 9ad27d2
 parent: docs/specs/2026-12-04-p0-guard-and-review-hardening-design.md
 ---
 
@@ -114,8 +115,8 @@ parent: docs/specs/2026-12-04-p0-guard-and-review-hardening-design.md
 
 ### Final Group — Execution Group 5: Feature Map, Full Verification, Stage 5 PR Review & Ship Stamp
 - [x] **Step 5.1**: Update `docs/FEATURE-MAP.md` (Sections 1 and 4) to reflect Phase 1 guard, pre-push, docs-chain parity, `.py`-only AST, safe diff anchoring, nit cap, `x-goog-api-key` header auth, and secret redaction/pragma hardening.
-- [ ] **Step 5.2**: Regenerate `docs/INDEX.md` (`python3 scripts/generate_docs_index.py`) and run full verification gates: `make verify`, `make eval`, and `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` (all exit 0).
-- [ ] **Step 5.3**: Run Stage 5 `pr-review` (`make review-pr` + `adversarial-review` diff pass + fresh `verifier`), resolve any findings, commit with explicit staged paths (`git add -- <paths>`), tick all plan checkboxes, stamp `status: shipped` + `shipped: <sha>` on branch `feat/p0-guard-and-review-hardening`, refresh `docs/INDEX.md`, and verify `make verify && make eval && python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exit 0 before PR merge (`gh pr merge --merge`).
+- [x] **Step 5.2**: Regenerate `docs/INDEX.md` (`python3 scripts/generate_docs_index.py`) and run full verification gates: `make verify`, `make eval`, and `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` (all exit 0).
+- [x] **Step 5.3**: Run Stage 5 `pr-review` (`make review-pr` + `adversarial-review` diff pass + fresh `verifier`), resolve any findings, commit with explicit staged paths (`git add -- <paths>`), tick all plan checkboxes, stamp `status: shipped` + `shipped: <sha>` on branch `feat/p0-guard-and-review-hardening`, refresh `docs/INDEX.md`, and verify `make verify && make eval && python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exit 0 before PR merge (`gh pr merge --merge`).
 
 *After the final checkbox, set the front matter to `status: shipped` and add `shipped: <sha>` (the implementation commit) on the feature branch before merging.*
 
@@ -136,10 +137,10 @@ parent: docs/specs/2026-12-04-p0-guard-and-review-hardening-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Full Verification**: `make verify` exits code 0 (docs chain, index, directives, agent surfaces, boundaries, feature map, ruff lint, full pytest suite, anti-shortcut scan).
-- [ ] **AI Evals**: `make eval` exits code 0.
-- [ ] **Traceability & Parity**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits code 0.
-- [ ] **Track A Tests**: new bidirectional unit and integration tests pass in `tests/unit/test_agent_guard.py`, `tests/unit/test_check_docs_chain.py`, and `tests/integration/test_hooks.py`.
-- [ ] **Track B Tests**: new unit tests pass in `tests/unit/test_tools.py`, `tests/unit/test_diff_parser.py`, `tests/unit/test_github_publisher.py`, and `tests/unit/test_gemini_reviewer.py`.
-- [ ] **Feature Map**: `docs/FEATURE-MAP.md` updated and verified by `python3 scripts/check_feature_map.py`.
-- [ ] **Zero Anti-Shortcuts**: zero `TODO`, `FIXME`, fake mocks, or weakened tests in production or test code.
+- [x] **Full Verification**: `make verify` exits code 0 (`277 passed, 50 subtests passed`; docs chain, index, directives, agent surfaces, boundaries, feature map, ruff lint, full pytest suite, anti-shortcut scan).
+- [x] **AI Evals**: `make eval` exits code 0 (`5 Passed, 0 Failed`; graders 3/3 mutants caught).
+- [x] **Traceability & Parity**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits code 0.
+- [x] **Track A Tests**: new bidirectional unit and integration tests pass in `tests/unit/test_agent_guard.py`, `tests/unit/test_check_docs_chain.py`, and `tests/integration/test_hooks.py`.
+- [x] **Track B Tests**: new unit tests pass in `tests/unit/test_tools.py`, `tests/unit/test_diff_parser.py`, `tests/unit/test_github_publisher.py`, and `tests/unit/test_gemini_reviewer.py`.
+- [x] **Feature Map**: `docs/FEATURE-MAP.md` updated and verified by `python3 scripts/check_feature_map.py`.
+- [x] **Zero Anti-Shortcuts**: zero `TODO`, `FIXME`, fake mocks, or weakened tests in production or test code.

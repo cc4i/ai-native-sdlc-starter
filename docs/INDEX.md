@@ -46,7 +46,7 @@ No design spec (`parent: none`).
 |---|---|---|---|
 | [2026-12-04-p0-guard-and-review-hardening-intent.md](intent/2026-12-04-p0-guard-and-review-hardening-intent.md) | intent | accepted | - |
 | [2026-12-04-p0-guard-and-review-hardening-design.md](specs/2026-12-04-p0-guard-and-review-hardening-design.md) | spec | approved | - |
-| [2026-12-04-p0-guard-and-review-hardening-plan.md](plans/2026-12-04-p0-guard-and-review-hardening-plan.md) | plan | in-progress | - |
+| [2026-12-04-p0-guard-and-review-hardening-plan.md](plans/2026-12-04-p0-guard-and-review-hardening-plan.md) | plan | shipped | 9ad27d2 |
 
 ## sdlc-codahive-graduation
 

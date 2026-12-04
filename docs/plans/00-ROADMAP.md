@@ -25,6 +25,7 @@ This roadmap tracks all active and planned milestones for the repository across 
 | **Align Live Docs with Code & Fix Audit-Found Bugs** | [`specs/2026-12-03-docs-code-alignment-design.md`](../specs/2026-12-03-docs-code-alignment-design.md) | [`plans/2026-12-03-docs-code-alignment-plan.md`](2026-12-03-docs-code-alignment-plan.md) | COMPLETED | `07befb0` | @antigravity |
 | **Concise, Attention-Grabbing README** | - (`parent: none`) | [`plans/2026-12-04-concise-readme-plan.md`](2026-12-04-concise-readme-plan.md) | COMPLETED | `f80cb91` | @antigravity |
 | **Hardened Legacy-to-Tidy & Customized-Repo `bootstrap.sh --update` Migration** | [`specs/2026-12-04-smooth-bootstrap-update-design.md`](../specs/2026-12-04-smooth-bootstrap-update-design.md) | [`plans/2026-12-04-smooth-bootstrap-update-plan.md`](2026-12-04-smooth-bootstrap-update-plan.md) | COMPLETED | `bcc931c` | @antigravity |
+| **Phase 1: P0 Guard & Review Security Hardening** | [`specs/2026-12-04-p0-guard-and-review-hardening-design.md`](../specs/2026-12-04-p0-guard-and-review-hardening-design.md) | [`plans/2026-12-04-p0-guard-and-review-hardening-plan.md`](2026-12-04-p0-guard-and-review-hardening-plan.md) | COMPLETED | `9ad27d2` | @antigravity |
 
 > All new YAML-front-matter initiatives are also auto-indexed in [`docs/INDEX.md`](../INDEX.md).
 
