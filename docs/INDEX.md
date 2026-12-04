@@ -91,6 +91,14 @@ No design spec (`parent: none`).
 | [2026-12-02-spec-template-mermaid-diagrams-design.md](specs/2026-12-02-spec-template-mermaid-diagrams-design.md) | spec | approved | - |
 | [2026-12-02-spec-template-mermaid-diagrams-plan.md](plans/2026-12-02-spec-template-mermaid-diagrams-plan.md) | plan | shipped | 10e955f |
 
+## stack-native-scaffolds-and-dx
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-04-stack-native-scaffolds-and-dx-intent.md](intent/2026-12-04-stack-native-scaffolds-and-dx-intent.md) | intent | accepted | - |
+| [2026-12-04-stack-native-scaffolds-and-dx-design.md](specs/2026-12-04-stack-native-scaffolds-and-dx-design.md) | spec | approved | - |
+| [2026-12-04-stack-native-scaffolds-and-dx-plan.md](plans/2026-12-04-stack-native-scaffolds-and-dx-plan.md) | plan | draft | - |
+
 ## tidy-sdlc-layout-and-updater
 
 | Artifact | Kind | Status | Shipped |
