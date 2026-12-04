@@ -86,6 +86,7 @@ KIND_OF_DIR: dict[str, str] = {
     "specs": "spec",
     "plans": "plan",
     "reports": "report",
+    "reviews": "report",
 }
 
 DECIDED_INTENT = frozenset({"accepted", "superseded"})

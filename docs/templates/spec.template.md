@@ -6,10 +6,9 @@ status: draft
 
 # Spec: [Feature / Improvement Name]
 
-**Linked Intent**: [`intent/NNN-title.md`](../../intent)  
+**Linked Intent**: [`YYYY-MM-DD-[feature-slug]-intent.md`](../intent/YYYY-MM-DD-[feature-slug]-intent.md)  
 **Author**: [Architect / Product Owner / Agent]  
 **Date**: [YYYY-MM-DD]  
-**Status**: [Draft | Validated | Approved]  
 
 ---
 
@@ -118,7 +117,7 @@ sequenceDiagram
 *Document non-trivial architectural options evaluated before committing to the design above (up to 3 options). Never leave empty once authored.*
 
 1. **[Rejected Option Name]**: [Brief summary of alternative architecture, storage, or protocol].
-   - *Rejected by author*: [Concrete trade-off or failure risk explaining why this option was declined].
+   - [Rejected by author: concrete trade-off or failure risk explaining why this option was declined].
 
 ---
 
@@ -143,4 +142,4 @@ sequenceDiagram
 
 - **Spec Gate Verdict**: [ ] PASSED by `adversarial-review` (stateless Goldfish review; bounded max 2 passes)
 - **Sign-off**: [ ] Tech Lead / Architect approval on YYYY-MM-DD
-- **Ready for Stage 3 (Build)**: `docs/plans/YYYY-MM-DD-[feature-slug]-phase-1.md`
+- **Ready for Stage 2b (Plan)**: `docs/plans/YYYY-MM-DD-[feature-slug]-plan.md` (multi-phase work: `-phase-N.md`)

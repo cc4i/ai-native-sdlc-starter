@@ -6,23 +6,23 @@
 
 ## 1. The Context Scaling Challenge in AI Coding
 
-In early-stage projects (under 20 files), AI coding agents easily discover code by searching filenames or running basic `grep`.
+In early-stage projects, AI coding agents easily discover code by searching filenames or running basic `grep`.
 
-However, as repositories grow past **25+ files or 2,500+ lines of code**, agents face three critical failure modes:
+As repositories grow (this template's `make verify` advises CodeGraph above **25 tracked files or 2,500 lines** under `src/`, `scripts/`, and `tests/`), agents face three failure modes:
 
 1. **Context Blindness & Broken Callers**: An agent modifies a function signature in `src/models/` without knowing that five callers across `src/cli.py`, `src/agent/`, and external consumers depend on the old signature.
-2. **Token Bloat & Discovery Drag**: The agent spends 60–80% of its token budget running repetitive `grep` and `find` calls, re-reading entire files to reconstruct dependency paths from scratch.
+2. **Token Bloat & Discovery Drag**: The agent spends much of its token budget on repetitive `grep` and `find` calls, re-reading entire files to reconstruct dependency paths from scratch.
 3. **Slow Regression Testing**: Running full test suites on every micro-step degrades developer velocity.
 
 ---
 
 ## 2. The Solution: Pre-Indexed Knowledge Graphs
 
-Instead of having the AI re-discover code structure from scratch on every turn, we integrate **[CodeGraph (colbymchenry/codegraph)](https://github.com/colbymchenry/codegraph)** — a battle-tested, 100% local code knowledge graph with 68,000+ stars on GitHub.
+Instead of having the AI re-discover code structure from scratch on every turn, we integrate **[CodeGraph (colbymchenry/codegraph)](https://github.com/colbymchenry/codegraph)** — a local code knowledge graph exposed to agents over MCP.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                        AI Agent (Antigravity / ReviewAgent)                            │
+│                 AI coding agent (Antigravity / Claude Code / Cursor)                   │
 └───────────────────────────────────────────┬────────────────────────────────────────────┘
                                             │ MCP Tool Query (codegraph_explore)
                                             ▼
@@ -34,12 +34,12 @@ Instead of having the AI re-discover code structure from scratch on every turn, 
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Measured Real-World Efficiency
-Benchmarked across major open-source repositories:
-- **88% fewer tool calls**: Agents answer directly from graph symbols rather than crawling directory trees.
-- **62% fewer tokens consumed**: Surgical symbol context replaces dumping full files into context windows.
-- **44% lower execution cost**: Shorter trajectories and faster time-to-green.
-- **Sub-second auto-sync**: Rust-native file watcher updates the graph within 300ms of any file edit.
+### Expected Benefits
+- **Fewer tool calls**: agents answer from graph symbols instead of crawling directory trees.
+- **Fewer tokens**: symbol-level context replaces dumping full files into the context window.
+- **Fresh index**: the CodeGraph file watcher updates the graph as files change.
+
+See the CodeGraph project for its own published benchmarks; this template does not measure them.
 
 ---
 
@@ -72,8 +72,8 @@ This creates `.codegraph/` and generates the cross-file symbol index. The native
 
 ## 4. How AI Agents Leverage CodeGraph Across the SDLC
 
-### Stage 2 (Design) & Stage 3 (Build): Blast Radius Sizing
-When writing `docs/plans/NNN-title.md`, the `architect` and `engineer` agents query `codegraph_explore`:
+### Stage 2b (Plan) & Stage 3 (Build): Blast Radius Sizing
+When writing `docs/plans/YYYY-MM-DD-<slug>-plan.md`, the `architect` and `engineer` agents query `codegraph_explore` and record the callers and blast radius in `## 1. Scope & Strategy`:
 > *"What calls `ReviewAgent.review_files` and what are all dependent types?"*
 
 CodeGraph returns the exact symbol hierarchy, callers, and test files. This prevents unexpected regressions before a single line of code is written.
@@ -82,15 +82,15 @@ CodeGraph returns the exact symbol hierarchy, callers, and test files. This prev
 Instead of executing long integration test runs on minor edits, the agent queries which test suites cover the modified symbols, keeping the inner feedback loop under 1 second.
 
 ### Stage 5 (Deploy): Context-Aware PR Reviews
-The autonomous `ReviewAgent` cross-checks diffs against caller signatures in `.codegraph/`, instantly catching breaking interface changes across un-staged files.
+During review, ask the coding agent (or the `verifier` subagent) to query `codegraph_explore` for callers of every changed signature to catch breaking interface changes. `ReviewAgent` (`make review-pr`) does not read `.codegraph/`.
 
 ---
 
 ## 5. Repository Scalability Growth Triggers
 
-Our verification harness ([`scripts/verify.sh`](../../scripts/verify.sh)) automatically counts tracked source files and lines of code.
+Our verification harness ([`scripts/verify.sh`](../../scripts/verify.sh)) counts git-tracked files and lines under `src/`, `scripts/`, and `tests/`.
 
-When your codebase exceeds **25 source files or 2,500 LOC** and `.codegraph/` is not present, `make verify` surfaces an advisory notice:
+When there are more than **25 files or 2,500 lines** and `.codegraph/` is not present, `make verify` surfaces an advisory notice:
 ```
 💡 [SDLC Scalability Tip]: Codebase has grown to 32 files (3,400 LOC).
    AI agents may burn excess tokens or encounter context blindness grepping flat files.

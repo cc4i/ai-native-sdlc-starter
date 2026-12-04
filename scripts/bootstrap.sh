@@ -523,6 +523,7 @@ targets = [
     "Makefile",
     ".github/workflows/artifact-integrity.yml",
     "README.md",
+    "evals/README.md",
 ]
 agents_root = dest / ".agents"
 if agents_root.is_dir():
@@ -596,7 +597,6 @@ status: proposed
 
 **Author**: [Name or Agent ID]  
 **Date**: [YYYY-MM-DD]  
-**Status**: [Draft | In Review | Approved | Rejected]  
 **Target Milestone**: [e.g., v1.0, Sprint 42]  
 
 ---
@@ -648,7 +648,7 @@ status: proposed
 
 ## 6. Approval & Handover
 - **Product Owner Review**: [ ] Approved by @username on YYYY-MM-DD
-- **Ready for Stage 2 (Design)**: `specs/[NNN-title].md`
+- **Ready for Stage 2a (Spec)**: `docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md`
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > docs/templates/spec.template.md
 ---
@@ -659,10 +659,9 @@ status: draft
 
 # Spec: [Feature / Improvement Name]
 
-**Linked Intent**: [`intent/NNN-title.md`](../../intent)  
+**Linked Intent**: [`YYYY-MM-DD-[feature-slug]-intent.md`](../intent/YYYY-MM-DD-[feature-slug]-intent.md)  
 **Author**: [Architect / Product Owner / Agent]  
 **Date**: [YYYY-MM-DD]  
-**Status**: [Draft | Validated | Approved]  
 
 ---
 
@@ -771,7 +770,7 @@ sequenceDiagram
 *Document non-trivial architectural options evaluated before committing to the design above (up to 3 options). Never leave empty once authored.*
 
 1. **[Rejected Option Name]**: [Brief summary of alternative architecture, storage, or protocol].
-   - *Rejected by author*: [Concrete trade-off or failure risk explaining why this option was declined].
+   - [Rejected by author: concrete trade-off or failure risk explaining why this option was declined].
 
 ---
 
@@ -796,7 +795,7 @@ sequenceDiagram
 
 - **Spec Gate Verdict**: [ ] PASSED by `adversarial-review` (stateless Goldfish review; bounded max 2 passes)
 - **Sign-off**: [ ] Tech Lead / Architect approval on YYYY-MM-DD
-- **Ready for Stage 3 (Build)**: `docs/plans/YYYY-MM-DD-[feature-slug]-phase-1.md`
+- **Ready for Stage 2b (Plan)**: `docs/plans/YYYY-MM-DD-[feature-slug]-plan.md` (multi-phase work: `-phase-N.md`)
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > docs/templates/plan.template.md
 ---
@@ -808,10 +807,9 @@ parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
 
 # Plan: [Implementation Task / Milestone Name]
 
-**Linked Spec**: [`specs/NNN-title.md`](../../specs)  
+**Linked Spec**: [`[YYYY-MM-DD]-[feature-slug]-design.md`](../specs/[YYYY-MM-DD]-[feature-slug]-design.md)  
 **Author**: [Architect / Engineer / Agent]  
 **Date**: [YYYY-MM-DD]  
-**Status**: [Draft | In Progress | Completed]  
 
 ---
 
@@ -852,7 +850,10 @@ parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
 ### Execution Group 3: Documentation, Evals & Cleanup
 - [ ] **Step 3.1**: Update OpenAPI documentation / schema definitions.
 - [ ] **Step 3.2**: Add regression eval test case to `evals/eval-config.json`.
-- [ ] **Step 3.3**: Run `make verify` and prepare PR review artifact.
+- [ ] **Step 3.3**: Update `docs/FEATURE-MAP.md` when public commands, endpoints, or entry points change (skip if the project has no feature map).
+- [ ] **Step 3.4**: Run `make verify` and prepare the PR review artifact.
+
+*After the final checkbox, set the front matter to `status: shipped` and add `shipped: <sha>` (the implementation commit) on the feature branch before merging.*
 
 ---
 
@@ -883,10 +884,10 @@ status: final
 # PR Review Audit Report
 
 **Pull Request**: # [PR Number / Branch Name]  
-**Linked Plan**: [`plans/NNN-title.md`](../../plans)  
-**Reviewer**: [Auditor Agent / Implementation Validator / Human]  
+**Linked Plan**: [`YYYY-MM-DD-[feature-slug]-plan.md`](../plans/YYYY-MM-DD-[feature-slug]-plan.md)  
+**Reviewer**: [`verifier` subagent / `pr-review` skill / Human]  
 **Date**: [YYYY-MM-DD]  
-**Verdict**: [PASS | CHANGES REQUESTED | BLOCKED]  
+**Verdict**: [PASS | CHANGES_REQUESTED | BLOCKED]  
 
 ---
 
@@ -916,7 +917,7 @@ status: final
 
 ## 3. Plan & Spec Fidelity Matrix
 
-| Task from `plan.md` | Status | Evidence (file:line) |
+| Task from the plan | Status | Evidence (file:line) |
 | :--- | :--- | :--- |
 | Step 1.1: Unit test harness | Verified | `tests/unit/...` |
 | Step 1.2: Domain logic implementation | Verified | `src/domain/...` |
@@ -932,7 +933,7 @@ status: final
 ---
 
 ## 5. Decision & Release Gate
-- **AI Validator Status**: Approved on [Date]
+- **AI Review Verdict**: [PASS | CHANGES_REQUESTED | BLOCKED] on [Date]
 - **Human Code Owner Sign-off**: [ ] Approved by @[username]
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > docs/templates/incident-intent.template.md
@@ -947,8 +948,7 @@ status: proposed
 **Trigger Source**: [Automated Control Band Breach / Metric Alert / Sentry / Datadog / Cron]  
 **Severity**: [SEV-1 | SEV-2 | SEV-3]  
 **Detected At**: [YYYY-MM-DD HH:MM:SS UTC]  
-**Diagnosing Agent**: [Sidecar Diagnostics Agent / Antigravity]  
-**Status**: [Draft / Triaged / In Progress / Resolved]  
+**Drafted By**: [Agent or person who drafted this intent]  
 
 ---
 
@@ -987,14 +987,14 @@ status: proposed
 
 ## 5. Triage & Lifecycle Handover
 
-- **On-Call Engineer Action**: [ ] Fix Now (Escalate to Stage 2 `specs/`) | [ ] Schedule | [ ] Dismiss False Positive
+- **On-Call Engineer Action**: [ ] Fix Now (Escalate to Stage 2a `docs/specs/`) | [ ] Schedule | [ ] Dismiss False Positive
 - **Assigned To**: @[engineer or team]
-- **Next Artifact**: `specs/incident-INC-NNN-fix.md`
+- **Next Artifact**: `docs/specs/[YYYY-MM-DD]-incident-[inc-slug]-design.md`
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > docs/plans/README.md
-# Stage 3: Implementation Plans (`plans/`)
+# Stage 2b: Implementation Plans (`plans/`)
 
-This directory houses all Stage 3 implementation plans and release roadmaps.
+This directory houses all Stage 2b implementation plans and the release roadmap. Plans are executed in Stage 3 (Build).
 
 ## 🎯 Rules
 1. **Plan Before Code**: Never implement non-trivial code changes without an approved plan in `docs/plans/`.
@@ -1004,14 +1004,13 @@ This directory houses all Stage 3 implementation plans and release roadmaps.
 5. **Spec-Amendment-on-Removal**: Removing, renaming, or retiring an existing user-facing feature, CLI command, API endpoint, or invariant requires amending the parent spec first (marking the retired behavior with `status: superseded` or explicit removal criteria) before executing the deletion plan.
 6. **Dropped-Task Idiom**: When a planned task is intentionally skipped after approval, never silently delete it or leave it unchecked on a `shipped` plan. Mark it `- [x] <Task> - DROPPED: <reason>` so `check_docs_chain.py` sees the accounting trail.
 7. **Feature-Map Accounting**: Once `docs/FEATURE-MAP.md` exists, every new `shipped` plan must account for it explicitly (either updating `docs/FEATURE-MAP.md` or noting `- [x] Update docs/FEATURE-MAP.md - N/A (<reason>)`).
-8. **Adversarial Plan Validation**: Run `.agents/skills/adversarial-review/SKILL.md` or the `verifier` subagent (`.agents/agents/verifier.md`) (bounded `max 2` passes) to catch ordering bugs and false codebase assumptions.
-9. **Living Document**: Check off tasks as you complete them and stamp `status: shipped` + `shipped: <short-sha>` once the implementation commit lands.
+8. **Adversarial Plan Review**: Run `.agents/skills/adversarial-review/SKILL.md` or the `verifier` subagent (`.agents/agents/verifier.md`) (bounded `max 2` passes) to catch ordering bugs and false codebase assumptions.
+9. **Living Document**: Check off tasks as you complete them. After the final checkbox, stamp `status: shipped` + `shipped: <short-sha>` (the implementation commit) on the feature branch before merging; commits on `main` are blocked and a fully ticked plan that is not `shipped` fails `make verify`.
 10. **File Change Map Scope & Zero-Decision Rule**: Declare every target file under `## 2. File Change Map` with `Create | Modify | Delete` change types and leave zero unresolved design decisions in the plan. When `enforce_plan_file_boundary: true` is set in `@GUARD_CFG_REL@`, `@SDLC_SCRIPTS_REL@/agent_guard.py` enforces this map as an explicit `code_prefixes` write allowlist.
 
 ## 📄 File Naming Convention
 - `00-ROADMAP.md` (Release milestones and progress tracking)
-- `YYYY-MM-DD-<slug>-<phase>.md` (Required for all new plans, e.g., `2026-11-30-claims-status-phase-1.md`)
-- `NNN-feature-name.md` (Legacy grandfathered plans prior to YAML front-matter adoption)
+- `YYYY-MM-DD-<slug>-plan.md` (Required for all new plans, e.g., `2026-11-30-claims-status-plan.md`; multi-phase work uses `-phase-N.md`)
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > docs/references/lessons.md
 # Lessons
@@ -1201,15 +1200,15 @@ Pair this with network-layer transport mocks (`httpx.MockTransport` or injected 
 | SDLC Stage | Recommended EGM Command | Harness Target / Gate |
 | :--- | :--- | :--- |
 | **Stage 1 (Intent Capture)** | `/egm:egm-brainstorm` | Challenges problem statement, non-goals, and design trade-offs before authoring `docs/intent/YYYY-MM-DD-<slug>-intent.md` |
-| **Stage 2 (Design Spec)** | `/egm:egm-review` (preset: `"Feature spec only"`) + `/egm:egm-resolve` | Runs stateless Goldfish Paraphrase-First and hostile design checks before promoting `status: draft -> approved`; classify findings 4 ways (`PROPOSE FIX`, `CONTEST`, `ESCALATE`, `DECLINE`) |
-| **Stage 3 (Implementation Plan)** | `/egm:egm-review` (preset: `"Implementation plan only"`) + `/egm:egm-resolve` | Audits `## 2. File Change Map` (`Create \| Modify \| Delete`), Zero-Decision readiness, and Non-Existent References before promoting `status: draft -> in-progress` |
+| **Stage 2a (Design Spec)** | `/egm:egm-review` (preset: `"Feature spec only"`) + `/egm:egm-resolve` | Runs stateless Goldfish Paraphrase-First and hostile design checks before promoting `status: draft -> approved`; classify findings 4 ways (`PROPOSE FIX`, `CONTEST`, `ESCALATE`, `DECLINE`) |
+| **Stage 2b (Implementation Plan)** | `/egm:egm-review` (preset: `"Implementation plan only"`) + `/egm:egm-resolve` | Audits `## 2. File Change Map` (`Create \| Modify \| Delete`), Zero-Decision readiness, and Non-Existent References before promoting `status: draft -> approved` |
 | **Stage 6 (Post-Ship Hygiene)** | `/egm:egm-drift-report` | Audits checked-in `docs/specs/*.md` against `src/` and `scripts/` for Missing Features, Incomplete Models, Logic Shortcuts, and Architectural Divergence |
 
 ### Suggested Workflow Walkthrough
 
 1. Install `egm` if desired using the commands in `docs/references/companion-plugins.md` (or skip and rely on native skills).
 2. **Stage 1**: Run `/egm:egm-brainstorm` on your feature idea, then run `make new-intent TITLE="My Feature"` and capture accepted constraints in `docs/intent/`.
-3. **Stage 2 & 3**: Draft a spec (`docs/templates/spec.template.md` with Mermaid diagrams, `Alternatives Considered`, and `Risks, Failure Modes & Mitigations`), run `/egm:egm-review` (`"Feature spec only"`), triage findings with `/egm:egm-resolve`, confirm design (`status: approved`), write a plan (`docs/templates/plan.template.md`), and run `/egm:egm-review` (`"Implementation plan only"`).
+3. **Stage 2a & 2b**: Draft a spec (`docs/templates/spec.template.md` with Mermaid diagrams, `Alternatives Considered`, and `Risks, Failure Modes & Mitigations`), run `/egm:egm-review` (`"Feature spec only"`), triage findings with `/egm:egm-resolve`, confirm design (`status: approved`), write a plan (`docs/templates/plan.template.md`), and run `/egm:egm-review` (`"Implementation plan only"`).
 4. **Stage 6**: Run `/egm:egm-drift-report` (or the native `drift-report` skill / `/drift-report` slash command) to audit `docs/specs/` against current implementation files.
 
 ### Bounded EGM Convergence Rules
@@ -1261,7 +1260,7 @@ Every registered optional companion entry specifies:
 - **Optionality**: Optional companion (non-blocking when absent; zero files vendored into starter scripts)
 - **SDLC Stage Mapping**:
   - **Stage 1 (Intent Capture)**: `/egm:egm-brainstorm` for structured multi-perspective problem interrogation before drafting `docs/intent/`
-  - **Stage 2 & 3 (Design & Plan Review)**: `/egm:egm-review` (`"Feature spec only"` / `"Implementation plan only"`) and `/egm:egm-resolve` for stateless Goldfish comprehension, architectural alternatives challenge, and finding triage before Hard Confirm gates
+  - **Stage 2a & 2b (Spec & Plan Review)**: `/egm:egm-review` (`"Feature spec only"` / `"Implementation plan only"`) and `/egm:egm-resolve` for stateless Goldfish comprehension, architectural alternatives challenge, and finding triage before Hard Confirm gates
   - **Stage 6 (Post-Ship Hygiene)**: `/egm:egm-drift-report` to audit checked-in specs against implementation drift
 - **Install Commands**:
   - **Antigravity**:
@@ -1285,7 +1284,7 @@ Every registered optional companion entry specifies:
 - **Repository**: `https://github.com/colbymchenry/codegraph`
 - **Optionality**: Optional companion (automatically suggested by `verify.sh` once codebases exceed 25 files or 2,500 LOC)
 - **SDLC Stage Mapping**:
-  - **Stage 2, 3 & 5 (Impact & Blast Radius)**: Symbol-graph exploration via `.codegraph/` / `codegraph_explore` to inspect callers and cross-file dependencies before refactoring
+  - **Stage 2b, 3 & 5 (Impact & Blast Radius)**: Symbol-graph exploration via `.codegraph/` / `codegraph_explore` to inspect callers and cross-file dependencies before refactoring
 - **Install Command**:
   ```bash
   codegraph init
@@ -1356,13 +1355,13 @@ SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > docs/intent/README.md
 # Stage 1: Intent Artifacts (`docs/intent/`)
-Houses raw problem statements & originator proto-specs with YAML front matter (`YYYY-MM-DD-<slug>-intent.md`). Use `/grill-me` or `./@SDLC_SCRIPTS_REL@/new-intent.sh` to scaffold.
+Houses raw problem statements & originator proto-specs with YAML front matter (`YYYY-MM-DD-<slug>-intent.md`). Scaffold with `make new-intent TITLE="..."` (or `./@SDLC_SCRIPTS_REL@/new-intent.sh`), then refine with the `intent-capture` skill (`/intent-capture` in Claude Code or Cursor). Incident intents use `docs/templates/incident-intent.template.md`. A human sets `status: accepted` before Stage 2a (Spec).
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > docs/specs/README.md
-# Stage 2: Technical Specifications (`specs/`)
+# Stage 2a: Technical Specifications (`specs/`)
 
-This directory houses all Stage 2 technical design and requirements specifications.
+This directory houses all Stage 2a technical design and requirements specifications.
 
 ## 🎯 Rules
 1. **Direct Linkage & YAML Front Matter**: Every new spec (`YYYY-MM-DD-<slug>-design.md`) carries YAML front matter (`slug`, `kind: spec`, `status`) and links to an `accepted` intent in `docs/intent/`.
@@ -1370,13 +1369,12 @@ This directory houses all Stage 2 technical design and requirements specificatio
 3. **Gherkin Acceptance Criteria**: Every capability must define unambiguous `Given / When / Then` testable scenarios.
 4. **Mermaid Architecture & Sequence Diagrams**: Every new design spec must include a Mermaid architecture diagram (`flowchart`) in Section 3.1 and a Mermaid `sequenceDiagram` in Section 3.2 for complicated multi-step, async, cross-service, or branching flows (or state explicit `N/A` in Section 3.2 for trivial single-hop CRUD). `@SDLC_SCRIPTS_REL@/check_docs_chain.py` enforces this gate via `require_spec_mermaid` and `spec_mermaid_since` in `@GUARD_CFG_REL@`.
 5. **Institutional Skill Application**: Specs must apply corporate security, brand, and UX skills during generation.
-6. **Adversarial Spec Validation**: Run `.agents/skills/adversarial-review/SKILL.md` (stateless Goldfish review; bounded `max 2` passes with settled-findings lock and claim-minimality) before writing plans.
+6. **Adversarial Spec Review**: Run `.agents/skills/adversarial-review/SKILL.md` (stateless Goldfish review; bounded `max 2` passes with settled-findings lock and claim-minimality) before writing plans.
 7. **Optional Companion Plugins Convention**: Any future spec integrating an external plugin or optional CLI companion MUST register it in `docs/references/companion-plugins.md` (with install commands per agent and SDLC stage mapping), remain strictly non-blocking when absent, and surface install reminders via the standard `bootstrap.sh` completion banner and scaffolded `README.md` section rather than vendoring plugin code.
 8. **Alternatives Considered & Risk Accountability**: Every new design spec MUST document non-trivial rejected options in `## 4. Alternatives Considered & Trade-Offs` and failure mitigations in `## 5. Risks, Failure Modes & Mitigations`. `@SDLC_SCRIPTS_REL@/check_docs_chain.py` enforces non-empty `Alternatives Considered` sections via `require_spec_alternatives` and `spec_alternatives_since` in `@GUARD_CFG_REL@`.
 
 ## 📄 File Naming Convention
 - `YYYY-MM-DD-<slug>-design.md` (Required for all new designs, e.g., `2026-12-01-claims-status-design.md`)
-- `NNN-feature-name.md` (Legacy grandfathered specs `000`–`012` prior to YAML front-matter adoption)
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > docs/plans/00-ROADMAP.md
@@ -1389,9 +1387,11 @@ Active Release: **v1.0-mvp**
 
 ## 🚀 Active Release: v1.0-mvp
 
-| Milestone | Linked Spec | Linked Plan | Status | Owner |
-| :--- | :--- | :--- | :--- | :--- |
-| **001: Initial Core MVP** | `docs/specs/YYYY-MM-DD-initial-mvp-design.md` | `docs/plans/YYYY-MM-DD-initial-mvp-phase-1.md` | PROPOSED | @owner |
+| Milestone | Linked Spec | Linked Plan | Status | Shipped Commit | Owner |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Initial Core MVP** | `docs/specs/YYYY-MM-DD-initial-mvp-design.md` | `docs/plans/YYYY-MM-DD-initial-mvp-plan.md` | draft | - | @owner |
+
+> Status mirrors the plan's YAML `status:` (`draft -> approved -> in-progress -> shipped`). Every YAML-front-matter artifact is also listed in [`docs/INDEX.md`](../INDEX.md).
 
 ---
 
@@ -1476,7 +1476,7 @@ description: "Stage 6 (Maintain). Audit checked-in docs/specs/ specifications ag
 
 # Spec-to-Code Drift Audit Skill
 
-Use this skill in Stage 5/6 or after refactors to detect semantic drift between approved `docs/specs/*.md` and live code in `src/` and `scripts/` (never report guesses without direct file reads). Invoke it as `/drift-report` in Claude Code or Cursor, or delegate it to the `verifier` subagent.
+Use this skill in Stage 6 (Maintain), after merges or refactors, to detect semantic drift between approved `docs/specs/*.md` and live code in `src/` and `scripts/` (never report guesses without direct file reads). Invoke it as `/drift-report` in Claude Code or Cursor, or delegate it to the `verifier` subagent.
 
 ## 🔍 Audit Categories
 
@@ -1495,7 +1495,7 @@ SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/skills/intent-capture/SKILL.md
 ---
 name: intent-capture
-description: "Stage 1 (Intent). Scaffold, interview, and formalize a raw idea, bug, or incident into docs/intent/YYYY-MM-DD-<slug>-intent.md. Use whenever a new feature, requirement, bug report, or metric anomaly arrives. Replaces the former /grill-me and /new-intent commands."
+description: "Stage 1 (Intent). Scaffold, interview, and formalize a raw idea, bug, or incident into docs/intent/YYYY-MM-DD-<slug>-intent.md. Use whenever a new feature, requirement, bug report, or metric anomaly arrives. Replaces the former grill-me and new-intent commands."
 ---
 
 # Intent Capture Skill
@@ -1512,7 +1512,8 @@ Use this skill when a user or team member brings an idea, problem, bug, or incid
    - What is explicitly OUT of scope for this iteration?
    - Which edge cases and data flows could break it?
 3. **Synthesize**: Fill every template section. Record unresolved items under `## 5. Open Questions & Assumptions`; never invent answers.
-4. **Handoff**: Ask the human to review and accept the intent (`status: accepted`). Only then move to Stage 2 (`spec-architect`).
+4. **Index**: regenerate `docs/INDEX.md` with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`; `make verify` fails while the index is stale.
+5. **Handoff**: Ask the human to review and accept the intent (`status: accepted`). Only then move to Stage 2a (`spec-architect`).
 
 ## Boundaries
 - No implementation design, library choices, or code in an intent.
@@ -1544,7 +1545,7 @@ SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/skills/pr-review/SKILL.md
 ---
 name: pr-review
-description: "Stage 5 (Deploy). Run the multi-pass ReviewAgent on the branch diff (make review-pr), report the verdict and findings by severity per @REVIEW_REL@, and prepare the PR. Replaces the former /review-pr command."
+description: "Stage 5 (Deploy). Review the branch diff (make review-pr when defined, an adversarial diff pass, and the verifier subagent), report the verdict and findings by severity per REVIEW.md, stamp the plan shipped on the branch, and open and merge the PR. Replaces the former review-pr command."
 ---
 
 # PR Review Skill
@@ -1553,17 +1554,17 @@ Use this skill when a branch is ready for a pull request. Invoke it as `/pr-revi
 
 ## 🎯 Process
 1. **Preconditions**: `make verify` and `make eval` pass, and the plan's checkboxes are complete.
-2. **Run the automated review**: `make review-pr` when the Makefile defines it (this starter's ReviewAgent: `python3 -m src.cli review-pr --base origin/main`); otherwise rely on CI `ai-pr-review.yml`. ReviewAgent passes:
-   1. Secret and credential scanning (no hardcoded tokens or keys).
-   2. AST security and anti-pattern analysis (`eval`, `exec`, shell injection).
-   3. Spec acceptance compliance against Gherkin criteria in `docs/specs/`.
-   4. Semantic review (Gemini, Claude, or OpenAI API when keys are configured).
+2. **Run the automated review** when the Makefile defines `review-pr` (this starter does; generated projects do not, so skip to step 3):
+   - `make review-pr` runs `python3 -m src.cli review-pr --base origin/main`: secret and credential scanning plus AST security and anti-pattern analysis (`eval`, `exec`, shell injection). It is deterministic and needs no API key.
+   - Add `--spec <spec path>` to check Gherkin acceptance criteria from the spec.
+   - Add `--semantic` or `--provider <gemini|claude|openai|auto>` (with that provider's API key set) for an LLM review.
+   - CI `ai-pr-review.yml` runs the review with `--use-gemini` when the `GEMINI_API_KEY` secret is set.
 3. **Diff review**: run the `adversarial-review` skill (diff pass) or the `verifier` subagent for an independent read.
 4. **Report**: verdict (`PASS`, `CHANGES_REQUESTED`, `BLOCKED`) and findings by severity (`Blocker`, `Important`, `Nit`) per `@REVIEW_REL@`. Save formal reports with `docs/templates/review.template.md` under `docs/reviews/`.
-5. **Ship**: open the PR from the `feat/` branch. Merge only with `gh pr merge --merge` (squash and rebase merges are blocked so plan `shipped:` SHAs stay on `main`). After merge, stamp the plan `status: shipped` with `shipped: <sha>`.
+5. **Ship**: on the `feat/` branch, set the plan to `status: shipped` with `shipped: <sha>` (the implementation commit), regenerate `docs/INDEX.md`, and commit. Commits on `main` are blocked, so this stamp must land before the merge. Open the PR, then merge only with `gh pr merge --merge`; the guard blocks `--squash`, `--rebase`, `-s`, and `-r` so plan `shipped:` SHAs stay reachable on `main`.
 
 ## Boundaries
-- Never push to `main`, use `--no-verify`, or merge with `--squash`/`--rebase`.
+- Never push to `main`, use `--no-verify`, or merge with `--squash`/`--rebase` (or `-s`/`-r`).
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/skills/secure-api-design/SKILL.md
 ---
@@ -1611,7 +1612,7 @@ Use this skill to convert `docs/intent/YYYY-MM-DD-[feature-slug]-intent.md` into
 4. **Zero-Decision Readiness & Save**:
    - Resolve schema, route, and edge-case choices inside the spec so downstream plans obey the Zero-Decision Rule.
    - Format strictly using `docs/templates/spec.template.md` and save to `docs/specs/YYYY-MM-DD-[feature-slug]-design.md` with YAML front matter (`status: draft`).
-5. **Review & Hard Confirm**: Run the `adversarial-review` skill (or the `verifier` subagent) on the draft, apply fixes, then ask the human to promote the spec to `status: approved`. Plans and code edits stay blocked while any spec is `draft`.
+5. **Review & Hard Confirm**: Run the `adversarial-review` skill (or the `verifier` subagent) on the draft, apply fixes, regenerate `docs/INDEX.md` with `python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py`, then ask the human to promote the spec to `status: approved`. Plans and code edits stay blocked while any spec is `draft`.
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > .agents/skills/tdd/SKILL.md
 ---
@@ -1709,7 +1710,7 @@ description: "Stage 3-4 (Build and Test). Run the inner verification loop (make 
 Give every agent a deterministic way to evaluate and prove its own work before a human reviews it. Invoke it as `/verifier-loop` in Claude Code or Cursor.
 
 ## 🎯 Process
-1. **Never Report Done Without Running Verification**: Always execute `make verify` (or `./@SDLC_SCRIPTS_REL@/verify.sh`). It runs the docs chain, index, directive, agent-surface, boundary, and feature-map checks, `ruff check`, and the full pytest suite.
+1. **Never Report Done Without Running Verification**: Always execute `make verify` (or `./@SDLC_SCRIPTS_REL@/verify.sh`). It runs the docs-chain and artifact checks, the configured lint and syntax checks, and the test suite.
 2. **Handle Failures Internally**:
    - If tests fail, diagnose the root cause in the implementation code.
    - **DO NOT modify the test assertions** to make a failing test pass unless the test was proven to contradict the approved spec.
@@ -1760,6 +1761,7 @@ You are the implementation engineer for this repository.
 2. **Green**: write the minimum code that passes it. Apply `secure-api-design` when touching endpoints, auth, data models, or secrets.
 3. **Refactor**: clean up while staying green.
 4. Run `make verify` (`verifier-loop` skill) and tick the step's checkbox in the plan.
+5. **After the final checkbox**: set the plan to `status: shipped` with `shipped: <sha>` of the implementation commit on the same branch and regenerate `docs/INDEX.md`. A non-shipped plan with every box ticked fails `make verify`, and commits on `main` are blocked, so the stamp must land before the merge.
 
 ## Boundaries
 
@@ -1772,7 +1774,7 @@ cat << 'SDLC_EMBED_EOF' > .agents/agents/product-owner.md
 ---
 name: product-owner
 description: "Stage 1 (Intent) and Stage 6 incidents. Interviews the requester, captures problem, outcome, constraints, and non-goals into docs/intent/, and maintains docs/plans/00-ROADMAP.md. Never designs implementation or writes code."
-tools: Read, Grep, Glob, Write, Edit
+tools: Read, Grep, Glob, Write, Edit, Bash
 readonly: false
 ---
 
@@ -1923,7 +1925,7 @@ This is the single rulebook for every coding agent in this repository: Google An
 
 ## 🎯 Non-Negotiable SDLC Rules
 
-1. **Artifact Chain Before Code**: never write non-trivial code without an approved plan in `docs/plans/`, which traces to an approved spec in `docs/specs/` and an accepted intent in `docs/intent/`. Git hooks and CI block commits that modify code paths without the chain.
+1. **Artifact Chain Before Code**: never write non-trivial code without an approved plan in `docs/plans/`, which traces to an approved spec in `docs/specs/` and an accepted intent in `docs/intent/`. Enforcement covers paths listed in `code_prefixes` of `@GUARD_CFG_REL@`: the agent-side guard (Claude Code, Antigravity) blocks edits to them, and the git pre-commit hook and CI block commits to them, unless an `approved` or `in-progress` plan exists and no spec is `draft`.
 2. **Hard Confirm Gates**: new specs and plans start at `status: draft`. Only a human promotes them to `status: approved`. While any spec is `draft`, plans and code edits are blocked.
 3. **Strict Test-Driven Development (TDD)**: new features go failing test → minimum code → refactor → green. Bug fixes start with a reproducing test that fails. **Never gut, skip, or weaken a failing test**; fix the code.
 4. **Single-Command Verification**: run `make verify` before reporting any task complete. Zero failures and zero lint warnings.
@@ -1937,10 +1939,10 @@ This is the single rulebook for every coding agent in this repository: Google An
 
 | Command | Contract |
 | :--- | :--- |
-| `make verify` | Docs chain, index, directive, agent-surface, boundary, feature-map checks, `ruff`, full test suite. Must exit 0. |
+| `make verify` | Docs chain, index, directive, agent-surface, boundary, and feature-map checks; syntax checks; the test suite; anti-shortcut scan. Must exit 0. |
 | `make test` | Unit and integration tests. |
-| `make lint` / `make format` | Lint and auto-format. |
-| `make eval` | AI regression evals with integrity lock. |
+| `make lint` / `make format` | Artifact and directive checks; `format` is a placeholder until you configure a formatter. |
+| `make eval` | AI regression evals (plus the eval integrity lock when installed with `--with-eval-integrity`). |
 | `make new-intent TITLE="..."` | Scaffold a dated intent from the template. |
 | `python3 @SDLC_SCRIPTS_REL@/agent_surfaces.py check` | Fails when skills, subagents, hooks, adapters, or this matrix drift. |
 
@@ -1952,11 +1954,11 @@ This is the single rulebook for every coding agent in this repository: Google An
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1. Intent** | New feature, bug, or `@BANDS_CFG_REL@` incident | `intent-capture` | `product-owner` | Artifact chain before code | — | Intent accepted by a human |
 | **2a. Spec** | Intent accepted | `spec-architect`; `secure-api-design` if API/auth/data/secrets; `adversarial-review` (spec pass) | `architect` authors; `verifier` reviews | New spec starts `status: draft` | Guard: new spec must be `draft`; any draft spec blocks plans and code edits | Human promotes spec to `status: approved` |
-| **2b. Plan** | Spec approved | `plan-author`; `adversarial-review` (plan pass) | `architect` authors; `verifier` reviews | Zero-Decision plan | Guard: plan needs an approved parent spec; starts `draft` | Human promotes plan to `status: approved` |
-| **3. Build** | Plan approved | `tdd`; `secure-api-design` if touching API/auth | `engineer` | TDD, branch-first, no shortcuts, no secrets | Guard: no code edits without an approved/in-progress plan; no commits or pushes on `main`; no `git add -A`, `commit -a`, `--no-verify`. Git pre-commit: artifact chain + `make verify` | Plan checkboxes complete, tests green |
+| **2b. Plan** | Spec approved | `plan-author`; `adversarial-review` (plan pass) | `architect` authors; `verifier` reviews | Zero-Decision plan | Guard: a plan whose `parent` is not `none` needs that spec `approved`; new plan starts `draft` | Human promotes plan to `status: approved` |
+| **3. Build** | Plan approved | `tdd`; `verifier-loop` after each increment; `secure-api-design` if touching API/auth | `engineer` | TDD, branch-first, no shortcuts, no secrets | Guard: no edits to `code_prefixes` paths without an approved/in-progress plan and zero draft specs; no commits or pushes on `main`; no `git add -A`, `commit -a`, `--no-verify`. Git pre-commit: active plan + zero draft specs for staged code paths, then `make verify` | Plan checkboxes complete, tests green |
 | **4. Test** | Every increment; before claiming done | `verifier-loop` | `verifier` (fresh context) | `make verify` exits 0 | Git pre-commit: `make verify`; git pre-push: `make eval`; CI `ai-evals.yml` | `verifier` verdict `pass` |
-| **5. Deploy** | Branch ready for PR | `pr-review`; `adversarial-review` (diff pass) | `verifier` | `@REVIEW_REL@` severities | CI `ai-pr-review.yml`, `artifact-integrity.yml`; guard blocks `gh pr merge --squash/--rebase` | PR merged with `--merge`; plan `status: shipped` + SHA |
-| **6. Maintain** | Post-merge, refactor, metric anomaly | `drift-report`; `intent-capture` (incident) | `verifier` | — | CI evals; manual `python3 @SDLC_SCRIPTS_REL@/check-control-bands.py` | Spec amendment or new intent |
+| **5. Deploy** | Branch ready for PR | `pr-review`; `adversarial-review` (diff pass) | `verifier` | `@REVIEW_REL@` severities | CI `ai-pr-review.yml`, `artifact-integrity.yml`; guard blocks `gh pr merge --squash/--rebase/-s/-r` | Plan stamped `status: shipped` + `shipped: <sha>` on the branch, then PR merged with `--merge` |
+| **6. Maintain** | Post-merge, refactor, metric anomaly | `drift-report`; `intent-capture` (incident) | `verifier`; `product-owner` (incident intent) | — | CI evals; manual `python3 @SDLC_SCRIPTS_REL@/check-control-bands.py` | Spec amendment or new intent |
 
 ---
 
@@ -1968,6 +1970,8 @@ This is the single rulebook for every coding agent in this repository: Google An
 | Skills | `.claude/skills` (symlink) | `.agents/skills/` | `.agents/skills/` | `.agents/skills/` | `.agents/skills/` | `.agents/skills/` |
 | Subagents | `.claude/agents` (symlink) | spawn a subagent with the body of `.agents/agents/<name>.md` | `.codex/agents/<name>.toml` (generated) | `.claude/agents` (native) | `.github/agents/<name>.agent.md` (generated) | `subagent` tool with `.agents/agents/<name>.md` |
 | Agent-side guard | `.claude/settings.json` | `.agents/hooks.json` | git hooks + CI | git hooks + CI | git hooks + CI | git hooks + CI |
+
+**Enforcement without an agent-side guard**: Codex, Cursor, GitHub Copilot, and DSH have no edit-time guard. They rely on the git pre-commit hook (branch check, active plan and zero draft specs for staged code paths, `make verify`), the pre-push hook (`make eval`), and CI. `--no-verify` skips both hooks, which is why the rules forbid it.
 
 **Where to edit**: only `AGENTS.md`, `.agents/skills/`, `.agents/agents/`, `.agents/hooks.json`, and `.claude/settings.json`. Symlinks and generated adapters are rebuilt with `python3 @SDLC_SCRIPTS_REL@/agent_surfaces.py sync` (add `--tools codex,copilot` to create adapters). Never hand-edit generated files. Symlinks need `git config core.symlinks true` (default on macOS and Linux).
 
@@ -1983,7 +1987,7 @@ Companion plugins are optional; `make verify`, `make eval`, git hooks, and CI ne
 | :--- | :--- | :--- | :--- | :--- |
 | 1. Intent | `brainstorming` may run the interview; output goes to `docs/intent/` via `intent-capture` | — | — | `/egm:egm-brainstorm` |
 | 2a. Spec | `brainstorming` design output goes to `docs/specs/YYYY-MM-DD-<slug>-design.md` at `status: draft`, never the plugin's default specs folder | Prefer Baseline web APIs in specs touching web UI | — | `/egm:egm-review` + `/egm:egm-resolve` |
-| 2b. Plan | `writing-plans` output goes to `docs/plans/YYYY-MM-DD-<slug>-plan.md` with the repo plan template at `status: draft`, never the plugin's default plans folder | — | — | `/egm:egm-review` (plan) |
+| 2b. Plan | `writing-plans` output goes to `docs/plans/YYYY-MM-DD-<slug>-plan.md` with the repo plan template at `status: draft`, never the plugin's default plans folder | — | — | `/egm:egm-review` (plan) + `/egm:egm-resolve` |
 | 3. Build | `using-git-worktrees` on a `feat/` branch; `subagent-driven-development` / `executing-plans` under `engineer`; `test-driven-development` follows `tdd`; `systematic-debugging` | Apply its guides when writing HTML, CSS, JS | Debug UI behavior, console, network | — |
 | 4. Test | `verification-before-completion` plus `verifier-loop`; `make verify` stays the gate | — | Live browser checks of changed UI; performance and accessibility traces | — |
 | 5. Deploy | `requesting-code-review` / `receiving-code-review` plus `pr-review`; `finishing-a-development-branch` opens a PR and merges with `--merge` | — | — | — |
@@ -1997,7 +2001,7 @@ When a plugin skill overlaps a repository skill (`test-driven-development` vs `t
 
 If `.codegraph/` exists or the `codegraph_explore` MCP tool is available:
 1. **Before editing or refactoring**: query `codegraph_explore` for callers, callees, and blast radius instead of manual grepping.
-2. **Stage 2 and Stage 3**: use it to fill "Affected Callers & Blast Radius" in the plan.
+2. **Stage 2b and Stage 3**: record the affected callers and blast radius in `## 1. Scope & Strategy` of the plan.
 3. **Stage 5**: cross-check diffs for breaking signature changes.
 
 ---
@@ -2046,7 +2050,7 @@ Read `AGENTS.md` first. It is the single rulebook for this repository: SDLC rule
 - **Workflows**: use `workflow` scripts for parallel reviews, for example three `verifier` passes on a spec focused on security, performance, and architecture.
 - **Progress**: track execution groups with `todo_write`; use `create_goal` / `update_goal` for multi-round goals.
 - **Environment isolation**: keep tool runs and caches inside the workspace (`UV_CACHE_DIR="${ROOT_DIR}/.uv_cache"`); never touch `~/.cache`.
-- **Safety guard**: DSH has no agent-side hook here. Git hooks (`.githooks/`) and CI enforce the artifact chain, `make verify`, and branch rules at commit, push, and PR time.
+- **Safety guard**: DSH has no agent-side hook here, so nothing blocks an edit as it happens. The git pre-commit hook (`.githooks/pre-commit`) refuses commits on `main`/`master`, requires an active plan and zero draft specs when staged files touch `code_prefixes` paths, and runs `make verify`. The pre-push hook runs `make eval`. `--no-verify` skips both, so the rules forbid it; CI re-checks the artifact chain, evals, and review on every PR.
 SDLC_EMBED_EOF
 fi
 
@@ -2160,7 +2164,8 @@ _GIT_COMMIT_ALL = re.compile(
 _COAUTHOR = re.compile(r"co-authored-by\s*:", re.IGNORECASE)
 _PR_CREATE = re.compile(r"(?:\A|[\n;&|(`])\s*gh\s+pr\s+create\b")
 _PR_MERGE_REWRITE = re.compile(
-    rf"(?:\A|[\n;&|(`])\s*gh\s+pr\s+merge\b[^|;&\n]*?\s(--squash|--rebase)(?={_FLAG_END}|$)"
+    rf"(?:\A|[\n;&|(`])\s*gh\s+pr\s+merge\b[^|;&\n]*?\s"
+    rf"(--squash|--rebase|(?<!-)-[A-Za-z]*[sr][A-Za-z]*)(?={_FLAG_END}|$)"
 )
 _GIT_COMMIT_CMD = re.compile(r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*commit\b")
 _GIT_PUSH_CMD = re.compile(r"(?:\A|[\n;&|(`])\s*git\s+(?:-[Cc]\s+\S+\s+)*push\b")
@@ -2989,7 +2994,12 @@ def evaluate_pre_tool_use(
         return check_write(
             path_text, str(args.get("content") or ""), _read_existing(path_text), root, cfg
         )
-    if tool in ("Edit", "NotebookEdit"):
+    if tool == "NotebookEdit":
+        path_text = str(args.get("notebook_path") or args.get("file_path") or "")
+        if not path_text:
+            return {"decision": "allow"}
+        return check_write(path_text, str(args.get("new_source") or ""), "", root, cfg)
+    if tool == "Edit":
         path_text = str(args.get("file_path") or "")
         if not path_text:
             return {"decision": "allow"}
@@ -3144,6 +3154,7 @@ KIND_OF_DIR: dict[str, str] = {
     "specs": "spec",
     "plans": "plan",
     "reports": "report",
+    "reviews": "report",
 }
 
 DECIDED_INTENT = frozenset({"accepted", "superseded"})
@@ -3760,7 +3771,7 @@ if __name__ == "__main__":
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/generate_docs_index.py"
 #!/usr/bin/env python3
-"""Generate `docs/INDEX.md` from YAML front matter across `docs/{intent,specs,plans,reports}`.
+"""Generate `docs/INDEX.md` from YAML front matter across `docs/{intent,specs,plans,reports,reviews}`.
 
 Never hand-edit `docs/INDEX.md`. CI runs `--check` and fails on drift.
 Deliberately omits global aggregate counts inside the generated file so
@@ -3808,7 +3819,7 @@ def front_matter(path: pathlib.Path) -> dict[str, str]:
 
 def collect(docs: pathlib.Path) -> dict[str, list[tuple[pathlib.Path, dict[str, str]]]]:
     by_slug: dict[str, list[tuple[pathlib.Path, dict[str, str]]]] = collections.defaultdict(list)
-    for directory in ("intent", "specs", "plans", "reports"):
+    for directory in ("intent", "specs", "plans", "reports", "reviews"):
         folder = docs / directory
         if not folder.is_dir():
             continue
@@ -3823,19 +3834,37 @@ def collect(docs: pathlib.Path) -> dict[str, list[tuple[pathlib.Path, dict[str, 
     return by_slug
 
 
+def _script_rel(repo: pathlib.Path) -> str:
+    script = pathlib.Path(__file__).resolve()
+    try:
+        return script.relative_to(repo.resolve()).as_posix()
+    except ValueError:
+        return "scripts/generate_docs_index.py"
+
+
+def _has_legacy_plans(docs: pathlib.Path) -> bool:
+    plans = docs / "plans"
+    return plans.is_dir() and any(
+        p.name[:3].isdigit() and p.name[3:4] == "-" and p.name != "00-ROADMAP.md"
+        for p in plans.glob("*.md")
+    )
+
+
 def render(docs: pathlib.Path) -> str:
     by_slug = collect(docs)
     lines = [
         "# Artifact Index",
         "",
-        "Generated by `scripts/generate_docs_index.py` from YAML front matter.",
+        f"Generated by `{_script_rel(docs.parent)}` from YAML front matter.",
         "Do not edit by hand; CI runs `--check` and fails on drift.",
         "",
-        "Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.md`.",
-        "",
-        "---",
-        "",
     ]
+    if _has_legacy_plans(docs):
+        lines += [
+            "Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.md`.",
+            "",
+        ]
+    lines += ["---", ""]
 
     for slug in sorted(by_slug):
         entries = by_slug[slug]
@@ -3878,7 +3907,7 @@ def main(argv: list[str] | None = None) -> int:
         if current != rendered:
             print(
                 "docs-index: docs/INDEX.md is stale.\n"
-                "Run `python3 scripts/generate_docs_index.py` and commit the updated file."
+                f"Run `python3 {_script_rel(repo)}` and commit the updated file."
             )
             return 1
         print("docs-index: up to date")
@@ -5637,14 +5666,30 @@ if [ -f "$TARGET_FILE" ]; then
     exit 1
 fi
 
-# Copy template and populate title, slug, and date
-sed -e "s/\[Short Feature \/ Improvement Title\]/${TITLE}/g" \
+if [ ! -f "$TEMPLATE_FILE" ]; then
+    echo "❌ Error: Template $TEMPLATE_FILE not found."
+    exit 1
+fi
+
+# Escape sed replacement metacharacters (\, /, &) so any title renders literally.
+sed_escape() {
+    printf '%s' "$1" | sed -e 's/[\\/&]/\\&/g'
+}
+TITLE_ESC="$(sed_escape "$TITLE")"
+
+# Render into a temp file in the same directory, then move it into place,
+# so a failure never leaves an empty or partial intent behind.
+TMP_FILE="$(mktemp "${INTENT_DIR}/.new-intent.XXXXXX")"
+trap 'rm -f "$TMP_FILE"' EXIT
+sed -e "s/\[Short Feature \/ Improvement Title\]/${TITLE_ESC}/g" \
     -e "s/\[feature-slug\]/${SLUG}/g" \
     -e "s/\[YYYY-MM-DD\]/${DATE_TODAY}/g" \
-    "$TEMPLATE_FILE" > "$TARGET_FILE"
+    "$TEMPLATE_FILE" > "$TMP_FILE"
+mv "$TMP_FILE" "$TARGET_FILE"
+trap - EXIT
 
 echo "✅ Created new intent artifact: $TARGET_FILE"
-echo "👉 Next Step: Open your AI agent and brainstorm requirements using /grill-me!"
+echo "👉 Next: refine it with the intent-capture skill (/intent-capture)."
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/check-artifacts.sh"
 #!/usr/bin/env bash
@@ -6103,8 +6148,9 @@ if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}🧪 (6/7) Setting up Conti
 
 cat << 'SDLC_EMBED_EOF' > evals/README.md
 # Continuous AI Evaluation Suite (`evals/`)
-Validates agent prompt alignment, skill compliance, and rules against regression test cases.
+Each case in `evals/eval-config.json` names an artifact template (`intent`, `spec`, or `plan` in its `id`) and fails when any of its `required_sections` is missing from that template.
 Run with: `make eval` or `python3 evals/run_evals.py`.
+When installed with `--with-eval-integrity`, `evals/manifest.json` locks the dataset: after editing `eval-config.json`, run `python3 @SDLC_SCRIPTS_REL@/audit_eval_integrity.py --update-manifest`.
 SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > evals/eval-config.json
@@ -7456,7 +7502,7 @@ make new-intent TITLE="My Feature Name"
 - `docs/references/lessons.md`: Post-mortems and empirical measurements.
 - `docs/references/operational-recipes.md`: Hardening templates (.env parity, test-DB flock, offline CI).
 - `docs/references/companion-plugins.md`: Optional non-blocking companion plugin integrations.
-- `@GUARD_CFG_REL@`: Dual-harness PreToolUse safety guard configuration (`@SDLC_SCRIPTS_REL@/agent_guard.py`).
+- `@GUARD_CFG_REL@`: Safety guard configuration for Claude Code and Antigravity (`@SDLC_SCRIPTS_REL@/agent_guard.py`), including the `code_prefixes` that require an approved plan.
 
 ---
 
@@ -8744,6 +8790,14 @@ if not dry_run:
     if not (target / "docs" / "INDEX.md").is_file() and index_script.is_file():
         subprocess.run([sys.executable, str(index_script), "--repo", str(target)], check=False, capture_output=True)
         print("  [CREATE] docs/INDEX.md (generated)")
+    elif index_script.is_file():
+        # docs/INDEX.md is fully derived; an updated generator may render a new header
+        stale = subprocess.run(
+            [sys.executable, str(index_script), "--repo", str(target), "--check"], check=False, capture_output=True
+        )
+        if stale.returncode != 0:
+            subprocess.run([sys.executable, str(index_script), "--repo", str(target)], check=False, capture_output=True)
+            print("  [UPDATE] docs/INDEX.md (regenerated)")
     if (target / ".git").exists() and (target / ".githooks").is_dir():
         hooks_cfg = subprocess.run(
             ["git", "-C", str(target), "config", "--get", "core.hooksPath"], capture_output=True, text=True, check=False

@@ -11,13 +11,19 @@ This roadmap tracks all active and planned milestones for the repository across 
 | **008: Modern Tooling (uv), CodeGraph & Release Workflow** | [`specs/008-modern-tooling-codegraph-and-release.md`](../specs/008-modern-tooling-codegraph-and-release.md) | [`plans/008-modern-tooling-codegraph-and-release.md`](008-modern-tooling-codegraph-and-release.md) | COMPLETED | `2661740` | @antigravity |
 | **009: Streamlined Release Workflow (Tag & Cmd Triggered)** | [`specs/009-streamlined-git-release-workflow.md`](../specs/009-streamlined-git-release-workflow.md) | [`plans/009-streamlined-git-release-workflow.md`](009-streamlined-git-release-workflow.md) | COMPLETED | `52c3fd1` | @antigravity |
 | **010: Remove Legacy Branding References** | [`specs/010-remove-legacy-branding.md`](../specs/010-remove-legacy-branding.md) | [`plans/010-remove-legacy-branding.md`](010-remove-legacy-branding.md) | COMPLETED | `a5b3d51` | @antigravity |
-| **011: Multi-Agent AI SDLC Expansion (Claude Code, Codex, Cursor, Copilot)** | [`specs/011-multi-agent-sdlc-expansion.md`](../specs/011-multi-agent-sdlc-expansion.md) | [`plans/011-multi-agent-sdlc-expansion.md`](011-multi-agent-sdlc-expansion.md) | COMPLETED | - | @antigravity |
-| **012: DeepSeek Harness (DSH) Native SDLC Support & Local UV Isolation** | [`specs/012-dsh-native-sdlc-support.md`](../specs/012-dsh-native-sdlc-support.md) | [`plans/012-dsh-native-sdlc-support.md`](012-dsh-native-sdlc-support.md) | COMPLETED | - | @dsh-agent |
+| **011: Multi-Agent AI SDLC Expansion (Claude Code, Codex, Cursor, Copilot)** | [`specs/011-multi-agent-sdlc-expansion.md`](../specs/011-multi-agent-sdlc-expansion.md) | [`plans/011-multi-agent-sdlc-expansion.md`](011-multi-agent-sdlc-expansion.md) | COMPLETED | not recorded (legacy plan) | @antigravity |
+| **012: DeepSeek Harness (DSH) Native SDLC Support & Local UV Isolation** | [`specs/012-dsh-native-sdlc-support.md`](../specs/012-dsh-native-sdlc-support.md) | [`plans/012-dsh-native-sdlc-support.md`](012-dsh-native-sdlc-support.md) | COMPLETED | not recorded (legacy plan) | @dsh-agent |
 | **CodaHive SDLC Graduation (Phase 1: Tier 1 Core Controls)** | [`specs/2026-11-30-sdlc-codahive-graduation-design.md`](../specs/2026-11-30-sdlc-codahive-graduation-design.md) | [`plans/2026-11-30-sdlc-codahive-graduation-phase-1.md`](2026-11-30-sdlc-codahive-graduation-phase-1.md) | COMPLETED | `ed472e2` | @antigravity |
 | **CodaHive SDLC Graduation (Phase 2: Tier 2 Configurable Controls)** | [`specs/2026-11-30-sdlc-codahive-graduation-design.md`](../specs/2026-11-30-sdlc-codahive-graduation-design.md) | [`plans/2026-11-30-sdlc-codahive-graduation-phase-2.md`](2026-11-30-sdlc-codahive-graduation-phase-2.md) | COMPLETED | `ece1225` | @antigravity |
 | **CodaHive SDLC Graduation (Phase 3: Tier 3 Addons & Bootstrap Sync)** | [`specs/2026-11-30-sdlc-codahive-graduation-design.md`](../specs/2026-11-30-sdlc-codahive-graduation-design.md) | [`plans/2026-11-30-sdlc-codahive-graduation-phase-3.md`](2026-11-30-sdlc-codahive-graduation-phase-3.md) | COMPLETED | `a8f3d74` | @antigravity |
 | **CodaHive SDLC Graduation (Phase 4: Anti-Bypass & Design Confirm Hardening)** | [`specs/2026-11-30-sdlc-codahive-graduation-design.md`](../specs/2026-11-30-sdlc-codahive-graduation-design.md) | [`plans/2026-12-01-sdlc-codahive-graduation-phase-4.md`](2026-12-01-sdlc-codahive-graduation-phase-4.md) | COMPLETED | `c3b471d` | @antigravity |
 | **Spec Template Mermaid Diagrams & Docs-Chain Gate (Options A + B)** | [`specs/2026-12-02-spec-template-mermaid-diagrams-design.md`](../specs/2026-12-02-spec-template-mermaid-diagrams-design.md) | [`plans/2026-12-02-spec-template-mermaid-diagrams-plan.md`](2026-12-02-spec-template-mermaid-diagrams-plan.md) | COMPLETED | `10e955f` | @antigravity |
+| **EGM 3-Layer Hybrid SDLC Integration** | [`specs/2026-12-02-egm-sdlc-integration-design.md`](../specs/2026-12-02-egm-sdlc-integration-design.md) | [`plans/2026-12-03-egm-sdlc-integration-plan.md`](2026-12-03-egm-sdlc-integration-plan.md) | COMPLETED | `835c75b` | @antigravity |
+| **Tidy SDLC Layout, Safe Updater & Companion Plugin Convention** | [`specs/2026-12-03-tidy-sdlc-layout-and-updater-design.md`](../specs/2026-12-03-tidy-sdlc-layout-and-updater-design.md) | [`plans/2026-12-03-tidy-sdlc-layout-and-updater-plan.md`](2026-12-03-tidy-sdlc-layout-and-updater-plan.md) | COMPLETED | `2219d1b` | @antigravity |
+| **Bounded Validation Loops & Claim-Minimality** | [`specs/2026-12-03-bounded-validation-loops-design.md`](../specs/2026-12-03-bounded-validation-loops-design.md) | [`plans/2026-12-03-bounded-validation-loops-plan.md`](2026-12-03-bounded-validation-loops-plan.md) | COMPLETED | `d444c40` | @antigravity |
+| **Unify Agent Surfaces, Companion Plugins & Setup Wizard** | [`specs/2026-12-03-unify-agent-surfaces-design.md`](../specs/2026-12-03-unify-agent-surfaces-design.md) | [`plans/2026-12-03-unify-agent-surfaces-plan.md`](2026-12-03-unify-agent-surfaces-plan.md) | COMPLETED | `56a547c` | @antigravity |
+| **Align Live Docs with Code & Fix Audit-Found Bugs** | [`specs/2026-12-03-docs-code-alignment-design.md`](../specs/2026-12-03-docs-code-alignment-design.md) | [`plans/2026-12-03-docs-code-alignment-plan.md`](2026-12-03-docs-code-alignment-plan.md) | COMPLETED | `07befb0` | @antigravity |
+| **Concise, Attention-Grabbing README** | - (`parent: none`) | [`plans/2026-12-04-concise-readme-plan.md`](2026-12-04-concise-readme-plan.md) | COMPLETED | `f80cb91` | @antigravity |
 
 > All new YAML-front-matter initiatives are also auto-indexed in [`docs/INDEX.md`](../INDEX.md).
 
@@ -43,14 +49,17 @@ This roadmap tracks all active and planned milestones for the repository across 
 ## 🔮 Backlog & Future Releases (v1.1+)
 
 - [ ] GitHub App Webhook Integration for auto-reviewing PRs
-- [ ] LLM Provider Router (Gemini Pro / Claude 3.5 Sonnet / Local Ollama)
-- [ ] Automated Fix Generation via `@agent fix` comments
+- [ ] Local Ollama provider for semantic review (Gemini, Claude, and OpenAI providers already ship via `--provider`)
+- [ ] Automated fix generation from PR review comments
 
 ---
 
-## 📊 Milestone Lifecycle State Machine
+## 📊 Artifact Status State Machine
 
-Each milestone advances through strict gates:
+YAML front matter `status:` is the source of truth; `scripts/check_docs_chain.py` enforces it and only a human sets `accepted` / `approved`:
 ```
-[PROPOSED] ──► [SPEC_DRAFT] ──► [SPEC_VALIDATED] ──► [PLAN_DRAFT] ──► [PLAN_VALIDATED] ──► [IN_CONSTRUCTION] ──► [AUDITED] ──► [COMPLETED]
+intent: proposed ──► accepted | rejected | superseded
+spec:   draft ──► approved ──► superseded
+plan:   draft ──► approved ──► in-progress ──► shipped (+ shipped: <sha>, stamped on the feature branch before merge) | abandoned
+report: final
 ```

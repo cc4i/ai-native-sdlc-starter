@@ -5,7 +5,7 @@ description: "Stage 6 (Maintain). Audit checked-in docs/specs/ specifications ag
 
 # Spec-to-Code Drift Audit Skill
 
-Use this skill in Stage 5/6 or after refactors to detect semantic drift between approved `docs/specs/*.md` and live code in `src/` and `scripts/` (never report guesses without direct file reads). Invoke it as `/drift-report` in Claude Code or Cursor, or delegate it to the `verifier` subagent.
+Use this skill in Stage 6 (Maintain), after merges or refactors, to detect semantic drift between approved `docs/specs/*.md` and live code in `src/` and `scripts/` (never report guesses without direct file reads). Invoke it as `/drift-report` in Claude Code or Cursor, or delegate it to the `verifier` subagent.
 
 ## 🔍 Audit Categories
 

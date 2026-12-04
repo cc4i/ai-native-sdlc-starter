@@ -9,4 +9,4 @@ Read `AGENTS.md` first. It is the single rulebook for this repository: SDLC rule
 - **Workflows**: use `workflow` scripts for parallel reviews, for example three `verifier` passes on a spec focused on security, performance, and architecture.
 - **Progress**: track execution groups with `todo_write`; use `create_goal` / `update_goal` for multi-round goals.
 - **Environment isolation**: keep tool runs and caches inside the workspace (`UV_CACHE_DIR="${ROOT_DIR}/.uv_cache"`); never touch `~/.cache`.
-- **Safety guard**: DSH has no agent-side hook here. Git hooks (`.githooks/`) and CI enforce the artifact chain, `make verify`, and branch rules at commit, push, and PR time.
+- **Safety guard**: DSH has no agent-side hook here, so nothing blocks an edit as it happens. The git pre-commit hook (`.githooks/pre-commit`) refuses commits on `main`/`master`, requires an active plan and zero draft specs when staged files touch `code_prefixes` paths, and runs `make verify`. The pre-push hook runs `make eval`. `--no-verify` skips both, so the rules forbid it; CI re-checks the artifact chain, evals, and review on every PR.

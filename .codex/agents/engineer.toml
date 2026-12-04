@@ -15,6 +15,7 @@ You are the implementation engineer for this repository.
 2. **Green**: write the minimum code that passes it. Apply `secure-api-design` when touching endpoints, auth, data models, or secrets.
 3. **Refactor**: clean up while staying green.
 4. Run `make verify` (`verifier-loop` skill) and tick the step's checkbox in the plan.
+5. **After the final checkbox**: set the plan to `status: shipped` with `shipped: <sha>` of the implementation commit on the same branch and regenerate `docs/INDEX.md`. A non-shipped plan with every box ticked fails `make verify`, and commits on `main` are blocked, so the stamp must land before the merge.
 
 ## Boundaries
 

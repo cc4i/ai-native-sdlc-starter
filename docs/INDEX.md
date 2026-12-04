@@ -15,6 +15,23 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 | [2026-12-03-bounded-validation-loops-design.md](specs/2026-12-03-bounded-validation-loops-design.md) | spec | approved | - |
 | [2026-12-03-bounded-validation-loops-plan.md](plans/2026-12-03-bounded-validation-loops-plan.md) | plan | shipped | d444c40 |
 
+## concise-readme
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-04-concise-readme-intent.md](intent/2026-12-04-concise-readme-intent.md) | intent | accepted | - |
+| [2026-12-04-concise-readme-plan.md](plans/2026-12-04-concise-readme-plan.md) | plan | shipped | f80cb91 |
+
+No design spec (`parent: none`).
+
+## docs-code-alignment
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-03-docs-code-alignment-intent.md](intent/2026-12-03-docs-code-alignment-intent.md) | intent | accepted | - |
+| [2026-12-03-docs-code-alignment-design.md](specs/2026-12-03-docs-code-alignment-design.md) | spec | approved | - |
+| [2026-12-03-docs-code-alignment-plan.md](plans/2026-12-03-docs-code-alignment-plan.md) | plan | shipped | 07befb0 |
+
 ## egm-sdlc-integration
 
 | Artifact | Kind | Status | Shipped |

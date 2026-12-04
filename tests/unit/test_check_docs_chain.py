@@ -62,6 +62,37 @@ class TestCheckDocsChain(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def test_review_reports_are_validated(self):
+        self._write_valid_chain()
+        reviews = self.repo / "docs" / "reviews"
+        reviews.mkdir(parents=True, exist_ok=True)
+        (reviews / "README.md").write_text("# Reviews\n", encoding="utf-8")
+        (reviews / "2026-11-30-alpha-review.md").write_text(
+            "---\nslug: alpha\nkind: report\nstatus: bogus\n---\n# Review\n", encoding="utf-8"
+        )
+        res = _run_check(self.repo)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("2026-11-30-alpha-review.md", res.stdout + res.stderr)
+        (reviews / "2026-11-30-alpha-review.md").write_text(
+            "---\nslug: alpha\nkind: report\nstatus: final\n---\n# Review\n", encoding="utf-8"
+        )
+        res = _run_check(self.repo)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_unfilled_spec_template_fails_alternatives_gate(self):
+        template = (
+            Path(__file__).resolve().parent.parent.parent / "docs" / "templates" / "spec.template.md"
+        ).read_text(encoding="utf-8")
+        (self.repo / "docs" / "intent" / "2026-12-05-tpl-intent.md").write_text(
+            "---\nslug: tpl\nkind: intent\nstatus: accepted\n---\n# Tpl\n", encoding="utf-8"
+        )
+        (self.repo / "docs" / "specs" / "2026-12-05-tpl-design.md").write_text(
+            template.replace("[feature-slug]", "tpl"), encoding="utf-8"
+        )
+        res = _run_check(self.repo)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("Alternatives Considered", res.stdout + res.stderr)
+
     def test_valid_chain_passes(self):
         self._write_valid_chain()
         res = _run_check(self.repo)
@@ -481,7 +512,9 @@ class TestCheckDocsChain(unittest.TestCase):
         )
         (self.repo / "docs" / "reviews").mkdir(parents=True, exist_ok=True)
         (self.repo / "docs" / "reviews" / "2026-12-03-audit.md").write_text(
-            "Review note docs/plans/" + "2026-12-03-ghost-plan.md\n", encoding="utf-8"
+            "---\nslug: alpha\nkind: report\nstatus: final\n---\n"
+            "Review note docs/plans/" + "2026-12-03-ghost-plan.md\n",
+            encoding="utf-8",
         )
         _git(self.repo, "add", "--", "tests/unit/test_fixture.py", "docs/reviews/2026-12-03-audit.md")
         res_skip = _run_check(self.repo)

@@ -1,6 +1,6 @@
-# Stage 3: Implementation Plans (`plans/`)
+# Stage 2b: Implementation Plans (`plans/`)
 
-This directory houses all Stage 3 implementation plans and release roadmaps.
+This directory houses all Stage 2b implementation plans and the release roadmap. Plans are executed in Stage 3 (Build).
 
 ## 🎯 Rules
 1. **Plan Before Code**: Never implement non-trivial code changes without an approved plan in `docs/plans/`.
@@ -10,11 +10,11 @@ This directory houses all Stage 3 implementation plans and release roadmaps.
 5. **Spec-Amendment-on-Removal**: Removing, renaming, or retiring an existing user-facing feature, CLI command, API endpoint, or invariant requires amending the parent spec first (marking the retired behavior with `status: superseded` or explicit removal criteria) before executing the deletion plan.
 6. **Dropped-Task Idiom**: When a planned task is intentionally skipped after approval, never silently delete it or leave it unchecked on a `shipped` plan. Mark it `- [x] <Task> - DROPPED: <reason>` so `check_docs_chain.py` sees the accounting trail.
 7. **Feature-Map Accounting**: Once `docs/FEATURE-MAP.md` exists, every new `shipped` plan must account for it explicitly (either updating `docs/FEATURE-MAP.md` or noting `- [x] Update docs/FEATURE-MAP.md - N/A (<reason>)`).
-8. **Adversarial Plan Validation**: Run `.agents/skills/adversarial-review/SKILL.md` or the `verifier` subagent (`.agents/agents/verifier.md`) (bounded `max 2` passes) to catch ordering bugs and false codebase assumptions.
-9. **Living Document**: Check off tasks as you complete them and stamp `status: shipped` + `shipped: <short-sha>` once the implementation commit lands.
+8. **Adversarial Plan Review**: Run `.agents/skills/adversarial-review/SKILL.md` or the `verifier` subagent (`.agents/agents/verifier.md`) (bounded `max 2` passes) to catch ordering bugs and false codebase assumptions.
+9. **Living Document**: Check off tasks as you complete them. After the final checkbox, stamp `status: shipped` + `shipped: <short-sha>` (the implementation commit) on the feature branch before merging; commits on `main` are blocked and a fully ticked plan that is not `shipped` fails `make verify`.
 10. **File Change Map Scope & Zero-Decision Rule**: Declare every target file under `## 2. File Change Map` with `Create | Modify | Delete` change types and leave zero unresolved design decisions in the plan. When `enforce_plan_file_boundary: true` is set in `sdlc-guard.json` (`.sdlc/guard.json`), `scripts/agent_guard.py` enforces this map as an explicit `code_prefixes` write allowlist.
 
 ## 📄 File Naming Convention
 - `00-ROADMAP.md` (Release milestones and progress tracking)
-- `YYYY-MM-DD-<slug>-<phase>.md` (Required for all new plans, e.g., `2026-11-30-claims-status-phase-1.md`)
-- `NNN-feature-name.md` (Legacy grandfathered plans prior to YAML front-matter adoption)
+- `YYYY-MM-DD-<slug>-plan.md` (Required for all new plans, e.g., `2026-11-30-claims-status-plan.md`; multi-phase work uses `-phase-N.md`)
+- Legacy numbered plans (`000`–`012`) predate YAML front matter and are grandfathered.

@@ -15,9 +15,9 @@
    - [Software Engineers / Builders](#33-software-engineers--builders)
    - [Reviewers & QA Gatekeepers](#34-reviewers--qa-gatekeepers)
    - [SRE & On-Call Engineers](#35-sre--on-call-engineers)
-4. [End-to-End Walkthrough: The Dinosaur Runner Case Study](#4-end-to-end-walkthrough-the-dinosaur-runner-case-study)
+4. [Illustrative Walkthrough: The Dinosaur Runner Case Study](#4-illustrative-walkthrough-the-dinosaur-runner-case-study)
    - [Action 1: Greenfield MVP Build](#41-action-1-greenfield-mvp-build)
-   - [Action 2: New Feature Flow](#42-action-2-new-feature-flow)
+   - [Action 2: New Feature Flow](#42-action-2-new-feature-flow-pause--audio-mute)
    - [Action 3: Strict Bug-Fix Flow](#43-action-3-strict-bug-fix-flow-reproducing-test-first)
    - [Action 4: SRE Anomaly Remediation Flow](#44-action-4-sre-anomaly-remediation-flow-stage-6-maintain)
    - [Action 5: Quality Guardrails & Zero Error Swallowing](#45-action-5-quality-guardrails--zero-error-swallowing)
@@ -43,13 +43,13 @@ Instead of passing tickets through slow human handoffs, every phase produces a *
 
 ```
   ┌───────────────┐     ┌───────────────┐     ┌───────────────┐     ┌───────────────┐
-  │   intent.md   │ ──► │    spec.md    │ ──► │    plan.md    │ ──► │  make verify  │
+  │    intent     │ ──► │  design spec  │ ──► │     plan      │ ──► │  make verify  │
   └───────────────┘     └───────────────┘     └───────────────┘     └───────────────┘
   (Problem & Scope)     (Gherkin & APIs)      (TDD Micro-steps)     (Zero Regressions)
           ▲                                                                 │
           │                                                                 ▼
   ┌───────────────┐                                                 ┌───────────────┐
-  │  incident.md  │ ◄────────────────────────────────────────────── │   REVIEW.md   │
+  │   incident    │ ◄────────────────────────────────────────────── │   REVIEW.md   │
   └───────────────┘                                                 └───────────────┘
   (Closed-Loop SRE)                                                 (Adversarial PR)
 ```
@@ -75,7 +75,7 @@ cd /path/to/my-new-project
 make verify && make eval
 ```
 
-**Setup wizard**: in a terminal, `bootstrap.sh` (and `make update-sdlc`) first shows every option in a numbered table with its default and source (`default`, `detected`, `flag`). Press **Enter** to accept all, type a **row number** to change just that setting, **`c`** to walk every setting, or **`n`** to abort without writing anything. It then prints the equivalent one-line command with `--yes`. Runs with `--yes`/`-y`, `CI` set, or no terminal skip the prompts and use the defaults.
+**Setup wizard**: in a terminal, `bootstrap.sh` (and `make update-sdlc` inside a bootstrapped project) first shows every option in a numbered table with its default and source (`default`, `detected`, `flag`). Press **Enter** to accept all, type a **row number** to change just that setting, **`c`** to walk every setting, or **`n`** to abort without writing anything. It then prints the equivalent one-line command with `--yes`. Runs with `--yes`/`-y`, `CI` set, or no terminal skip the prompts and use the defaults.
 
 ```bash
 # Accept defaults without prompts and install companion plugins for agent CLIs found on PATH:
@@ -102,19 +102,19 @@ make init && make verify && make eval
   1. **Scaffold Intent**: Run `make new-intent TITLE="My Feature Name"` (or `./scripts/new-intent.sh`).
   2. **Brainstorm with your agent**: Use the `intent-capture` skill (`/intent-capture` in Claude Code or Cursor) or invoke the `product-owner` subagent:
      > *"I want to add self-service invoice downloads for billing customers. Grill me on requirements, constraints, security, and edge cases."*
-  3. **Refine & Commit**: The agent populates [`docs/intent/00X-feature.md`](docs/intent) using [`docs/templates/intent.template.md`](docs/templates/intent.template.md).
-  4. **Sign-off**: Review the generated artifact and commit it to git on a feature branch.
+  3. **Refine & Commit**: The agent populates `docs/intent/YYYY-MM-DD-<slug>-intent.md` using [`docs/templates/intent.template.md`](docs/templates/intent.template.md) and regenerates `docs/INDEX.md`.
+  4. **Sign-off**: Review the artifact, set `status: accepted`, and commit it on a feature branch.
 
 ---
 
 ### 3.2 Software Architects & Tech Leads
 * **Your Goal**: Convert approved intent into a robust, secure, testable specification with Gherkin acceptance criteria.
 * **Workflow**:
-  1. **Generate Spec**: Prompt Antigravity:
-     > *"Read `docs/intent/00X-feature.md` and generate `docs/specs/00X-feature.md` using our `spec-architect` and `secure-api-design` skills."*
-  2. **Adversarial Spec Validation**: Run the `spec-validator` subagent (3-skeptic panel) to hunt for ambiguities, missing status codes, and security flaws:
-     > *"Run spec-validator on `docs/specs/00X-feature.md`. Poke holes in these requirements before we plan."*
-  3. **Approve**: Once validated, update status in [`docs/plans/00-ROADMAP.md`](docs/plans/00-ROADMAP.md) to `SPEC_VALIDATED`.
+  1. **Generate Spec**: Ask your agent (or run `/spec-architect`):
+     > *"Read `docs/intent/YYYY-MM-DD-<slug>-intent.md` and generate `docs/specs/YYYY-MM-DD-<slug>-design.md` using our `spec-architect` and `secure-api-design` skills."*
+  2. **Adversarial Spec Review**: Run the `adversarial-review` skill (spec pass) or the `verifier` subagent to hunt for ambiguities, missing status codes, and security flaws:
+     > *"Run adversarial-review on `docs/specs/YYYY-MM-DD-<slug>-design.md`. Poke holes in these requirements before we plan."*
+  3. **Approve**: A human changes the spec's YAML front matter from `status: draft` to `status: approved`. Plans and code edits stay blocked while any spec is `draft`.
 
 ---
 
@@ -122,10 +122,10 @@ make init && make verify && make eval
 * **Your Goal**: Plan the implementation, write failing tests first (TDD), and implement code in atomic micro-steps.
 * **Workflow**:
   1. **Plan First**: Use the `plan-author` skill or the `architect` subagent:
-     > *"Read `docs/specs/00X-feature.md` and create `docs/plans/00X-feature.md`. Break work into sequential TDD execution groups."*
-  2. **Adversarial Plan Validation**: Run `plan-validator` to ensure all file paths, dependencies, and assumptions match reality.
+     > *"Read `docs/specs/YYYY-MM-DD-<slug>-design.md` and create `docs/plans/YYYY-MM-DD-<slug>-plan.md`. Break work into sequential TDD execution groups."*
+  2. **Adversarial Plan Review**: Run the `adversarial-review` skill (plan pass) to ensure all file paths, dependencies, and assumptions match reality, then a human sets the plan to `status: approved`.
   3. **Strict TDD Implementation**: Dispatch the `engineer` subagent:
-     > *"Implement Execution Group 1 from `docs/plans/00X-feature.md` using strict Test-Driven Development (Red ➔ Green ➔ Refactor)."*
+     > *"Implement Execution Group 1 from `docs/plans/YYYY-MM-DD-<slug>-plan.md` using strict Test-Driven Development (Red ➔ Green ➔ Refactor)."*
   4. **Continuous Local Proof**: Run `make verify` after each micro-step. **Never modify test assertions to fix a failing test!**
 
 ---
@@ -133,15 +133,15 @@ make init && make verify && make eval
 ### 3.4 Reviewers & QA Gatekeepers
 * **Your Goal**: Ensure all pull requests satisfy acceptance criteria, pass security policies, and contain zero anti-shortcuts.
 * **Workflow**:
-  1. **Automated Local Audit**: Run `make review-pr` locally or invoke the `auditor` / `implementation-validator` subagents:
-     > *"Audit this branch against `docs/specs/00X-feature.md` and `REVIEW.md`. Classify findings into Blocker, Important, Nit."*
+  1. **Local Review**: Run `make review-pr` (deterministic secret and AST scan; add `--spec <spec>` via `python3 -m src.cli review-pr` for spec compliance), run the `pr-review` skill, or invoke the `verifier` subagent:
+     > *"Review this branch against `docs/specs/YYYY-MM-DD-<slug>-design.md` and `REVIEW.md`. Classify findings into Blocker, Important, Nit."*
   2. **PR Comment & Inline Diff Review Automation**: When a PR is opened or updated, `.github/workflows/ai-pr-review.yml` runs `ReviewAgent` automatically:
      - **Tier 1 (Fast Deterministic)**: AST security analyzer and secret scanner execute in `<0.2s`.
-     - **Tier 2 (Gemini 3.7 Flash)**: Deep semantic 3-pass review (`Correctness`, `Security`, `Plan Compliance`).
+     - **Tier 2 (Gemini, only when the `GEMINI_API_KEY` secret is set)**: Semantic 3-pass review (`Correctness`, `Security`, `Plan Compliance`).
      - **Inline Diff Comments**: Findings inside active diff hunks are published as native GitHub line comments with 1-click ` ```suggestion ` replacement blocks.
      - **Tally & 5-Nit Cap**: Outputs standardized `Important: n, Consider: n, Nit: n` and caps low-severity nits at 5.
-  3. **Auto-Fix Loop**: Tag `@agent fix` on PR comments for automated remediation.
-  4. **Human Approval**: The designated Code Owner reviews findings, verifies `make verify` and `make eval` are green, and merges the PR.
+  3. **Fix Loop**: The author or a coding agent fixes findings on the same branch and re-runs the review (at most 2 passes). No bot applies fixes automatically.
+  4. **Human Approval**: The designated Code Owner reviews findings, verifies `make verify` and `make eval` are green and the plan is stamped `status: shipped` on the branch, and merges with `gh pr merge --merge`.
 
 #### 🔧 One-Time GitHub Configuration for Repository Admins
 
@@ -183,21 +183,24 @@ EOF
 ---
 
 ### 3.5 SRE & On-Call Engineers
-* **Your Goal**: Close the loop by converting production anomalies and metric breaches into actionable intent artifacts automatically.
+* **Your Goal**: Close the loop by converting production anomalies and metric breaches into actionable intent artifacts.
 * **Workflow**:
-  1. Statistical control bands in [`bands.yaml`](bands.yaml) continuously monitor metric variance.
-  2. Run `python3 scripts/check-control-bands.py` to evaluate metrics.
-  3. Critical breaches ($\ge 3\sigma$) automatically draft a new intent artifact: [`docs/intent/incident-NNN.md`](docs/templates/incident-intent.template.md).
-  4. On-call engineer triages the incident into Stage 2 (Design) or dismisses it.
+  1. [`bands.yaml`](bands.yaml) defines statistical control bands ($\sigma$ tiers) for your metrics.
+  2. Run `python3 scripts/check-control-bands.py` (`make check-bands` in bootstrapped projects). It evaluates a sample metric and prints the tier, z-score, and recommended action; it writes no files. Connect it to your own metric source for real monitoring.
+  3. For a critical breach ($\ge 3\sigma$), draft an incident intent by hand from [`incident-intent.template.md`](docs/templates/incident-intent.template.md) as `docs/intent/YYYY-MM-DD-incident-<slug>-intent.md`.
+  4. On-call engineer triages the incident into Stage 2a (Spec) or dismisses it.
   5. When the bug is fixed, a regression test is permanently added to [`evals/eval-config.json`](evals/eval-config.json).
 
 ---
 
-## 4. End-to-End Walkthrough: The Dinosaur Runner Case Study
+## 4. Illustrative Walkthrough: The Dinosaur Runner Case Study
+
+> [!NOTE]
+> This walkthrough is illustrative. The game code it describes is not part of this repository, and the dates in file names are placeholders.
 
 To understand how the AI-Native SDLC operates in practice across real development scenarios, this section walks through the complete lifecycle of building, expanding, fixing, and maintaining an offline **HTML5 Canvas Dinosaur Endless Runner Game** (inspired by Chromium's T-Rex runner).
 
-Every action follows the non-negotiable chain: **Intent ➔ Spec ➔ Plan ➔ TDD (Red/Green/Refactor) ➔ Verification ➔ Review**.
+Every action follows the non-negotiable chain: **Intent ➔ Spec (2a) ➔ Plan (2b) ➔ TDD (Red/Green/Refactor) ➔ Verification ➔ Review**.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -211,7 +214,7 @@ Every action follows the non-negotiable chain: **Intent ➔ Spec ➔ Plan ➔ TD
 
 ---
 
-### 4.1 Action 1: Greenfield MVP Build (`001: Core MVP`)
+### 4.1 Action 1: Greenfield MVP Build
 
 * **Objective**: Build a responsive offline 2D canvas runner with jumping, ducking, procedural cacti and pterodactyl obstacles, score progression, and zero external image/audio assets.
 
@@ -223,9 +226,9 @@ Every action follows the non-negotiable chain: **Intent ➔ Spec ➔ Plan ➔ TD
 2. Conduct the Socratic "Grill Loop" with the agent (using the `intent-capture` skill, `/intent-capture` in Claude Code or Cursor):
    - **Problem**: Users need an offline, ad-free retro arcade runner.
    - **Constraints**: Pure HTML5/Canvas/CSS + Python standard library; zero external CDNs; procedural 8-bit sound synthesis via Web Audio API (`AudioContext`).
-3. Output: `docs/intent/001-dinosaur-runner-game.md`. Human Product Owner approves.
+3. Output: `docs/intent/YYYY-MM-DD-dinosaur-runner-game-intent.md`. Human Product Owner sets `status: accepted`.
 
-#### Stage 2: Technical Specification & Gherkin
+#### Stage 2a: Technical Specification & Gherkin
 1. Dispatch `spec-architect` to convert intent into formal requirements and testable acceptance criteria.
 2. Define Gherkin scenarios:
    ```gherkin
@@ -242,17 +245,17 @@ Every action follows the non-negotiable chain: **Intent ➔ Spec ➔ Plan ➔ TD
      When D intersects with O
      Then a collision is detected and game state transitions to GAMEOVER
    ```
-3. Output: `docs/specs/001-dinosaur-runner-game.md`.
+3. Output: `docs/specs/YYYY-MM-DD-dinosaur-runner-game-design.md` at `status: draft`; a human approves it after review.
 
-#### Stage 3: Micro-Stepped TDD Plan
+#### Stage 2b: Micro-Stepped TDD Plan
 1. Dispatch `architect` to design execution groups and safety harness.
-2. Record milestone in `docs/plans/00-ROADMAP.md` (`001: Initial Core MVP`).
-3. Output: `docs/plans/001-dinosaur-runner-game.md` with 3 sequential groups:
+2. Record the milestone in `docs/plans/00-ROADMAP.md`.
+3. Output: `docs/plans/YYYY-MM-DD-dinosaur-runner-game-plan.md` with 3 sequential groups:
    - Group 1: Core physics & AABB collision engine.
    - Group 2: Canvas renderer, sprites, and Web Audio API synthesizer.
    - Group 3: Built-in Python static server and verification.
 
-#### Stage 4: Strict TDD Implementation
+#### Stage 3: Strict TDD Implementation
 1. **Red**: Write unit tests first in `tests/test_game_engine.py` asserting jump trajectory, gravity clamp, ducking hitbox reduction, and AABB intersection. Run `make test` ➔ **Fails** (`ModuleNotFoundError: No module named 'src'`).
 2. **Green**: Implement minimal code in `src/engine/physics.py` satisfying all assertions. Run `make test` ➔ **7/7 tests pass**.
 3. **Frontend & Server**: Implement `public/index.html`, `public/game.js`, `public/style.css`, and `src/server.py`.
@@ -260,7 +263,7 @@ Every action follows the non-negotiable chain: **Intent ➔ Spec ➔ Plan ➔ TD
 
 ---
 
-### 4.2 Action 2: New Feature Flow (`002: Pause & Audio Mute`)
+### 4.2 Action 2: New Feature Flow (Pause & Audio Mute)
 
 * **Objective**: Add pause/resume controls (<kbd>P</kbd> or HUD button) and audio mute toggles (<kbd>M</kbd> or HUD icon) persisted in `localStorage`.
 
@@ -268,9 +271,9 @@ Every action follows the non-negotiable chain: **Intent ➔ Spec ➔ Plan ➔ TD
    ```bash
    make new-intent TITLE="Pause and Audio Mute Controls"
    ```
-   Author problem statement and constraints in `docs/intent/002-pause-and-audio-mute-controls.md`.
+   Author problem statement and constraints in `docs/intent/YYYY-MM-DD-pause-and-audio-mute-controls-intent.md`.
 2. **Author Spec**:
-   Define `docs/specs/002-pause-and-audio-mute-controls.md` with Gherkin criteria:
+   Define `docs/specs/YYYY-MM-DD-pause-and-audio-mute-controls-design.md` with Gherkin criteria:
    ```gherkin
    Scenario: Pausing freezes game updates
      Given a running game with score S and dinosaur velocity VY
@@ -279,12 +282,12 @@ Every action follows the non-negotiable chain: **Intent ➔ Spec ➔ Plan ➔ TD
      And advancing time (dt) does not change score S, dinosaur y, or obstacle positions
    ```
 3. **Create Plan**:
-   Write `docs/plans/002-pause-and-audio-mute-controls.md` and set Roadmap status to `IN_CONSTRUCTION`.
+   Write `docs/plans/YYYY-MM-DD-pause-and-audio-mute-controls-plan.md`; after approval set its front matter to `status: in-progress`.
 4. **TDD Build**:
    - **Red**: Add `test_session_pause_freezes_state` and `test_session_mute_toggle` in `tests/test_game_engine.py`. Run test ➔ **Fails** (`ImportError: cannot import name 'GameSession'`).
    - **Green**: Implement `GameSession` in `src/engine/physics.py` and wire `togglePause()` / `toggleMute()` in `public/game.js`. Run test ➔ **9/9 tests pass**.
 5. **PR Review & Audit**:
-   Run `make review-pr` and save report to `docs/reviews/002-pause-and-audio-mute-controls.md`. Mark plan and roadmap status `COMPLETED`.
+   Run `make review-pr` and save the report to `docs/reviews/YYYY-MM-DD-pause-and-audio-mute-controls-review.md`. Stamp the plan `status: shipped` with `shipped: <sha>` on the branch, then merge.
 
 ---
 
@@ -296,11 +299,11 @@ Every action follows the non-negotiable chain: **Intent ➔ Spec ➔ Plan ➔ TD
 > Always write a reproducing test that fails first. Fix the code to make it pass. **Never modify or weaken test assertions to force a pass.**
 
 1. **Capture Bug Intent**:
-   Document root cause in `docs/intent/003-fix-duck-jump-glitch.md`: `jump()` fails to clear `is_ducking`.
+   Document root cause in `docs/intent/YYYY-MM-DD-fix-duck-jump-glitch-intent.md`: `jump()` fails to clear `is_ducking`.
 2. **Draft Spec**:
-   `docs/specs/003-fix-duck-jump-glitch.md` defines state mutual exclusion: `jump()` cancels ducking; airborne ducking initiates fast-drop.
+   `docs/specs/YYYY-MM-DD-fix-duck-jump-glitch-design.md` defines state mutual exclusion: `jump()` cancels ducking; airborne ducking initiates fast-drop.
 3. **Plan**:
-   `docs/plans/003-fix-duck-jump-glitch.md`.
+   `docs/plans/YYYY-MM-DD-fix-duck-jump-glitch-plan.md`.
 4. **Reproducing Test (Red)**:
    Add reproducing assertion in `tests/test_game_engine.py`:
    ```python
@@ -317,7 +320,7 @@ Every action follows the non-negotiable chain: **Intent ➔ Spec ➔ Plan ➔ TD
 5. **Fix Implementation (Green)**:
    Update `Dinosaur.jump()` in `src/engine/physics.py` and `public/game.js` to set `self.is_ducking = False`.
    Run `make test` ➔ **PASSED cleanly without touching the test assertion!**
-6. **Verification**: Run `make verify` (all 10 tests green). Record review audit in `docs/reviews/003-fix-duck-jump-glitch.md`.
+6. **Verification**: Run `make verify` (all 10 tests green). Record the review in `docs/reviews/YYYY-MM-DD-fix-duck-jump-glitch-review.md`.
 
 ---
 
@@ -338,9 +341,9 @@ Every action follows the non-negotiable chain: **Intent ➔ Spec ➔ Plan ➔ TD
 2. **Metric Breach Detected (`INC-001`)**:
    At high scroll speeds, random interval generation allowed obstacles to spawn within ~60px of each other (< 95px lower 3σ threshold), creating impossible-to-jump clusters.
 3. **Triage & Incident Intent**:
-   SRE sidecar files `docs/intent/004-incident-INC-001-obstacle-spacing-clamping.md` from `docs/templates/incident-intent.template.md`.
+   The on-call engineer drafts `docs/intent/YYYY-MM-DD-incident-obstacle-spacing-intent.md` from `docs/templates/incident-intent.template.md`.
 4. **Spec & Plan**:
-   `docs/specs/004-obstacle-spacing-clamping.md` specifies `calculate_min_safe_gap(speed) >= 140.0px`.
+   `docs/specs/YYYY-MM-DD-obstacle-spacing-clamping-design.md` specifies `calculate_min_safe_gap(speed) >= 140.0px`.
 5. **TDD Remediation**:
    - Red: Author `test_min_safe_obstacle_spacing` across speed tiers (200 to 680 px/s). Fails.
    - Green: Implement `calculate_min_safe_gap` in `src/engine/physics.py` and clamp in `public/game.js`.
@@ -377,10 +380,10 @@ A critical engineering standard in the AI-Native SDLC is **foolproof verificatio
 
 | Scenario | Command to Trigger | Primary Artifact | Verification Gate |
 | :--- | :--- | :--- | :--- |
-| **New Feature** | `make new-intent TITLE="..."` | `docs/intent/00X-*.md` ➔ `docs/specs/00X-*.md` | `make verify` (Red ➔ Green) |
-| **Bug Fix** | Author bug intent & reproducing test | `docs/intent/fix-*.md` + `tests/test_*.py` | Reproducing test fails ➔ code fix ➔ green |
-| **SRE Anomaly** | `make check-bands` | `bands.yaml` ➔ `docs/intent/incident-*.md` | Telemetry threshold restored |
-| **PR Audit** | `make review-pr` | `docs/reviews/00X-*.md` | ReviewAgent verdict `PASS` |
+| **New Feature** | `make new-intent TITLE="..."` | `docs/intent/*-intent.md` ➔ `docs/specs/*-design.md` ➔ `docs/plans/*-plan.md` | `make verify` (Red ➔ Green) |
+| **Bug Fix** | Author bug intent & reproducing test | `docs/intent/*-fix-*-intent.md` + `tests/test_*.py` | Reproducing test fails ➔ code fix ➔ green |
+| **SRE Anomaly** | `make check-bands` | `bands.yaml` ➔ `docs/intent/*-incident-*-intent.md` (drafted by hand) | Telemetry threshold restored |
+| **PR Audit** | `make review-pr` | `docs/reviews/*-review.md` | ReviewAgent verdict `PASS` |
 | **Play Game** | `make run` (in game project) | `http://127.0.0.1:8080/` | Interactive browser canvas |
 
 ---
@@ -397,23 +400,22 @@ Every skill in `.agents/skills/` runs as `/<skill-name>` in Claude Code (via the
 | **`/spec-architect`** | Stage 2a: Spec | Transforms an accepted intent into a draft Gherkin-compliant spec in `docs/specs/` |
 | **`/plan-author`** | Stage 2b: Plan | Turns an approved spec into a draft Zero-Decision plan in `docs/plans/` |
 | **`/verifier-loop`** | Stage 4: Test | Runs single-command quality verification (`make verify`) |
-| **`/pr-review`** | Stage 5: Deploy | Runs the multi-pass review audit on the current branch diff |
+| **`/pr-review`** | Stage 5: Deploy | Reviews the branch diff, stamps the plan shipped, and opens and merges the PR |
 | **`/drift-report`** | Stage 6: Maintain | Audits approved specs against implementation drift |
 
-### 🎯 Slash Commands Available in Google Antigravity
+### 🎯 Google Antigravity
+
+Antigravity reads `AGENTS.md` and the skills in `.agents/skills/`; ask for a skill by name, for example *"Use the intent-capture skill to capture this idea"*. For Stage 1 and Stage 2b use the repository skills (`intent-capture`, `plan-author`) instead of Antigravity's built-in interview and planning commands, so artifacts land in `docs/` with the repository templates and YAML front matter. Built-in commands that fit alongside the SDLC:
 
 | Command | When to Use | Example |
 | :--- | :--- | :--- |
-| **`/grill-me`** | In Stage 1 to interrogate requirements & discover hidden constraints | `"/grill-me We want to add OAuth2 login with Google"` |
-| **`/plan`** | In Stage 3 before writing any non-trivial code | `"/plan Create TDD execution groups for specs/001-feature.md"` |
-| **`/goal`** | For long-running, autonomous multi-step execution | `"/goal Implement all execution groups in plans/001-feature.md until make verify is green"` |
-| **`/owl`** | For complex refactoring, multi-perspective strategic analysis & proof | `"/owl Review our data migration plan and find edge cases"` |
-| **`/schedule`** | To set one-time reminders or recurring background tasks | `"/schedule @hourly run evals and check test status"` |
-| **`/learn`** | When you correct the agent and want to persist the rule in directives | `"/learn Always use Decimal for currency calculations in this repo"` |
+| **`/goal`** | Long-running, autonomous multi-step execution | `"/goal Implement all execution groups in docs/plans/YYYY-MM-DD-<slug>-plan.md until make verify is green"` |
+| **`/schedule`** | One-time reminders or recurring background tasks | `"/schedule @hourly run evals and check test status"` |
+| **`/learn`** | Persist a correction as a rule | `"/learn Always use Decimal for currency calculations in this repo"` |
 
 ### 🤖 OpenAI Codex, Cursor & GitHub Copilot Workflows
 
-- **OpenAI Codex CLI**: Loads [`AGENTS.md`](AGENTS.md) and skills from `.agents/skills/`; subagents come from generated `.codex/agents/*.toml`. Prompt directly: `"Read docs/intent/001-feature.md and implement the plan following strict TDD."`
+- **OpenAI Codex CLI**: Loads [`AGENTS.md`](AGENTS.md) and skills from `.agents/skills/`; subagents come from generated `.codex/agents/*.toml`. Prompt directly: `"Read docs/plans/YYYY-MM-DD-<slug>-plan.md and implement it following strict TDD."`
 - **Cursor IDE**: Loads [`AGENTS.md`](AGENTS.md), skills from `.agents/skills/`, and subagents from `.claude/agents`. Use Agent mode.
 - **GitHub Copilot**: Loads [`AGENTS.md`](AGENTS.md) and skills from `.agents/skills/`; custom agents come from generated `.github/agents/*.agent.md`.
 
@@ -425,20 +427,20 @@ Every skill in `.agents/skills/` runs as `/<skill-name>` in Claude Code (via the
 ```
 Act as the Product Owner. I have an idea: [describe idea in 2 sentences].
 Interview me using the intent-capture skill until all edge cases, user personas, success metrics, and constraints are clear.
-Then write the result to docs/intent/NNN-[feature-slug].md using docs/templates/intent.template.md.
+Then write the result to docs/intent/YYYY-MM-DD-[feature-slug]-intent.md using docs/templates/intent.template.md.
 ```
 
-#### Recipe 2: Stage 2 (Spec Generation with Standards)
+#### Recipe 2: Stage 2a (Spec Generation with Standards)
 ```
-Read docs/intent/NNN-[feature-slug].md.
-Apply our `spec-architect` and `secure-api-design` skills to generate docs/specs/NNN-[feature-slug].md.
+Read docs/intent/YYYY-MM-DD-[feature-slug]-intent.md.
+Apply our `spec-architect` and `secure-api-design` skills to generate docs/specs/YYYY-MM-DD-[feature-slug]-design.md at status: draft.
 Include Gherkin acceptance scenarios for happy path, unauthorized access, invalid input, and timeout failure.
 Flag any conflicting policies or open architectural questions.
 ```
 
 #### Recipe 3: Stage 3 (TDD Implementation)
 ```
-Read docs/plans/NNN-[feature-slug].md.
+Read docs/plans/YYYY-MM-DD-[feature-slug]-plan.md.
 Implement Execution Group [N] following strict Test-Driven Development:
 1. Write the failing unit test in tests/unit/ and run it to verify failure.
 2. Implement minimum code in src/ to make it pass.
@@ -448,13 +450,13 @@ Update the plan checkboxes as you complete each step.
 
 #### Recipe 4: Stage 5 (Adversarial Code Review)
 ```
-Act as the ReviewAgent. Review our current git diff against docs/specs/NNN-[feature-slug].md and REVIEW.md:
+Act as the reviewer. Review our current git diff against docs/specs/YYYY-MM-DD-[feature-slug]-design.md and REVIEW.md:
 `make review-pr`
 Classify all findings into:
 - 🚨 Blocker (functional defect, security leak, gutted test)
 - ⚠️ Important (unhandled edge case, plan deviation)
 - 💡 Nit (readability suggestion)
-Output the audit report to docs/reviews/NNN-[feature-slug].md.
+Output the review report to docs/reviews/YYYY-MM-DD-[feature-slug]-review.md.
 ```
 
 ---
@@ -464,7 +466,7 @@ Output the audit report to docs/reviews/NNN-[feature-slug].md.
 To maintain velocity while preserving high code quality, enforce these 4 golden rules:
 
 ### 1. The Plan-First Rule
-**Never write non-trivial code without an approved `plan.md`.**  
+**Never write non-trivial code without an approved plan in `docs/plans/`.**  
 If an agent starts editing code before a plan exists, immediately stop and require a plan first.
 
 ### 2. The Test Assertion Integrity Rule
@@ -496,15 +498,15 @@ Keep `AGENTS.md` under its word ceiling so that it acts as high-signal working m
 | [`pyproject.toml`](pyproject.toml) | Packaging | PEP 621 metadata, Python >=3.14, `uv` dependency management | Dependency Specification |
 | [`docs/architecture/`](docs/architecture) | Architecture | Codebase scaling guide & CodeGraph (`colbymchenry/codegraph`) integration | Scalability Architecture |
 | [`docs/RELEASES.md`](docs/RELEASES.md) | Governance | Semantic versioning policy, release checklist, and automation | Release Governance |
-| [`docs/intent/`](docs/intent) | Stage 1: Plan | Raw problem statements & originator requirements | Problem Definition |
-| [`docs/specs/`](docs/specs) | Stage 2: Design | Gherkin acceptance criteria, API contracts | Functional & Technical Contract |
-| [`docs/plans/`](docs/plans) | Stage 3: Build | Micro-stepped TDD execution groups & roadmaps (with Shipped SHAs) | Implementation Strategy |
+| [`docs/intent/`](docs/intent) | Stage 1: Intent | Raw problem statements & originator requirements | Problem Definition |
+| [`docs/specs/`](docs/specs) | Stage 2a: Spec | Gherkin acceptance criteria, API contracts | Functional & Technical Contract |
+| [`docs/plans/`](docs/plans) | Stage 2b: Plan | Micro-stepped TDD execution groups & roadmap (with shipped SHAs) | Implementation Strategy |
 | [`docs/reviews/`](docs/reviews) | Stage 5: Deploy | PR Review audit reports & sign-offs | Governance Records |
 | [`docs/templates/`](docs/templates) | Templates | Standard markdown templates with YAML front matter + `live-suites.template.json` | Artifact Schemas |
 | [`docs/FEATURE-MAP.md`](docs/FEATURE-MAP.md) | Governance | Living feature surface map enforced by `scripts/check_feature_map.py` | Product Surface SSOT |
 | [`docs/INDEX.md`](docs/INDEX.md) | Governance | Generated YAML initiative index (`scripts/generate_docs_index.py`) | Artifact Navigation |
 | [`docs/references/`](docs/references) | Knowledge | `lessons.md` post-mortems and `operational-recipes.md` hardening patterns | Institutional Memory |
-| [`sdlc-guard.json`](sdlc-guard.json) | Enforcement | Config for dual-harness PreToolUse safety guard (`scripts/agent_guard.py`) | Hook Policy Config |
+| [`sdlc-guard.json`](sdlc-guard.json) | Enforcement | Config for the Claude Code and Antigravity safety guard (`scripts/agent_guard.py`), including `code_prefixes` | Hook Policy Config |
 | [`sdlc-surface.json`](sdlc-surface.json) | Enforcement | Feature-surface trigger config for `scripts/check_feature_map.py` | Surface Trigger Config |
 | [`boundaries.json`](boundaries.json) | Enforcement | Python AST layer boundary rules for `scripts/check_boundaries.py` | Layer Boundary Config |
 | [`src/`](src) | Stage 3: Build | Core application source code & review agent | Production Implementation |
