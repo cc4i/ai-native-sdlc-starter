@@ -27,6 +27,7 @@ This roadmap tracks all active and planned milestones for the repository across 
 | **Hardened Legacy-to-Tidy & Customized-Repo `bootstrap.sh --update` Migration** | [`specs/2026-12-04-smooth-bootstrap-update-design.md`](../specs/2026-12-04-smooth-bootstrap-update-design.md) | [`plans/2026-12-04-smooth-bootstrap-update-plan.md`](2026-12-04-smooth-bootstrap-update-plan.md) | COMPLETED | `bcc931c` | @antigravity |
 | **Phase 1: P0 Guard & Review Security Hardening** | [`specs/2026-12-04-p0-guard-and-review-hardening-design.md`](../specs/2026-12-04-p0-guard-and-review-hardening-design.md) | [`plans/2026-12-04-p0-guard-and-review-hardening-plan.md`](2026-12-04-p0-guard-and-review-hardening-plan.md) | COMPLETED | `9ad27d2` | @antigravity |
 | **Phase 2: Bootstrap Packer, Fast Verification & CI/Supply-Chain Hardening** | [`specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md`](../specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md) | [`plans/2026-12-04-bootstrap-packer-and-fast-ci-plan.md`](2026-12-04-bootstrap-packer-and-fast-ci-plan.md) | COMPLETED | `748d0d2` | @antigravity |
+| **Phase 3: Skills, Agents, Severity Taxonomy & Guard v2** | [`specs/2026-12-04-skills-agents-and-taxonomy-v2-design.md`](../specs/2026-12-04-skills-agents-and-taxonomy-v2-design.md) | [`plans/2026-12-04-skills-agents-and-taxonomy-v2-plan.md`](2026-12-04-skills-agents-and-taxonomy-v2-plan.md) | COMPLETED | `4a68fc7` | @antigravity |
 
 > All new YAML-front-matter initiatives are also auto-indexed in [`docs/INDEX.md`](../INDEX.md).
 

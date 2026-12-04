@@ -1,7 +1,8 @@
 ---
 slug: skills-agents-and-taxonomy-v2
 kind: plan
-status: in-progress
+status: shipped
+shipped: 4a68fc7
 approved_by: Maintainer
 approved_on: 2026-12-04
 parent: docs/specs/2026-12-04-skills-agents-and-taxonomy-v2-design.md
@@ -427,7 +428,7 @@ No file is deleted.
   All exit 0. Commit with explicit `git add -- <paths>` (no `-A`, no `--no-verify`).
 
 ### Execution Group 20: Ship (Stage 5, `pr-review` only)
-- [ ] **Ship**: `pr-review` ticks this box and, in the same edit, sets `status: shipped` and `shipped: <sha>` (the implementation commit) on the feature branch before the merge. The engineer never ticks it.
+- [x] **Ship** (local Stage 5 done: verifier audit #110 pass, commit `4a68fc7`; PR open/merge follows after Phase 1 and Phase 2 PRs merge): `pr-review` ticks this box and, in the same edit, sets `status: shipped` and `shipped: <sha>` (the implementation commit) on the feature branch before the merge. The engineer never ticks it.
 
 *The same ship commit also refreshes the `docs/FEATURE-MAP.md` stamp to `<sha>`, adds the Phase 3 row to `docs/plans/00-ROADMAP.md` (Phase 2 row format, status `COMPLETED`, SHA `<sha>`), and regenerates `docs/INDEX.md`.*
 
@@ -452,17 +453,17 @@ No file is deleted.
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Full Verification**: `make verify` exits 0 (test count > 323 at `acfd5f3`).
-- [ ] **AI Evals**: `make eval` exits 0.
-- [ ] **Packer In Sync**: `python3 scripts/build_bootstrap.py --check` exits 0; `bash -n bootstrap.sh && bash -n scripts/bootstrap.sh` exits 0.
-- [ ] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `python3 scripts/generate_docs_index.py --check`, `python3 scripts/check_feature_map.py`, `python3 scripts/check_agents_md.py`, and `python3 scripts/agent_surfaces.py check` exit 0.
-- [ ] **Track A Tests**: `test_agent_guard.py`, `test_check_docs_chain.py`, `test_generate_docs_index.py`, `test_front_matter_parity.py`, `tests/integration/test_hooks.py` pass.
-- [ ] **Track B Tests**: `test_agent_surfaces.py` passes.
-- [ ] **Track C Tests**: `test_github_publisher.py`, `test_cli_pr.py`, `test_agent.py`, `test_semantic_reviewer.py`, `test_gemini_reviewer.py`, `tests/integration/test_pr_review.py` pass.
-- [ ] **Track D Tests**: `test_multi_tool_directives.py`, `test_severity_taxonomy.py` pass.
-- [ ] **Track E Tests**: `test_build_bootstrap.py`, `test_bootstrap_embed_parity.py`, `test_bootstrap_cli.py`, `tests/integration/test_bootstrap_e2e.py` pass.
-- [ ] **Python 3.9**: `tests/unit/test_py39_compat.py` passes, and `/usr/bin/python3 -m py_compile` passes on the 4 changed scripts.
-- [ ] **Zero Anti-Shortcuts**: no `TODO`, `FIXME`, skipped or weakened tests, or placeholder implementations; label-assertion updates are limited to spec §3.3.A.9.
+- [x] **Full Verification**: `make verify` exits 0 (`397 passed, 350 subtests passed` in #110 vs 323 baseline at `acfd5f3`).
+- [x] **AI Evals**: `make eval` exits 0 (`5 Passed, 0 Failed`, 1 lock verified, `4/4` ref, `3/3` mutants caught in #110).
+- [x] **Packer In Sync**: `python3 scripts/build_bootstrap.py --check` exits 0 (`71 embeds`); `bash -n bootstrap.sh && bash -n scripts/bootstrap.sh` exits 0.
+- [x] **Traceability**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `python3 scripts/generate_docs_index.py --check`, `python3 scripts/check_feature_map.py`, `python3 scripts/check_agents_md.py`, and `python3 scripts/agent_surfaces.py check` exit 0 (#110).
+- [x] **Track A Tests**: `test_agent_guard.py`, `test_check_docs_chain.py`, `test_generate_docs_index.py`, `test_front_matter_parity.py`, `tests/integration/test_hooks.py` pass (#104, `make verify` #110).
+- [x] **Track B Tests**: `test_agent_surfaces.py` passes (#103, `make verify` #110).
+- [x] **Track C Tests**: `test_github_publisher.py`, `test_cli_pr.py`, `test_agent.py`, `test_semantic_reviewer.py`, `test_gemini_reviewer.py`, `tests/integration/test_pr_review.py` pass (#100, `make verify` #110).
+- [x] **Track D Tests**: `test_multi_tool_directives.py`, `test_severity_taxonomy.py` pass (`make verify` #110).
+- [x] **Track E Tests**: `test_build_bootstrap.py`, `test_bootstrap_embed_parity.py`, `test_bootstrap_cli.py`, `tests/integration/test_bootstrap_e2e.py` pass (#106, `make verify` #110).
+- [x] **Python 3.9**: `tests/unit/test_py39_compat.py` passes (`make verify` #110), and `/usr/bin/python3 -m py_compile` (`3.9.6`) passes on the 4 changed scripts (#110).
+- [x] **Zero Anti-Shortcuts**: no `TODO`, `FIXME`, skipped or weakened tests, or placeholder implementations; label-assertion updates are limited to spec §3.3.A.9 (verified in #110).
 
 ---
 
