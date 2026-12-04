@@ -36,7 +36,7 @@ def _legacy(body: str) -> str:
 
 def _parity_set() -> list[str]:
     rels = [p.relative_to(REPO).as_posix() for p in sorted((REPO / ".agents").rglob("*")) if p.is_file()]
-    return rels + [".claude/settings.json", "scripts/agent_surfaces.py"]
+    return rels + [".claude/settings.json", "scripts/agent_surfaces.py", "scripts/update-sdlc.sh"]
 
 
 class TestBootstrapEmbedParity(unittest.TestCase):
