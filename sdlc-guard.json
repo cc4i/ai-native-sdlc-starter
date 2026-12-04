@@ -15,6 +15,7 @@
   ],
   "require_plan_before_code": true,
   "require_design_confirm": true,
+  "block_self_promotion": false,
   "enforce_plan_file_boundary": false,
   "require_spec_mermaid": true,
   "spec_mermaid_since": "2026-12-02",
