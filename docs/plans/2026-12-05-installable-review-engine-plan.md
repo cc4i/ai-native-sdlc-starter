@@ -1,10 +1,10 @@
 ---
 slug: installable-review-engine
 kind: plan
-status: in-progress
+status: shipped
 approved_by: Maintainer
 approved_on: 2026-12-05
-# shipped: <commit-sha>
+shipped: baabd3a
 date: 2026-12-05
 owner: architect
 parent: docs/specs/2026-12-05-installable-review-engine-design.md
@@ -214,7 +214,7 @@ parent: docs/specs/2026-12-05-installable-review-engine-design.md
 ---
 
 ### Execution Group 11: Ship (Stage 5, `pr-review` only)
-- [ ] **Ship**: `pr-review` ticks this box and, in the same edit, sets `status: shipped` and `shipped: <sha>` (where `<sha>` is `<impl_sha>`, the final `Step 10.2` HEAD commit SHA on the feature branch) before merge. The engineer never ticks it.
+- [x] **Ship**: `pr-review` ticks this box and, in the same edit, sets `status: shipped` and `shipped: <sha>` (where `<sha>` is `<impl_sha>`, the final `Step 10.2` HEAD commit SHA on the feature branch) before merge. The engineer never ticks it. *(Stamped `status: shipped` / `shipped: baabd3a` following `@verifier` `#202` `VERDICT: pass`, 0 findings.)*
 
 *The same ship commit also updates the `docs/FEATURE-MAP.md` `Verified against` stamp from `326761d` to `<sha>`, appends the Phase 5 row to `docs/plans/00-ROADMAP.md` (status `COMPLETED`, SHA `<sha>`), and regenerates `docs/INDEX.md`.*
 
