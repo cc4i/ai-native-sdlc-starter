@@ -1,7 +1,8 @@
 ---
 slug: stack-native-scaffolds-and-dx
 kind: plan
-status: in-progress
+status: shipped
+shipped: 326761d
 approved_by: Maintainer
 approved_on: 2026-12-05
 parent: docs/specs/2026-12-04-stack-native-scaffolds-and-dx-design.md
@@ -196,7 +197,7 @@ parent: docs/specs/2026-12-04-stack-native-scaffolds-and-dx-design.md
 ---
 
 ### Execution Group 12: Ship (Stage 5, `pr-review` only)
-- [ ] **Ship**: `pr-review` ticks this box and, in the same edit, sets `status: shipped` and `shipped: <sha>` (`<impl_sha>`) on the feature branch before the merge. The engineer never ticks it.
+- [x] **Ship**: `pr-review` ticks this box and, in the same edit, sets `status: shipped` and `shipped: <sha>` (`<impl_sha>`) on the feature branch before the merge. The engineer never ticks it. *(Stamped `status: shipped` / `shipped: 326761d` following `@verifier` `#152` `VERDICT: pass`, 0 findings.)*
 
 *The same ship commit also refreshes the `docs/FEATURE-MAP.md` `Verified against` stamp to `<sha>`, adds the Phase 4 row to `docs/plans/00-ROADMAP.md` (status `COMPLETED`, SHA `<sha>`), and regenerates `docs/INDEX.md`.*
 
@@ -219,10 +220,10 @@ parent: docs/specs/2026-12-04-stack-native-scaffolds-and-dx-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Full Verification**: `make verify` exits 0 (`--fast` and full mode; non-destructive `make clean && make verify` exits 0).
-- [ ] **Diagnostics**: `make doctor` and `python3 scripts/sdlc_doctor.py --json` exit 0 with zero side effects.
-- [ ] **AI Evals**: `make eval` exits 0 with dataset integrity and grader checks passing.
-- [ ] **Type Ratchet**: `MYPY_RC=0; MYPY_OUT="$(uv run mypy src scripts 2>&1)" || MYPY_RC=$?; [ "$MYPY_RC" -le 1 ] && printf '%s\n' "$MYPY_OUT" | python3 scripts/mypy_ratchet.py --baseline mypy-baseline.json` exits `0`.
-- [ ] **Packer & Surfaces**: `python3 scripts/build_bootstrap.py --check`, `python3 scripts/agent_surfaces.py check`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `python3 scripts/generate_docs_index.py --check`, and `python3 scripts/check_feature_map.py` all exit 0.
-- [ ] **Python 3.9 Compatibility**: `tests/unit/test_py39_compat.py` and `/usr/bin/python3 -m py_compile` pass on `check_todos.py`, `check_affected_tests.py`, `mypy_ratchet.py`, and `sdlc_doctor.py`.
-- [ ] **Zero Anti-Shortcuts**: `scripts/check_todos.py` passes with zero untracked `TODO`/`FIXME` lines in added code.
+- [x] **Full Verification**: `make verify` exits 0 (`--fast` and full mode; non-destructive `make clean && make verify` exits 0). *(Verified at `326761d` in `#152`: `make verify` `436 passed, 370 subtests passed`, `make verify-fast` `387 passed, 357 subtests passed`, `make clean && make verify-fast` `387 passed, 357 subtests passed`; `make clean && make verify` verified at `9b33fe9` `436 passed, 370 subtests passed`.)*
+- [x] **Diagnostics**: `make doctor` and `python3 scripts/sdlc_doctor.py --json` exit 0 with zero side effects. *(Verified at `326761d` in `#152`: `pass=9 warn=0 info=1 fail=0 ok=True`.)*
+- [x] **AI Evals**: `make eval` exits 0 with dataset integrity and grader checks passing. *(Verified at `326761d` in `#152`: `5 Passed, 0 Failed`, `1` dataset SHA-256 lock, `4/4` ref, `3/3` mutants `100%`.)*
+- [x] **Type Ratchet**: `MYPY_RC=0; MYPY_OUT="$(uv run mypy src scripts 2>&1)" || MYPY_RC=$?; [ "$MYPY_RC" -le 1 ] && printf '%s\n' "$MYPY_OUT" | python3 scripts/mypy_ratchet.py --baseline mypy-baseline.json` exits `0`. *(Verified at `326761d` in `#152`: `15 known, 15 allowed`.)*
+- [x] **Packer & Surfaces**: `python3 scripts/build_bootstrap.py --check`, `python3 scripts/agent_surfaces.py check`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, `python3 scripts/generate_docs_index.py --check`, and `python3 scripts/check_feature_map.py` all exit 0. *(Verified at `326761d` in `#152`: `86 embeds`, `41` YAML artifacts, `51` citations, `4` approval stamps, `0` violations.)*
+- [x] **Python 3.9 Compatibility**: `tests/unit/test_py39_compat.py` and `/usr/bin/python3 -m py_compile` pass on `check_todos.py`, `check_affected_tests.py`, `mypy_ratchet.py`, and `sdlc_doctor.py`. *(Verified at `326761d` in `#152` on `/usr/bin/python3` `3.9.6`.)*
+- [x] **Zero Anti-Shortcuts**: `scripts/check_todos.py` passes with zero untracked `TODO`/`FIXME` lines in added code. *(Verified at `326761d` in `#152`: `0` TODO stubs.)*
