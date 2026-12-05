@@ -1,9 +1,9 @@
 ---
 slug: stack-native-scaffolds-and-dx
 kind: plan
-status: draft
-# approved_by: <human name>  (set with status: approved, only on explicit human instruction)
-# approved_on: YYYY-MM-DD
+status: in-progress
+approved_by: Maintainer
+approved_on: 2026-12-05
 parent: docs/specs/2026-12-04-stack-native-scaffolds-and-dx-design.md
 ---
 
@@ -12,6 +12,7 @@ parent: docs/specs/2026-12-04-stack-native-scaffolds-and-dx-design.md
 **Linked Spec**: [`2026-12-04-stack-native-scaffolds-and-dx-design.md`](../specs/2026-12-04-stack-native-scaffolds-and-dx-design.md)  
 **Author**: Architect Agent (`p4-architect`)  
 **Date**: 2026-12-04  
+**Approval**: Approved by Maintainer on 2026-12-05 (explicit chat instruction)  
 
 ---
 

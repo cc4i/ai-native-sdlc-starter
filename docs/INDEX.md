@@ -97,7 +97,7 @@ No design spec (`parent: none`).
 |---|---|---|---|
 | [2026-12-04-stack-native-scaffolds-and-dx-intent.md](intent/2026-12-04-stack-native-scaffolds-and-dx-intent.md) | intent | accepted | - |
 | [2026-12-04-stack-native-scaffolds-and-dx-design.md](specs/2026-12-04-stack-native-scaffolds-and-dx-design.md) | spec | approved | - |
-| [2026-12-04-stack-native-scaffolds-and-dx-plan.md](plans/2026-12-04-stack-native-scaffolds-and-dx-plan.md) | plan | draft | - |
+| [2026-12-04-stack-native-scaffolds-and-dx-plan.md](plans/2026-12-04-stack-native-scaffolds-and-dx-plan.md) | plan | in-progress | - |
 
 ## tidy-sdlc-layout-and-updater
 
