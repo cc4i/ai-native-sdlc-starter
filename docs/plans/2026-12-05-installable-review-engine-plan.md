@@ -1,9 +1,9 @@
 ---
 slug: installable-review-engine
 kind: plan
-status: draft
-# approved_by: <human name>  (set with status: approved, only on explicit human instruction)
-# approved_on: YYYY-MM-DD
+status: in-progress
+approved_by: Maintainer
+approved_on: 2026-12-05
 # shipped: <commit-sha>
 date: 2026-12-05
 owner: architect
@@ -14,7 +14,8 @@ parent: docs/specs/2026-12-05-installable-review-engine-design.md
 
 **Linked Spec**: [`2026-12-05-installable-review-engine-design.md`](../specs/2026-12-05-installable-review-engine-design.md)  
 **Author**: Architect Agent (`p5-architect`)  
-**Date**: 2026-12-05
+**Date**: 2026-12-05  
+**Approval**: Approved by Maintainer on 2026-12-05 (explicit chat instruction)
 
 ---
 

@@ -54,7 +54,7 @@ No design spec (`parent: none`).
 |---|---|---|---|
 | [2026-12-05-installable-review-engine-intent.md](intent/2026-12-05-installable-review-engine-intent.md) | intent | accepted | - |
 | [2026-12-05-installable-review-engine-design.md](specs/2026-12-05-installable-review-engine-design.md) | spec | approved | - |
-| [2026-12-05-installable-review-engine-plan.md](plans/2026-12-05-installable-review-engine-plan.md) | plan | draft | - |
+| [2026-12-05-installable-review-engine-plan.md](plans/2026-12-05-installable-review-engine-plan.md) | plan | in-progress | - |
 
 ## p0-guard-and-review-hardening
 
