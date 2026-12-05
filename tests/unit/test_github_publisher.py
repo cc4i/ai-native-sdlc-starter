@@ -1,8 +1,13 @@
+import contextlib
+import io
+import json
 import unittest
+import urllib.error
+from unittest.mock import MagicMock, patch
 
-from src.models.review import Finding, ReviewReport, Severity, Verdict
-from src.tools.diff_parser import DiffParser
-from src.tools.github_publisher import GitHubReviewPublisher
+from ai_sdlc.models.review import Finding, ReviewReport, Severity, Verdict
+from ai_sdlc.tools.diff_parser import DiffParser
+from ai_sdlc.tools.github_publisher import AI_REVIEW_MARKER, GitHubReviewPublisher
 
 SAMPLE_DIFF = """diff --git a/src/api.py b/src/api.py
 index 1111111..2222222 100644
@@ -357,6 +362,190 @@ index 1111111..2222222 100644
         self.assertNotIn("Consider", payload["body"])
         for comment in payload["comments"]:
             self.assertNotIn("Consider", comment["body"])
+
+    def test_payload_includes_bot_marker_and_preserves_headers(self):
+        report = ReviewReport(
+            target_name="PR #6",
+            verdict=Verdict.PASS,
+            findings=[],
+            summary="Clean PR.",
+        )
+        payload = self.publisher.build_review_payload(
+            report=report, diff_parser=self.diff_parser, commit_id="deadbeef1234"
+        )
+        self.assertEqual(payload["event"], "COMMENT")
+        self.assertEqual(payload["commit_id"], "deadbeef1234")
+        self.assertTrue(payload["body"].startswith(f"{AI_REVIEW_MARKER}\n# PR Review Audit Report"))
+
+    def test_dismiss_stale_reviews_pagination_and_ownership_guard(self):
+        page1 = [
+            {
+                "id": idx,
+                "node_id": f"PRR_{idx}",
+                "commit_id": "oldsha",
+                "state": "COMMENTED",
+                "body": "Human comment without bot marker",
+            }
+            for idx in range(1, 101)
+        ]
+        page2 = [
+            {
+                "id": 101,
+                "node_id": "PRR_101",
+                "commit_id": "oldsha",
+                "state": "CHANGES_REQUESTED",
+                "body": f"{AI_REVIEW_MARKER}\n# PR Review Audit Report",
+            },
+            {
+                "id": 102,
+                "node_id": "PRR_102",
+                "commit_id": "newsha",
+                "state": "CHANGES_REQUESTED",
+                "body": f"{AI_REVIEW_MARKER}\nCurrent commit review",
+            },
+            {
+                "id": 103,
+                "node_id": "PRR_103",
+                "commit_id": "oldsha",
+                "state": "APPROVED",
+                "body": f"{AI_REVIEW_MARKER}\nOld approval",
+            },
+            {
+                "id": 104,
+                "node_id": "PRR_104",
+                "commit_id": "oldsha",
+                "state": "DISMISSED",
+                "body": f"{AI_REVIEW_MARKER}\nAlready dismissed",
+            },
+        ]
+        calls = []
+
+        def _wrap_cm(cm: MagicMock) -> MagicMock:
+            resp = MagicMock()
+            resp.__enter__.return_value = cm
+            resp.__exit__.return_value = False
+            return resp
+
+        def fake_urlopen(req, timeout=30):
+            calls.append((req.get_method(), req.full_url, req.data))
+            cm = MagicMock()
+            if "&page=1" in req.full_url or req.full_url.endswith("?page=1"):
+                cm.read.return_value = json.dumps(page1).encode("utf-8")
+            elif "&page=2" in req.full_url or req.full_url.endswith("?page=2"):
+                cm.read.return_value = json.dumps(page2).encode("utf-8")
+            else:
+                cm.read.return_value = json.dumps({"state": "DISMISSED"}).encode("utf-8")
+            return _wrap_cm(cm)
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            count = self.publisher.dismiss_stale_reviews(
+                owner="acme",
+                repo="proj",
+                pr_number=42,
+                current_commit_id="newsha",
+                token="ghs_test_secret_token",
+            )
+
+        self.assertEqual(count, 2)
+        dismiss_urls = [url for method, url, _ in calls if method == "PUT"]
+        self.assertEqual(
+            dismiss_urls,
+            [
+                "https://api.github.com/repos/acme/proj/pulls/42/reviews/101/dismissals",
+                "https://api.github.com/repos/acme/proj/pulls/42/reviews/103/dismissals",
+            ],
+        )
+
+    def test_dismiss_stale_reviews_commented_graphql_and_put_fallback(self):
+        reviews = [
+            {
+                "id": 201,
+                "node_id": "PRR_commented_ok",
+                "commit_id": "oldsha",
+                "state": "COMMENTED",
+                "body": f"{AI_REVIEW_MARKER}\nOld summary",
+            },
+            {
+                "id": 202,
+                "node_id": "PRR_commented_err",
+                "commit_id": "oldsha",
+                "state": "COMMENTED",
+                "body": f"{AI_REVIEW_MARKER}\nOld summary 2",
+            },
+        ]
+        calls = []
+
+        def fake_urlopen(req, timeout=30):
+            body_txt = req.data.decode("utf-8") if req.data else ""
+            calls.append((req.get_method(), req.full_url, body_txt))
+            cm = MagicMock()
+            if req.get_method() == "GET":
+                cm.read.return_value = json.dumps(reviews).encode("utf-8")
+            elif req.full_url.endswith("/graphql"):
+                vars_id = json.loads(body_txt)["variables"]["id"]
+                if vars_id == "PRR_commented_ok":
+                    cm.read.return_value = json.dumps(
+                        {"data": {"minimizeComment": {"minimizedComment": {"isMinimized": True}}}}
+                    ).encode("utf-8")
+                else:
+                    cm.read.return_value = json.dumps(
+                        {"errors": [{"message": "Subject cannot be minimized"}]}
+                    ).encode("utf-8")
+            else:
+                cm.read.return_value = json.dumps({"id": 202}).encode("utf-8")
+            resp = MagicMock()
+            resp.__enter__.return_value = cm
+            resp.__exit__.return_value = False
+            return resp
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            count = self.publisher.dismiss_stale_reviews(
+                owner="acme",
+                repo="proj",
+                pr_number=7,
+                current_commit_id="newsha1234567890",
+                token="tok_secret",
+            )
+
+        self.assertEqual(count, 2)
+        put_calls = [(url, data) for method, url, data in calls if method == "PUT"]
+        self.assertEqual(len(put_calls), 1)
+        self.assertEqual(put_calls[0][0], "https://api.github.com/repos/acme/proj/pulls/7/reviews/202")
+        self.assertIn("[Outdated — superseded by commit newsha123456]", json.loads(put_calls[0][1])["body"])
+
+    def test_dismiss_stale_reviews_and_publish_tolerate_403_fork_token(self):
+        err_403 = urllib.error.HTTPError(
+            url="https://api.github.com/repos/acme/proj/pulls/9/reviews",
+            code=403,
+            msg="Forbidden",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=None,
+        )
+        secret_tok = "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+        err_buf = io.StringIO()
+        with (
+            patch("urllib.request.urlopen", side_effect=err_403),
+            contextlib.redirect_stderr(err_buf),
+        ):
+            dismissed = self.publisher.dismiss_stale_reviews(
+                owner="acme",
+                repo="proj",
+                pr_number=9,
+                current_commit_id="headsha",
+                token=secret_tok,
+            )
+            posted = self.publisher.publish_review(
+                owner="acme",
+                repo="proj",
+                pr_number=9,
+                payload={"body": "hi", "event": "COMMENT", "comments": []},
+                token=secret_tok,
+            )
+
+        self.assertEqual(dismissed, 0)
+        self.assertIsNone(posted)
+        self.assertIn("403", err_buf.getvalue())
+        self.assertNotIn(secret_tok, err_buf.getvalue())
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ Unit tests for Stage 6 Control Bands Anomaly Detector.
 
 import unittest
 
-from src.tools.band_detector import BandDetector, Tier
+from ai_sdlc.tools.band_detector import BandDetector, Tier
 
 
 class TestBandDetector(unittest.TestCase):

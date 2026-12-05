@@ -2,9 +2,5 @@
   "scripts/agent_guard.py\tassignment": 4,
   "scripts/agent_guard.py\tindex": 2,
   "scripts/check_agents_md.py\tassignment": 1,
-  "scripts/check_agents_md.py\timport-not-found": 1,
-  "src/agent/review_agent.py\thas-type": 1,
-  "src/agent/semantic_reviewer.py\targ-type": 2,
-  "src/agent/semantic_reviewer.py\treturn-value": 3,
-  "src/agent/semantic_reviewer.py\tunion-attr": 1
+  "scripts/check_agents_md.py\timport-not-found": 1
 }

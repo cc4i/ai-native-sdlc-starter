@@ -27,7 +27,7 @@ Report vulnerabilities privately using one of the following channels:
 
 ## Secret Scanning and SDLC Guardrail Boundaries
 
-This repository includes automated SDLC guardrails (`scripts/agent_guard.py`, `src/tools/secret_scanner.py`, `src/tools/ast_checker.py`, and CI policy checks) designed to catch common anti-patterns before merge:
+This repository includes automated SDLC guardrails (`scripts/agent_guard.py`, `src/ai_sdlc/tools/secret_scanner.py`, `src/ai_sdlc/tools/ast_checker.py`, and CI policy checks) designed to catch common anti-patterns before merge:
 
-- **In Scope for Guardrails**: Detection of common hardcoded credential patterns (API keys, private key headers, generic token assignments), dangerous AST constructs (`eval`, `exec`, `shell=True`), and untracked home-directory path leaks in tracked artifacts.
+- **In Scope for Guardrails**: Detection of hardcoded credential patterns (`SEC-001`–`SEC-011`: provider API keys, private key headers, credential-bearing DSNs with password masking, gated high-entropy assignments, and generic token assignments), dangerous Python AST constructs (`AST-000`–`AST-008`: `eval`, `exec`, `shell=True`, swallowed exceptions, `os.system`, `pickle`, unsafe `yaml.load`, TLS `verify=False`), and untracked home-directory path leaks in tracked artifacts.
 - **Out of Scope / User Responsibility**: These static checks are defense-in-depth aids, not a replacement for secret managers, runtime IAM/least-privilege controls, supply-chain dependency auditing, or rotating exposed credentials. Never commit real secrets, `.env` files, or private tokens, and do not rely on inline suppression comments (`nosec` / `allowlist`) to bypass credential review.

@@ -140,7 +140,10 @@ class TestDualLayoutResolution(unittest.TestCase):
                 (repo / "src" / "__init__.py").write_text("", encoding="utf-8")
                 (repo / "src" / "tools").mkdir(exist_ok=True)
                 (repo / "src" / "tools" / "__init__.py").write_text("", encoding="utf-8")
-                shutil.copy2(REPO_ROOT / "src" / "tools" / "band_detector.py", repo / "src" / "tools" / "band_detector.py")
+                shutil.copy2(
+                    REPO_ROOT / "src" / "ai_sdlc" / "tools" / "band_detector.py",
+                    repo / "src" / "tools" / "band_detector.py",
+                )
 
                 _write_minimal_eval_fixture(repo, script_dir)
                 for py_name in (

@@ -75,7 +75,7 @@ The **SDLC Trigger Matrix** in [`AGENTS.md`](AGENTS.md) shows exactly which skil
 - **Git hooks**: pre-commit checks the branch, the artifact chain, and runs `make verify-fast`; pre-push runs `make eval`.
 - **`make verify` & `make typecheck`**: docs chain, artifact index, directive and agent-surface consistency, lint, diff-scoped `TODO` / `FIXME` gate (`scripts/check_todos.py`), `mypy` baseline ratchet (`scripts/mypy_ratchet.py`), and the full test suite.
 - **Stack-native scaffolds & `make doctor`**: `--stack=<python|typescript|go|rust|generic>` generates native `Makefile`, `verify.sh`, CI workflow, `clean`, and `.editorconfig`; `make doctor` (`scripts/sdlc_doctor.py`, `` `python3` >= 3.9 ``) checks workspace health read-only (`--json`, `--strict`).
-- **PR review & hygiene**: `make review-pr` scans the diff for secrets and risky code; CI adds a Gemini review when `GEMINI_API_KEY` is set. Starter hygiene metadata lives in [`LICENSE`](LICENSE), [`SECURITY.md`](SECURITY.md), `.github/CODEOWNERS`, and `.editorconfig`.
+- **PR review & hygiene**: `make review-pr` (`ai-sdlc review-pr` in `src/ai_sdlc/`) scans added diff hunks across changed files for secrets (`SEC-001`–`SEC-011`), unsafe Python AST patterns (`AST-000`–`AST-008`), and diff-wide spec compliance (`--spec auto`); CI adds multi-provider semantic review (`--provider auto` across Anthropic, OpenAI, Gemini, or local Ollama when configured) and dismisses stale bot reviews. Starter hygiene metadata lives in [`LICENSE`](LICENSE), [`SECURITY.md`](SECURITY.md), `.github/CODEOWNERS`, and `.editorconfig`.
 - **Evals**: `make eval` guards the templates and review engine, with a SHA-256 dataset lock when `evals/manifest.json` exists.
 
 ## Learn More

@@ -31,7 +31,7 @@
 
 set -euo pipefail
 
-BOOTSTRAP_VERSION="2.0.0"
+SDLC_VERSION="1.1.0"
 
 BOLD="\033[1m"
 GREEN="\033[0;32m"
@@ -96,7 +96,7 @@ trap cleanup_staging EXIT
 print_banner() {
     echo -e "${CYAN}${BOLD}"
     echo "================================================================================"
-    echo "  🚀 AI-Native SDLC Project Bootstrapper (Multi-Agent Edition v${BOOTSTRAP_VERSION})"
+    echo "  🚀 AI-Native SDLC Project Bootstrapper (Multi-Agent Edition v${SDLC_VERSION})"
     echo "================================================================================"
     echo -e "${RESET}"
 }
@@ -1088,7 +1088,7 @@ fi
 
 write_manifest_file() {
     local target="$1"
-    python3 - "$target" "$LAYOUT" "$BOOTSTRAP_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" << 'PY_MANIFEST'
+    python3 - "$target" "$LAYOUT" "$SDLC_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" << 'PY_MANIFEST'
 import datetime as dt
 import hashlib
 import json
@@ -1214,7 +1214,7 @@ run_safe_update() {
     local staging="$1"
     local target="$2"
     write_corpus_module
-    SDLC_CORPUS_DIR="${BOOTSTRAP_TMP_DIR}" SDLC_LAYOUT_FROM="${LAYOUT_FROM:-$LAYOUT}" python3 - "$staging" "$target" "$LAYOUT" "$BOOTSTRAP_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" "$DRY_RUN" "$INTERACTIVE" "$FORCE" << 'PY_UPDATE'
+    SDLC_CORPUS_DIR="${BOOTSTRAP_TMP_DIR}" SDLC_LAYOUT_FROM="${LAYOUT_FROM:-$LAYOUT}" python3 - "$staging" "$target" "$LAYOUT" "$SDLC_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" "$DRY_RUN" "$INTERACTIVE" "$FORCE" << 'PY_UPDATE'
 from __future__ import annotations
 
 import ast

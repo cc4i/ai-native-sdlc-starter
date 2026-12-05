@@ -35,7 +35,7 @@ def find_retired_label_hits(lines: list[str], rel: str) -> list[str]:
     for lineno, line in enumerate(lines, 1):
         for match in RETIRED_LABEL_RE.finditer(line):
             token = match.group(0)
-            if rel == "src/cli.py" and token == "strict-semantic-consider":
+            if rel == "src/ai_sdlc/cli.py" and token == "strict-semantic-consider":
                 continue
             hits.append(f"{rel}:{lineno}: {token!r}: {line.strip()[:120]}")
     return hits
@@ -85,7 +85,7 @@ class TestSeverityTaxonomy(unittest.TestCase):
 
         allowed = find_retired_label_hits(
             ['parser.add_argument("--strict-semantic-consider", help=argparse.SUPPRESS)'],
-            "src/cli.py",
+            "src/ai_sdlc/cli.py",
         )
         self.assertEqual(allowed, [])
 

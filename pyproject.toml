@@ -1,3 +1,7 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
 [project]
 name = "ai-native-sdlc"
 version = "1.1.0"
@@ -13,7 +17,10 @@ dependencies = [
 ]
 
 [project.scripts]
-ai-sdlc = "src.cli:main"
+ai-sdlc = "ai_sdlc.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_sdlc"]
 
 [dependency-groups]
 dev = [
@@ -40,7 +47,7 @@ python_functions = ["test_*"]
 
 [tool.mypy]
 python_version = "3.14"
-mypy_path = "."
+mypy_path = ["src", "."]
 explicit_package_bases = true
 warn_unused_configs = true
 exclude = [

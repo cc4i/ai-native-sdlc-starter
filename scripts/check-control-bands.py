@@ -19,9 +19,13 @@ def _resolve_repo_root(script_file: str | Path) -> Path:
 
 
 root_dir = _resolve_repo_root(__file__)
-sys.path.insert(0, str(root_dir))
+src_dir = root_dir / "src"
+if src_dir.is_dir() and str(src_dir) not in sys.path:
+    sys.path.insert(0, str(src_dir))
+if str(root_dir) not in sys.path:
+    sys.path.insert(0, str(root_dir))
 
-from src.tools.band_detector import BandDetector
+from ai_sdlc.tools.band_detector import BandDetector
 
 
 def main():

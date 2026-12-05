@@ -3,12 +3,13 @@ Unit tests for Code Review Agent Inspection Tools.
 """
 
 import pathlib
+import tempfile
 import unittest
 
-from src.models.review import Severity
-from src.tools.ast_checker import AstSecurityCheckerTool
-from src.tools.secret_scanner import SecretScannerTool
-from src.tools.spec_matcher import SpecComplianceTool
+from ai_sdlc.models.review import Severity
+from ai_sdlc.tools.ast_checker import AstSecurityCheckerTool
+from ai_sdlc.tools.secret_scanner import SecretScannerTool
+from ai_sdlc.tools.spec_matcher import SpecComplianceTool, discover_branch_spec
 
 
 class TestSecretScannerTool(unittest.TestCase):
@@ -101,6 +102,172 @@ class TestSecretScannerTool(unittest.TestCase):
             for raw in (openai_val, aws_val, pem_tail, pw_val):
                 self.assertNotIn(raw, finding.message)
 
+    def test_scan_respects_added_lines_filter(self):
+        aws_val = "AKIA" + "IOSFODNN7EXAMPLE"
+        openai_val = "sk-proj-" + "1234567890abcdef1234567890abcdef1234"
+        code = "\n".join(
+            [
+                f'OLD_AWS = "{aws_val}"',
+                "safe_var = 1",
+                f'NEW_OPENAI = "{openai_val}"',
+            ]
+        )
+        findings = self.scanner.scan(code, "app.py", added_lines={3})
+        self.assertEqual([f.line_number for f in findings], [3])
+        self.assertEqual(findings[0].rule_id, "SEC-001")
+        self.assertEqual(self.scanner.scan(code, "app.py", added_lines=set()), [])
+
+    def test_detect_sec_005_to_009_and_enforce_exact_prefix_case(self):
+        anthropic_val = "sk-ant-api03-" + "AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+        gcp_val = "AIza" + "SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q"
+        ghp_val = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        gh_pat_val = "github_pat_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3"
+        slack_val = "xoxb-" + "1234567890-1234567890-AbCdEfGhIjKl"
+        stripe_val = "sk_live_" + "51AbCdEfGhIjKlMnOpQrStUvWx"
+
+        code = "\n".join(
+            [
+                f'ANTHROPIC_CFG = "{anthropic_val}"',
+                f'GCP_CFG = "{gcp_val}"',
+                f'GH_CFG = "{ghp_val}"',
+                f'GH_PAT_CFG = "{gh_pat_val}"',
+                f'SLACK_CFG = "{slack_val}"',
+                f'STRIPE_CFG = "{stripe_val}"',
+            ]
+        )
+        findings = self.scanner.scan(code, ".github/workflows/deploy.yml")
+        rule_ids = {f.rule_id for f in findings}
+        for expected in ("SEC-005", "SEC-006", "SEC-007", "SEC-008", "SEC-009"):
+            self.assertIn(expected, rule_ids)
+        for finding in findings:
+            self.assertEqual(finding.severity, Severity.BLOCKER)
+            self.assertIn("[REDACTED]", finding.message)
+            for raw in (anthropic_val, gcp_val, ghp_val, gh_pat_val, slack_val, stripe_val):
+                self.assertNotIn(raw, finding.message)
+
+        lower_gcp = "aiza" + "SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q"
+        upper_ghp = "GHP_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        upper_slack = "XOXB-" + "1234567890-1234567890-AbCdEfGhIjKl"
+        upper_stripe = "SK_LIVE_" + "51AbCdEfGhIjKlMnOpQrStUvWx"
+        upper_anthropic = "SK-ANT-API03-" + "AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+
+        neg_code = "\n".join(
+            [
+                f'val_gcp = "{lower_gcp}"',
+                f'val_ghp = "{upper_ghp}"',
+                f'val_slack = "{upper_slack}"',
+                f'val_stripe = "{upper_stripe}"',
+            ]
+        )
+        self.assertEqual(self.scanner.scan(neg_code, "safe.py"), [])
+
+        ant_neg = self.scanner.scan(f'val_ant = "{upper_anthropic}"', "safe.py")
+        self.assertFalse(any(f.rule_id == "SEC-005" for f in ant_neg))
+
+    def test_sec_010_dsn_and_placeholder_exemptions_and_password_only_masking(self):
+        real_pw = "Sup3rS3cr3tPw9"
+        dsn_line = 'DATABASE_URL = "postgres://appuser:' + real_pw + '@db.internal:5432/prod"'
+        findings = self.scanner.scan(dsn_line, "config.py")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].rule_id, "SEC-010")
+        self.assertEqual(findings[0].severity, Severity.BLOCKER)
+        self.assertIn("postgres://appuser:[REDACTED]@db.internal:5432/prod", findings[0].message)
+        self.assertNotIn(real_pw, findings[0].message)
+
+        placeholders = [
+            "<password>",
+            "${DB_PASS}",
+            "{{password}}",
+            "password",
+            "SECRETPASS",
+            "changeme",
+            "Placeholder",
+            "example",
+            "dummy",
+            "test",
+            "sample",
+            "xxx",
+            "***",
+        ]
+        safe_dsns = "\n".join(
+            f'DSN_{i} = "' + "postgresql://user:" + ph + '@localhost:5432/db"'
+            for i, ph in enumerate(placeholders)
+        )
+        self.assertEqual(self.scanner.scan(safe_dsns, "README.md"), [])
+
+    def test_sec_011_high_entropy_gated_context_masking_and_exemptions(self):
+        high_tok = "x9Km#2pL$" + "7vQ@4zR!8wT5" + "yB3cF6hJ1dG0sA&"
+        code = "\n".join(
+            [
+                f'api_secret = "{high_tok}"',
+                f'signing_key: "{high_tok}"',
+                f'description = "{high_tok}"',
+                'api_secret' + ' = "short_123"',
+                'api_secret' + ' = "aaaaaaaaaaaaaaaaaaaaaaaaaaaa"',
+                f'suppressed_secret = "{high_tok}"  # nosec',
+                f'quoted_secret = "{high_tok}  # nosec"',
+            ]
+        )
+        findings = self.scanner.scan(code, "service.py")
+        sec11 = [f for f in findings if f.rule_id == "SEC-011"]
+        self.assertEqual([f.line_number for f in sec11], [1, 2, 7])
+        for f in sec11:
+            self.assertEqual(f.severity, Severity.IMPORTANT)
+            self.assertIn("[REDACTED_SECRET]", f.message)
+            self.assertNotIn(high_tok, f.message)
+            if f.suggestion:
+                self.assertNotIn(high_tok, f.suggestion)
+
+        exempt_paths = [
+            "uv.lock",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "Cargo.lock",
+            "poetry.lock",
+            "bootstrap.sh",
+            "scripts/bootstrap/corpus.json",
+            "scripts/bootstrap/embeds.json",
+            "evals/manifest.json",
+            "static/app.min.js",
+            "static/app.min.css",
+            "assets/logo.svg",
+            "assets/hero.png",
+            "assets/photo.jpg",
+            "assets/font.woff2",
+        ]
+        for path in exempt_paths:
+            with self.subTest(path=path):
+                res = self.scanner.scan(f'api_secret = "{high_tok}"', path)
+                self.assertFalse(any(f.rule_id == "SEC-011" for f in res))
+
+        sha_hex = "a3f5c8e1d9b20476" * 4
+        uuid_val = "550e8400-e29b-41d4-a716-446655440000"
+        sri_val = "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+        url_val = "https://auth.example.com/oauth2/v1/token?client=abc123xyz987"
+        path_val = "configs/prod/auth/token_signing_key.json"
+        excluded_lines = "\n".join(
+            [
+                f'token = "{sha_hex}"',
+                f'token = "{uuid_val}"',
+                f'signing_key = "{sri_val}"',
+                f'auth_key = "{url_val}"',
+                f'private_key = "{path_val}"',
+                'api_secret' + ' = "${MY_PROD_API_SECRET_KEY_VALUE}"',
+                'api_secret' + ' = "{{PROD_SECRET_TOKEN_HERE}}"',
+                'api_secret' + ' = "<INSERT_PROD_SECRET_TOKEN>"',
+                'api_secret' + ' = "$MY_PROD_API_SECRET_VAR"',
+                'api_secret' + ' = "EXAMPLE_k9mP2vL8nQ4zR7wT5yB3"',
+                'api_secret' + ' = "DUMMY_x9Km2pL7vQ4zR8wT5y"',
+                'api_secret' + ' = "SAMPLE_x9Km2pL7vQ4zR8wT5y"',
+                'api_secret' + ' = "TEST_ONLY_x9Km2pL7vQ4zR8"',
+                'api_secret' + ' = "changeme_x9Km2pL7vQ4zR8wT"',
+                'api_secret' + ' = "placeholder_x9Km2pL7vQ4z"',
+            ]
+        )
+        excluded_findings = self.scanner.scan(excluded_lines, "config.py")
+        self.assertFalse(any(f.rule_id == "SEC-011" for f in excluded_findings))
+
 
 class TestAstSecurityCheckerTool(unittest.TestCase):
     def setUp(self):
@@ -190,6 +357,148 @@ def add(a: int, b: int) -> int:
         self.assertEqual(findings[0].severity, Severity.BLOCKER)
         self.assertIn("Syntax Error", findings[0].title)
 
+    def test_ast_005_os_system_and_aliases(self):
+        code = "\n".join(
+            [
+                "import os",
+                "import os as os_mod",
+                "from os import system",
+                "from os import system as sys_run",
+                'os.system("id")',
+                'os_mod.system("whoami")',
+                'system("uname")',
+                'sys_run("ls")',
+            ]
+        )
+        findings = self.checker.scan(code, "runner.py")
+        ast005 = [f for f in findings if f.rule_id == "AST-005"]
+        self.assertEqual([f.line_number for f in ast005], [5, 6, 7, 8])
+        self.assertTrue(all(f.severity == Severity.BLOCKER for f in ast005))
+
+    def test_ast_006_pickle_load_and_loads(self):
+        code = "\n".join(
+            [
+                "import pickle",
+                "import _pickle as cp",
+                "from pickle import loads as p_loads",
+                "pickle.load(fh)",
+                "pickle.loads(data)",
+                "cp.loads(data)",
+                "p_loads(data)",
+            ]
+        )
+        findings = self.checker.scan(code, "loader.py")
+        ast006 = [f for f in findings if f.rule_id == "AST-006"]
+        self.assertEqual([f.line_number for f in ast006], [4, 5, 6, 7])
+        self.assertTrue(all(f.severity == Severity.BLOCKER for f in ast006))
+
+    def test_ast_007_unsafe_yaml_vs_safe_load(self):
+        unsafe = "\n".join(
+            [
+                "import yaml",
+                "from yaml import load",
+                "yaml.load(raw)",
+                "yaml.load_all(raw)",
+                "yaml.load(raw, Loader=yaml.FullLoader)",
+                "load(raw)",
+            ]
+        )
+        findings = self.checker.scan(unsafe, "cfg.py")
+        ast007 = [f for f in findings if f.rule_id == "AST-007"]
+        self.assertEqual([f.line_number for f in ast007], [3, 4, 5, 6])
+        self.assertTrue(all(f.severity == Severity.BLOCKER for f in ast007))
+
+        safe = "\n".join(
+            [
+                "import json",
+                "import yaml",
+                "from yaml import SafeLoader, load",
+                "yaml.safe_load(raw)",
+                "yaml.safe_load_all(raw)",
+                "yaml.load(raw, Loader=yaml.SafeLoader)",
+                "yaml.load(raw, Loader=yaml.CSafeLoader)",
+                "load(raw, Loader=SafeLoader)",
+                "json.load(fh)",
+            ]
+        )
+        self.assertEqual(self.checker.scan(safe, "safe_cfg.py"), [])
+
+    def test_ast_008_tls_verify_false(self):
+        code = "\n".join(
+            [
+                "import requests",
+                "requests.get('https://a.test', verify=False)",
+                "requests.get('https://a.test', verify=True)",
+                "requests.get('https://a.test')",
+                "requests.post(",
+                "    'https://b.test',",
+                "    verify=False,",
+                ")",
+            ]
+        )
+        findings = self.checker.scan(code, "http_client.py")
+        ast008 = [f for f in findings if f.rule_id == "AST-008"]
+        self.assertEqual([f.line_number for f in ast008], [2, 5])
+        self.assertTrue(all(f.severity == Severity.BLOCKER for f in ast008))
+
+    def test_ast_added_lines_multiline_intersection_and_syntax_error(self):
+        code = "\n".join(
+            [
+                "import requests",
+                "x = 1",
+                "requests.post(",
+                "    'https://b.test',",
+                "    verify=False,",
+                ")",
+                "y = 2",
+            ]
+        )
+        hit = self.checker.scan(code, "client.py", added_lines={5})
+        self.assertEqual(len(hit), 1)
+        self.assertEqual(hit[0].rule_id, "AST-008")
+        self.assertEqual(hit[0].line_number, 5)
+
+        self.assertEqual(self.checker.scan(code, "client.py", added_lines={2, 7}), [])
+        self.assertEqual(self.checker.scan(code, "client.py", added_lines=set()), [])
+
+        broken = "x = 1\ndef bad(:\n    pass\n"
+        self.assertEqual(self.checker.scan(broken, "broken.py", added_lines={1}), [])
+        syn_hit = self.checker.scan(broken, "broken.py", added_lines={2})
+        self.assertEqual(len(syn_hit), 1)
+        self.assertEqual(syn_hit[0].rule_id, "AST-000")
+
+    def test_ast_multiline_quote_aware_nosec_suppression(self):
+        suppressed = "\n".join(
+            [
+                "import requests",
+                "eval(",
+                "    expr,  # nosec",
+                ")",
+                "requests.post(",
+                "    'https://b.test',",
+                "    verify=False,  # nosec",
+                ")",
+                "requests.get(",
+                "    'https://c.test',",
+                "    verify=False,",
+                ")  # nosec",
+            ]
+        )
+        self.assertEqual(self.checker.scan(suppressed, "sup.py"), [])
+
+        not_suppressed = "\n".join(
+            [
+                'doc = """',
+                "# nosec",
+                '"""',
+                'eval("1 # nosec")',
+            ]
+        )
+        findings = self.checker.scan(not_suppressed, "sneaky.py")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].rule_id, "AST-001")
+        self.assertEqual(findings[0].line_number, 4)
+
 
 class TestSpecComplianceTool(unittest.TestCase):
     def setUp(self):
@@ -250,6 +559,144 @@ Then return 404 Not Found
         rule_ids = {f.rule_id for f in findings}
         self.assertIn("SPEC-001", rule_ids)
         self.assertIn("SPEC-002", rule_ids)
+
+    def test_scan_diff_aggregates_multi_file_requirements_once(self):
+        spec_text = """
+## 2. User Stories & Acceptance Criteria
+```gherkin
+Given an authenticated user with Bearer JWT
+When requesting a missing claim
+Then return 404 Not Found
+```
+"""
+        files_content = {
+            "src/auth.py": "def authorize_request(token: str) -> bool:\n    return bool(token)\n",
+            "src/errors.py": "def handle_missing() -> int:\n    return 404\n",
+        }
+        self.assertEqual(self.matcher.scan_diff(files_content, spec_text), [])
+
+        diff_supplied = self.matcher.scan_diff(
+            {"src/auth.py": files_content["src/auth.py"]},
+            spec_text,
+            diff_text="+def handle_missing():\n+    return 404\n",
+        )
+        self.assertEqual(diff_supplied, [])
+
+        missing = self.matcher.scan_diff(
+            {
+                "src/auth.py": files_content["src/auth.py"],
+                "src/other.py": "def noop():\n    return 200\n",
+            },
+            spec_text,
+        )
+        self.assertEqual([f.rule_id for f in missing], ["SPEC-001"])
+
+    def test_discover_branch_spec_precedence_and_exclusions(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            plans_dir = root / "docs" / "plans"
+            specs_dir = root / "docs" / "specs"
+            plans_dir.mkdir(parents=True)
+            specs_dir.mkdir(parents=True)
+
+            alpha_spec = specs_dir / "2026-12-03-alpha-design.md"
+            beta_spec = specs_dir / "2026-12-04-beta-design.md"
+            gamma_spec = specs_dir / "2026-12-05-gamma-design.md"
+            for spec in (alpha_spec, beta_spec, gamma_spec):
+                spec.write_text("---\nkind: spec\nstatus: approved\n---\n", encoding="utf-8")
+
+            (plans_dir / "00-ROADMAP.md").write_text("# Roadmap\n", encoding="utf-8")
+            (plans_dir / "2026-12-01-bugfix-plan.md").write_text(
+                "---\nslug: bugfix\nkind: plan\nstatus: in-progress\nparent: none\n---\n",
+                encoding="utf-8",
+            )
+            (plans_dir / "2026-12-03-alpha-plan.md").write_text(
+                "---\nslug: alpha\nkind: plan\nstatus: approved\n"
+                "parent: docs/specs/2026-12-03-alpha-design.md\n---\n",
+                encoding="utf-8",
+            )
+            (plans_dir / "2026-12-04-beta-plan.md").write_text(
+                "---\nslug: beta\nkind: plan\nstatus: in-progress\n"
+                "parent: docs/specs/2026-12-04-beta-design.md\n---\n",
+                encoding="utf-8",
+            )
+
+            # (i) changed plan takes precedence over changed spec
+            self.assertEqual(
+                discover_branch_spec(
+                    root,
+                    changed_files=[
+                        "docs/plans/2026-12-03-alpha-plan.md",
+                        "docs/specs/2026-12-05-gamma-design.md",
+                    ],
+                ),
+                alpha_spec,
+            )
+
+            # (ii) changed spec wins when changed plans are 00-ROADMAP or parent: none
+            self.assertEqual(
+                discover_branch_spec(
+                    root,
+                    changed_files=[
+                        "docs/plans/00-ROADMAP.md",
+                        "docs/plans/2026-12-01-bugfix-plan.md",
+                        "docs/specs/2026-12-05-gamma-design.md",
+                    ],
+                ),
+                gamma_spec,
+            )
+
+            # (iii) branch slug normalization (feat/, fix/, bugfix/, chore/)
+            for branch in ("feat/alpha", "fix/alpha", "bugfix/alpha", "chore/alpha"):
+                with self.subTest(branch=branch):
+                    self.assertEqual(
+                        discover_branch_spec(root, changed_files=["src/app.py"], branch_name=branch),
+                        alpha_spec,
+                    )
+
+            # (iv) latest dated active plan when branch doesn't match
+            self.assertEqual(
+                discover_branch_spec(
+                    root,
+                    changed_files=["src/app.py"],
+                    branch_name="feat/unrelated",
+                ),
+                beta_spec,
+            )
+
+            # Path traversal rejection in parent: and changed_files
+            (root / "README.md").write_text("# Secret outside specs\n", encoding="utf-8")
+            (plans_dir / "2026-12-06-evil-plan.md").write_text(
+                "---\nslug: evil\nkind: plan\nstatus: in-progress\n"
+                "parent: docs/specs/../../README.md\n---\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                discover_branch_spec(
+                    root,
+                    changed_files=[
+                        "docs/plans/2026-12-06-evil-plan.md",
+                        "docs/specs/../../README.md",
+                    ],
+                    branch_name="feat/evil",
+                ),
+                beta_spec,
+            )
+            # Clear valid active plans and test traversal + empty state strictly
+            (plans_dir / "2026-12-03-alpha-plan.md").unlink()
+            (plans_dir / "2026-12-04-beta-plan.md").unlink()
+            self.assertIsNone(
+                discover_branch_spec(
+                    root,
+                    changed_files=[
+                        "docs/plans/2026-12-06-evil-plan.md",
+                        "docs/specs/../../README.md",
+                    ],
+                    branch_name="feat/evil",
+                )
+            )
+            (plans_dir / "2026-12-06-evil-plan.md").unlink()
+            self.assertIsNone(discover_branch_spec(root, changed_files=["src/app.py"]))
 
 
 if __name__ == "__main__":

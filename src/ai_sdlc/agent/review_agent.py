@@ -4,14 +4,15 @@ ReviewAgent - Autonomous multi-pass code review orchestrator.
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Mapping, Optional, Tuple
 
-from src.agent.gemini_reviewer import GeminiReviewer
-from src.agent.semantic_reviewer import BaseSemanticReviewer, get_semantic_reviewer
-from src.models.review import Finding, ReviewReport, Severity, Verdict
-from src.tools.ast_checker import AstSecurityCheckerTool
-from src.tools.secret_scanner import SecretScannerTool
-from src.tools.spec_matcher import SpecComplianceTool
+from ai_sdlc.agent.gemini_reviewer import GeminiReviewer
+from ai_sdlc.agent.semantic_reviewer import BaseSemanticReviewer, get_semantic_reviewer
+from ai_sdlc.models.review import Finding, ReviewReport, Severity, Verdict
+from ai_sdlc.tools.ast_checker import AstSecurityCheckerTool
+from ai_sdlc.tools.diff_parser import DiffParser
+from ai_sdlc.tools.secret_scanner import SecretScannerTool
+from ai_sdlc.tools.spec_matcher import SpecComplianceTool
 
 
 class ReviewAgent:
@@ -29,10 +30,32 @@ class ReviewAgent:
         self.semantic_reviewer: Optional[BaseSemanticReviewer] = get_semantic_reviewer(
             provider=provider, model=model, api_key=api_key
         )
+        self.gemini_reviewer: GeminiReviewer
         if isinstance(self.semantic_reviewer, GeminiReviewer):
             self.gemini_reviewer = self.semantic_reviewer
         else:
             self.gemini_reviewer = GeminiReviewer(model=model, api_key=api_key)
+
+    @staticmethod
+    def _summarize_findings(
+        findings: List[Finding], scope_suffix: str = ""
+    ) -> Tuple[Verdict, str]:
+        if any(f.severity == Severity.BLOCKER for f in findings):
+            count = sum(1 for f in findings if f.severity == Severity.BLOCKER)
+            return (
+                Verdict.BLOCKED,
+                f"Review BLOCKED: Found {count} blocker issue(s){scope_suffix}.",
+            )
+        if any(f.severity == Severity.IMPORTANT for f in findings):
+            count = sum(1 for f in findings if f.severity == Severity.IMPORTANT)
+            return (
+                Verdict.CHANGES_REQUESTED,
+                f"Changes Requested: Found {count} important issue(s){scope_suffix}.",
+            )
+        return (
+            Verdict.PASS,
+            f"Review PASSED: Zero blockers or security issues detected{scope_suffix}.",
+        )
 
     def review_code(
         self,
@@ -54,17 +77,7 @@ class ReviewAgent:
                 self.spec_matcher.scan(code_content, spec_content=spec_content, file_path=file_path)
             )
 
-        # Compute Overall Verdict
-        if any(f.severity == Severity.BLOCKER for f in findings):
-            verdict = Verdict.BLOCKED
-            summary = f"Review BLOCKED: Found {sum(1 for f in findings if f.severity == Severity.BLOCKER)} blocker issue(s)."
-        elif any(f.severity == Severity.IMPORTANT for f in findings):
-            verdict = Verdict.CHANGES_REQUESTED
-            summary = f"Changes Requested: Found {sum(1 for f in findings if f.severity == Severity.IMPORTANT)} important issue(s)."
-        else:
-            verdict = Verdict.PASS
-            summary = "Review PASSED: Zero blockers or security issues detected."
-
+        verdict, summary = self._summarize_findings(findings)
         return ReviewReport(
             target_name=file_path,
             verdict=verdict,
@@ -80,6 +93,7 @@ class ReviewAgent:
     ) -> ReviewReport:
         """Reviews multiple files and aggregates findings into a single PR review report."""
         all_findings: List[Finding] = []
+        files_content: Dict[str, str] = {}
         valid_files_count = 0
 
         for f in file_paths:
@@ -88,26 +102,24 @@ class ReviewAgent:
                 valid_files_count += 1
                 try:
                     content = path.read_text(encoding="utf-8")
+                    files_content[f] = content
                     sub_report = self.review_code(
                         code_content=content,
                         file_path=f,
-                        spec_content=spec_content,
+                        spec_content="",
                     )
                     all_findings.extend(sub_report.findings)
                 except (OSError, UnicodeDecodeError):
                     continue
 
-        # Compute Overall Verdict
-        if any(f.severity == Severity.BLOCKER for f in all_findings):
-            verdict = Verdict.BLOCKED
-            summary = f"Review BLOCKED: Found {sum(1 for f in all_findings if f.severity == Severity.BLOCKER)} blocker issue(s) across {valid_files_count} file(s)."
-        elif any(f.severity == Severity.IMPORTANT for f in all_findings):
-            verdict = Verdict.CHANGES_REQUESTED
-            summary = f"Changes Requested: Found {sum(1 for f in all_findings if f.severity == Severity.IMPORTANT)} important issue(s) across {valid_files_count} file(s)."
-        else:
-            verdict = Verdict.PASS
-            summary = f"Review PASSED: Zero blockers or security issues detected across {valid_files_count} file(s)."
+        if spec_content and files_content:
+            all_findings.extend(
+                self.spec_matcher.scan_diff(files_content, spec_content=spec_content)
+            )
 
+        verdict, summary = self._summarize_findings(
+            all_findings, f" across {valid_files_count} file(s)"
+        )
         target_desc = (
             f"PR Changes ({valid_files_count} files)"
             if valid_files_count > 1
@@ -117,6 +129,73 @@ class ReviewAgent:
             target_name=target_desc,
             verdict=verdict,
             findings=all_findings,
+            summary=summary,
+        )
+
+    def review_diff(
+        self,
+        diff_parser: DiffParser,
+        files_content: Mapping[str, str],
+        spec_content: Optional[str] = None,
+        target_name: Optional[str] = None,
+    ) -> ReviewReport:
+        """Run hunk-scoped deterministic security/AST scans and diff-wide spec compliance."""
+        findings: List[Finding] = []
+        scannable_files: Dict[str, str] = {}
+
+        for file_path, content in files_content.items():
+            if "\x00" in content:
+                continue
+            matched_path = diff_parser.resolve_diff_path(file_path)
+            if (
+                matched_path is None
+                or matched_path in diff_parser.deleted_files
+                or matched_path in diff_parser.binary_files
+            ):
+                continue
+            added_lines = diff_parser.get_added_lines(matched_path)
+            if not added_lines:
+                continue
+
+            scannable_files[matched_path] = content
+            findings.extend(
+                self.secret_scanner.scan(
+                    content,
+                    file_path=matched_path,
+                    added_lines=added_lines,
+                )
+            )
+            if Path(matched_path).suffix.lower() == ".py":
+                findings.extend(
+                    self.ast_checker.scan(
+                        content,
+                        file_path=matched_path,
+                        added_lines=added_lines,
+                    )
+                )
+
+        if spec_content and scannable_files:
+            findings.extend(
+                self.spec_matcher.scan_diff(
+                    scannable_files,
+                    spec_content=spec_content,
+                    diff_text=diff_parser.diff_text,
+                )
+            )
+
+        scanned_count = len(scannable_files)
+        verdict, summary = self._summarize_findings(
+            findings, f" across {scanned_count} file(s)"
+        )
+        target_desc = target_name or (
+            f"PR Diff ({scanned_count} files)"
+            if scanned_count > 1
+            else (next(iter(scannable_files)) if scanned_count == 1 else "PR Diff")
+        )
+        return ReviewReport(
+            target_name=target_desc,
+            verdict=verdict,
+            findings=findings,
             summary=summary,
         )
 

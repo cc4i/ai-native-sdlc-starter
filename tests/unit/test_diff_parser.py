@@ -1,7 +1,7 @@
 import unittest
 
-from src.models.review import Finding, Severity
-from src.tools.diff_parser import DiffParser
+from ai_sdlc.models.review import Finding, Severity
+from ai_sdlc.tools.diff_parser import DiffParser
 
 SAMPLE_DIFF = """diff --git a/src/example.py b/src/example.py
 index abc1234..def5678 100644
@@ -233,6 +233,100 @@ index 1111111..2222222 100644
         self.assertFalse(parser.is_line_in_diff("utils.py", 2))
         self.assertEqual(parser.resolve_diff_path("a/utils.py"), "a/utils.py")
         self.assertTrue(parser.is_line_in_diff("b/utils.py", 2))
+
+    def test_added_lines_excludes_context_lines_unlike_file_hunks(self):
+        self.assertEqual(
+            self.parser.file_hunks["src/example.py"],
+            {10, 11, 12, 13, 31, 32, 33},
+        )
+        self.assertEqual(self.parser.added_lines["src/example.py"], {11, 12, 32})
+        self.assertEqual(self.parser.get_added_lines("src/example.py"), {11, 12, 32})
+        self.assertEqual(self.parser.get_added_lines("./src/example.py"), {11, 12, 32})
+        self.assertIsNone(self.parser.get_added_lines("src/nonexistent.py"))
+
+    def test_deleted_only_hunk_excluded_from_changed_files(self):
+        diff_text = """diff --git a/src/trim.py b/src/trim.py
+index 1111111..2222222 100644
+--- a/src/trim.py
++++ b/src/trim.py
+@@ -1,3 +1,2 @@
+ keep_before = True
+-dead_code = True
+ keep_after = True
+"""
+        parser = DiffParser(diff_text)
+        self.assertEqual(parser.file_hunks["src/trim.py"], {1, 2})
+        self.assertEqual(parser.added_lines["src/trim.py"], set())
+        self.assertEqual(parser.get_added_lines("src/trim.py"), set())
+        self.assertEqual(parser.changed_files(), [])
+
+    def test_deleted_and_binary_files_tracked_and_excluded_from_changed_files(self):
+        diff_text = """diff --git a/src/added.py b/src/added.py
+index 1111111..2222222 100644
+--- a/src/added.py
++++ b/src/added.py
+@@ -1,1 +1,2 @@
+ a = 1
++b = 2
+diff --git a/src/deleted.py b/src/deleted.py
+deleted file mode 100644
+index 3333333..0000000
+--- a/src/deleted.py
++++ /dev/null
+@@ -1,2 +0,0 @@
+-x = 1
+-y = 2
+diff --git a/assets/logo.png b/assets/logo.png
+new file mode 100644
+index 0000000..4444444
+Binary files /dev/null and b/assets/logo.png differ
+diff --git a/assets/icon.bin b/assets/icon.bin
+index 5555555..6666666 100644
+GIT binary patch
+literal 4
+LcmZQzU|<0R002M$
+
+diff --git a/src/context_only.py b/src/context_only.py
+index 7777777..8888888 100644
+--- a/src/context_only.py
++++ b/src/context_only.py
+@@ -1,2 +1,1 @@
+-old = 1
+ kept = 2
+diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
+index 9999999..aaaaaaa 100644
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -1,1 +1,2 @@
+ name: deploy
++on: push
+"""
+        parser = DiffParser(diff_text)
+        self.assertEqual(parser.deleted_files, {"src/deleted.py"})
+        self.assertEqual(parser.binary_files, {"assets/logo.png", "assets/icon.bin"})
+        self.assertEqual(
+            parser.changed_files(),
+            ["src/added.py", ".github/workflows/deploy.yml"],
+        )
+        self.assertIsNone(parser.get_added_lines("src/deleted.py"))
+        self.assertIsNone(parser.get_added_lines("assets/logo.png"))
+        self.assertIsNone(parser.get_added_lines("assets/icon.bin"))
+
+    def test_parse_resets_state_across_calls(self):
+        diff_with_binary = """diff --git a/assets/img.png b/assets/img.png
+Binary files a/assets/img.png and b/assets/img.png differ
+diff --git a/old.py b/old.py
+deleted file mode 100644
+--- a/old.py
++++ /dev/null
+@@ -1,1 +0,0 @@
+-gone = 1
+"""
+        self.parser.parse(diff_with_binary)
+        self.assertEqual(self.parser.binary_files, {"assets/img.png"})
+        self.assertEqual(self.parser.deleted_files, {"old.py"})
+        self.assertEqual(self.parser.added_lines, {})
+        self.assertEqual(self.parser.changed_files(), [])
 
 
 if __name__ == "__main__":

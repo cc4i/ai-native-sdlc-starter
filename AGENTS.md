@@ -30,7 +30,7 @@ This is the single rulebook for every coding agent in this repository: Google An
 | `make clean` | Remove temporary build, test, lint, and type caches while preserving `.venv`. |
 | `make eval` | AI regression evals with integrity lock. |
 | `make new-intent TITLE="..."` | Scaffold a dated intent from the template. |
-| `make review-pr` | Deterministic secret and AST scan of the branch diff. `python3 -m src.cli review-pr --spec <spec>` adds spec compliance; `--semantic` or `--provider` (with an API key) adds an LLM review. |
+| `make review-pr` | Deterministic secret and AST scan of the branch diff. `ai-sdlc review-pr --spec <spec>` (`python3 -m ai_sdlc.cli`) adds spec compliance; `--semantic` or `--provider` (with an API key) adds an LLM review. |
 | `python3 scripts/agent_surfaces.py check` | Fails when skills, subagents, hooks, adapters, or this matrix drift. |
 
 ---

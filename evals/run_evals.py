@@ -9,11 +9,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Add project root to sys.path
+# Add project src root to sys.path for uninstalled bare python3 runs
 root_dir = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(root_dir))
+src_dir = root_dir / "src"
+if str(src_dir) not in sys.path:
+    sys.path.insert(0, str(src_dir))
 
-from src.agent.review_agent import ReviewAgent
+from ai_sdlc.agent.review_agent import ReviewAgent
 
 
 def load_eval_config(config_path: Path):

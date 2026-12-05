@@ -10,7 +10,7 @@ In early-stage projects, AI coding agents easily discover code by searching file
 
 As repositories grow (this template's `make verify` advises CodeGraph above **25 tracked files or 2,500 lines** under `src/`, `scripts/`, and `tests/`), agents face three failure modes:
 
-1. **Context Blindness & Broken Callers**: An agent modifies a function signature in `src/models/` without knowing that five callers across `src/cli.py`, `src/agent/`, and external consumers depend on the old signature.
+1. **Context Blindness & Broken Callers**: An agent modifies a function signature in `src/ai_sdlc/models/` without knowing that five callers across `src/ai_sdlc/cli.py`, `src/ai_sdlc/agent/`, and external consumers depend on the old signature.
 2. **Token Bloat & Discovery Drag**: The agent spends much of its token budget on repetitive `grep` and `find` calls, re-reading entire files to reconstruct dependency paths from scratch.
 3. **Slow Regression Testing**: Running full test suites on every micro-step degrades developer velocity.
 

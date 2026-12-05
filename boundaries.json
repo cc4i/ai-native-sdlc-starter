@@ -2,18 +2,33 @@
   "rules": [
     {
       "name": "models-pure-layer",
-      "source_roots": ["src/models"],
-      "forbidden_prefixes": ["src.tools", "src.agent", "src.cli"]
+      "source_roots": ["src/ai_sdlc/models"],
+      "forbidden_prefixes": [
+        "ai_sdlc.tools",
+        "ai_sdlc.agent",
+        "ai_sdlc.cli",
+        "src.ai_sdlc.tools",
+        "src.ai_sdlc.agent",
+        "src.ai_sdlc.cli"
+      ]
     },
     {
       "name": "tools-below-agent-and-cli",
-      "source_roots": ["src/tools"],
-      "forbidden_prefixes": ["src.agent", "src.cli"]
+      "source_roots": ["src/ai_sdlc/tools"],
+      "forbidden_prefixes": [
+        "ai_sdlc.agent",
+        "ai_sdlc.cli",
+        "src.ai_sdlc.agent",
+        "src.ai_sdlc.cli"
+      ]
     },
     {
       "name": "agent-below-cli",
-      "source_roots": ["src/agent"],
-      "forbidden_prefixes": ["src.cli"]
+      "source_roots": ["src/ai_sdlc/agent"],
+      "forbidden_prefixes": [
+        "ai_sdlc.cli",
+        "src.ai_sdlc.cli"
+      ]
     }
   ],
   "allowlist": {}

@@ -136,18 +136,42 @@ class TestRepositoryWorkflows(unittest.TestCase):
         job = _load("ci.yml")["jobs"]["ai-review"]
         names = [s.get("name") for s in job["steps"]]
         self.assertEqual(
-            names[-3:],
+            names[-2:],
             [
                 "Execute Autonomous ReviewAgent on PR Diff",
-                "Publish Inline PR Review Comments & Audit Report",
                 "Enforce PR Review Verdict",
             ],
         )
-        review = job["steps"][-3]
+        self.assertNotIn("Publish Inline PR Review Comments & Audit Report", names)
+        for step in job["steps"]:
+            self.assertNotEqual(step.get("uses"), "actions/github-script@v9")
+
+        review = job["steps"][-2]
         self.assertEqual(review["id"], "run_review")
-        self.assertEqual(set(review["env"]), {"GEMINI_API_KEY", "GEMINI_MODEL"})
-        self.assertIn("--use-gemini", review["run"])
-        self.assertEqual(job["steps"][-2]["uses"], "actions/github-script@v9")
+        self.assertEqual(
+            set(review["env"]),
+            {
+                "GEMINI_API_KEY",
+                "ANTHROPIC_API_KEY",
+                "OPENAI_API_KEY",
+                "OLLAMA_HOST",
+                "OLLAMA_MODEL",
+                "GITHUB_TOKEN",
+                "GITHUB_REPOSITORY",
+                "PR_NUMBER",
+            },
+        )
+        run_cmd = review["run"]
+        self.assertIn("ai_sdlc.cli review-pr", run_cmd)
+        self.assertNotIn("--use-gemini", run_cmd)
+        for expected_flag in (
+            '--base "origin/${{ github.event.pull_request.base.ref }}"',
+            "--provider auto",
+            "--spec auto",
+            '--commit-id "${{ github.event.pull_request.head.sha }}"',
+            "--publish",
+        ):
+            self.assertIn(expected_flag, run_cmd)
 
     def test_nightly_evals_runs_continuous_evals(self):
         job = _load("ci.yml")["jobs"]["nightly-evals"]
@@ -158,16 +182,34 @@ class TestRepositoryWorkflows(unittest.TestCase):
         release = _load("release.yml")
         steps = release["jobs"]["release"]["steps"]
         names = [s.get("name") for s in steps]
-        self.assertIn("Generate SHA256SUMS", names)
         self.assertIn("Verify Release Health", names)
+        self.assertIn("Generate SHA256SUMS", names)
+        self.assertIn("Publish GitHub Release", names)
+
+        all_runs = "\n".join(str(s.get("run", "")) for s in steps)
+        self.assertIn("pyproject.toml", all_runs)
+        self.assertIn("src/ai_sdlc/__init__.py", all_runs)
+        self.assertIn("scripts/bootstrap/template.sh", all_runs)
+        self.assertIn("bootstrap.sh", all_runs)
+        self.assertIn("python3 scripts/build_bootstrap.py --check", all_runs)
+        self.assertIn("uv build", all_runs)
+
         self.assertLess(names.index("Verify Release Health"), names.index("Generate SHA256SUMS"))
         self.assertLess(names.index("Generate SHA256SUMS"), names.index("Publish GitHub Release"))
-        gen = steps[names.index("Generate SHA256SUMS")]
-        self.assertIn("sha256sum bootstrap.sh > SHA256SUMS", _run_lines(gen))
+        gen = steps[names.index("Generate SHA256SUMS")]["run"]
+        self.assertIn("dist/SHA256SUMS", gen)
+        self.assertIn("bootstrap.sh", gen)
+        self.assertIn("*.whl", gen)
+        self.assertIn("*.tar.gz", gen)
         publish = steps[names.index("Publish GitHub Release")]["run"]
         self.assertEqual(len(re.findall(r"gh release create ", publish)), 2)
         self.assertEqual(
-            len(re.findall(r'gh release create "\$\{TAG_NAME\}" bootstrap\.sh SHA256SUMS', publish)),
+            len(
+                re.findall(
+                    r'gh release create "\$\{TAG_NAME\}" bootstrap\.sh dist/\*\.whl dist/\*\.tar\.gz dist/SHA256SUMS',
+                    publish,
+                )
+            ),
             2,
         )
         self.assertEqual(release["permissions"], {"contents": "write"})

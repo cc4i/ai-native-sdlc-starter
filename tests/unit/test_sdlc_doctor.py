@@ -12,8 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from src.tools.ast_checker import AstSecurityCheckerTool
-from src.tools.secret_scanner import SecretScannerTool
+from ai_sdlc.tools.ast_checker import AstSecurityCheckerTool
+from ai_sdlc.tools.secret_scanner import SecretScannerTool
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCTOR_SCRIPT = REPO_ROOT / "scripts" / "sdlc_doctor.py"

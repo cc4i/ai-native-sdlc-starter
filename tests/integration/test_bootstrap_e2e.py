@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -453,7 +454,10 @@ class TestBootstrapE2E(unittest.TestCase):
             manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest.get("layout"), "tidy")
             self.assertEqual(manifest.get("tools"), ["antigravity", "claude"])
-            self.assertEqual(manifest.get("bootstrap_version"), "2.0.0")
+            expected_version = tomllib.loads(
+                (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+            )["project"]["version"]
+            self.assertEqual(manifest.get("bootstrap_version"), expected_version)
 
             guard_cfg = json.loads((target / ".sdlc" / "guard.json").read_text(encoding="utf-8"))
             self.assertFalse(guard_cfg.get("enable_live_receipt_gate"))

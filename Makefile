@@ -110,7 +110,7 @@ new-intent:
 	@bash ./scripts/new-intent.sh "$(TITLE)"
 
 review-pr:
-	@python3 -m src.cli review-pr --base origin/main
+	@PYTHONPATH="$${PYTHONPATH:+$${PYTHONPATH}:}src" python3 -m ai_sdlc.cli review-pr --base origin/main
 
 release:
 	@if [ -z "$(VERSION)" ]; then \

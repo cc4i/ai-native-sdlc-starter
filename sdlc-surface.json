@@ -2,7 +2,7 @@
   "map_path": "docs/FEATURE-MAP.md",
   "registry_triggers": [
     {
-      "path": "src/cli.py",
+      "path": "src/ai_sdlc/cli.py",
       "section": "1. CLI Commands & Review Engine"
     },
     {
@@ -20,11 +20,11 @@
   ],
   "surface_dir_triggers": [
     {
-      "path": "src/tools/",
+      "path": "src/ai_sdlc/tools/",
       "section": "1. CLI Commands & Review Engine"
     },
     {
-      "path": "src/agent/",
+      "path": "src/ai_sdlc/agent/",
       "section": "1. CLI Commands & Review Engine"
     },
     {

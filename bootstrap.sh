@@ -32,7 +32,7 @@
 
 set -euo pipefail
 
-BOOTSTRAP_VERSION="2.0.0"
+SDLC_VERSION="1.1.0"
 
 BOLD="\033[1m"
 GREEN="\033[0;32m"
@@ -97,7 +97,7 @@ trap cleanup_staging EXIT
 print_banner() {
     echo -e "${CYAN}${BOLD}"
     echo "================================================================================"
-    echo "  🚀 AI-Native SDLC Project Bootstrapper (Multi-Agent Edition v${BOOTSTRAP_VERSION})"
+    echo "  🚀 AI-Native SDLC Project Bootstrapper (Multi-Agent Edition v${SDLC_VERSION})"
     echo "================================================================================"
     echo -e "${RESET}"
 }
@@ -2511,10 +2511,10 @@ Use this skill when a branch is ready for a pull request. Invoke it as `/pr-revi
 ## 🎯 Process
 1. **Preconditions**: `make verify` and `make eval` pass, and the plan's checkboxes are complete.
 2. **Run the automated review** when the Makefile defines `review-pr` (this starter does; generated projects do not, so skip to step 3):
-   - `make review-pr` runs `python3 -m src.cli review-pr --base origin/main`: secret and credential scanning plus AST security and anti-pattern analysis (`eval`, `exec`, shell injection). It is deterministic and needs no API key.
-   - Add `--spec <spec path>` to check Gherkin acceptance criteria from the spec.
-   - Add `--semantic` or `--provider <gemini|claude|openai|auto>` (with that provider's API key set) for an LLM review.
-   - In the starter repository, CI `ci.yml` (`ai-review` job) runs the review with `--use-gemini` when the `GEMINI_API_KEY` secret is set; generated projects have no CI AI-review job.
+   - `make review-pr` runs `ai-sdlc review-pr --base origin/main` (`python3 -m ai_sdlc.cli review-pr --base origin/main`): hunk-scoped secret and credential scanning (`SEC-001`–`SEC-011`) plus Python AST security and anti-pattern analysis (`AST-000`–`AST-008`: `eval`, `exec`, shell injection, `os.system`, `pickle`, unsafe `yaml.load`, TLS `verify=False`) across changed repository files (excluding `tests/` and `docs/` by default in diff mode). It is deterministic and needs no API key.
+   - Add `--spec auto` (branch spec discovery) or `--spec <spec path>` to run diff-wide Gherkin acceptance compliance.
+   - Add `--semantic` or `--provider <gemini|claude|openai|ollama|auto>` (with provider credentials or `OLLAMA_HOST`/`OLLAMA_MODEL` set) for an LLM review, plus `--fail-on-semantic-error` to fail closed on provider errors.
+   - In the starter repository, CI `ci.yml` (`ai-review` job) runs `ai-sdlc` with `--provider auto --spec auto --commit-id <head-sha> --publish` (using configured provider secrets and dismissing superseded bot reviews); generated projects have no CI AI-review job.
 3. **Diff review**: run the `adversarial-review` skill (diff pass) or the `verifier` subagent for an independent read.
 4. **Report**: verdict (`PASS`, `CHANGES_REQUESTED`, `BLOCKED`) and findings by severity (`Blocker`, `Important`, `Nit`) per `@REVIEW_REL@`. Save formal reports with `docs/templates/review.template.md` under `docs/reviews/`.
 5. **Ship**: on the `feat/` branch, tick the plan's Ship box and, in the same edit, set `status: shipped` with `shipped: <sha>` (the implementation commit), regenerate `docs/INDEX.md`, and commit. Commits on `main` are blocked, so this stamp must land before the merge. Open the PR, then merge only with `gh pr merge --merge`; the guard blocks `--squash`, `--rebase`, `-s`, and `-r` so plan `shipped:` SHAs stay reachable on `main`.
@@ -15700,7 +15700,7 @@ fi
 
 write_manifest_file() {
     local target="$1"
-    python3 - "$target" "$LAYOUT" "$BOOTSTRAP_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" << 'PY_MANIFEST'
+    python3 - "$target" "$LAYOUT" "$SDLC_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" << 'PY_MANIFEST'
 import datetime as dt
 import hashlib
 import json
@@ -15826,7 +15826,7 @@ run_safe_update() {
     local staging="$1"
     local target="$2"
     write_corpus_module
-    SDLC_CORPUS_DIR="${BOOTSTRAP_TMP_DIR}" SDLC_LAYOUT_FROM="${LAYOUT_FROM:-$LAYOUT}" python3 - "$staging" "$target" "$LAYOUT" "$BOOTSTRAP_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" "$DRY_RUN" "$INTERACTIVE" "$FORCE" << 'PY_UPDATE'
+    SDLC_CORPUS_DIR="${BOOTSTRAP_TMP_DIR}" SDLC_LAYOUT_FROM="${LAYOUT_FROM:-$LAYOUT}" python3 - "$staging" "$target" "$LAYOUT" "$SDLC_VERSION" "$PROJECT_NAME" "$STACK" "$WITH_LIVE_GATE" "$WITH_EVAL_INTEGRITY" "$TOOLS_CSV" "$DRY_RUN" "$INTERACTIVE" "$FORCE" << 'PY_UPDATE'
 from __future__ import annotations
 
 import ast
