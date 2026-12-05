@@ -190,8 +190,8 @@ parent: docs/specs/2026-12-04-stack-native-scaffolds-and-dx-design.md
 - [x] **Step 10.3**: Stage explicit Phase 4 paths (`git add -- <paths>`, no `-A`, no `--no-verify`) and commit implementation (`feat(p4): stack-native scaffolds, diff TODO gate, mypy ratchet, sdlc doctor, hygiene`).
 
 ### Track 4 — Execution Group 11 (Corpus Refresh & Final Rebuild)
-- [ ] **Step 11.1**: Run `python3 scripts/build_bootstrap.py refresh-corpus` (harvests the committed 5-stack `bootstrap.sh` heredocs, `check_todos.py`, `sdlc_doctor.py`, and `.editorconfig` into `scripts/bootstrap/corpus.json`), then `python3 scripts/build_bootstrap.py build`, then verify an un-manifested Phase 4 `--update` `corpus.json` hash match (scaffold `--stack=go`, remove `.sdlc/manifest.json`, run `bootstrap.sh --update --dry-run --yes` and confirm unmodified stack `Makefile` / `.editorconfig` resolve against `corpus.json`), then `make verify && make eval && make doctor`.
-- [ ] **Step 11.2**: Commit `scripts/bootstrap/corpus.json` and rebuilt `bootstrap.sh` (`chore(bootstrap): refresh release corpus for stack-native templates` -> `<impl_sha>`), and confirm clean working tree prior to Stage 4 `verifier` final audit.
+- [x] **Step 11.1**: Run `python3 scripts/build_bootstrap.py refresh-corpus` (harvests the committed 5-stack `bootstrap.sh` heredocs, `check_todos.py`, `sdlc_doctor.py`, and `.editorconfig` into `scripts/bootstrap/corpus.json`), then `python3 scripts/build_bootstrap.py build`, then verify an un-manifested Phase 4 `--update` `corpus.json` hash match (scaffold `--stack=go`, remove `.sdlc/manifest.json`, run `bootstrap.sh --update --dry-run --yes` and confirm unmodified stack `Makefile` / `.editorconfig` resolve against `corpus.json`), then `make verify && make eval && make doctor`.
+- [x] **Step 11.2**: Commit `scripts/bootstrap/corpus.json` and rebuilt `bootstrap.sh` (`chore(bootstrap): refresh release corpus for stack-native templates` -> `<impl_sha>`), and confirm clean working tree prior to Stage 4 `verifier` final audit.
 
 ---
 
