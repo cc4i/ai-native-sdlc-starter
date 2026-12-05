@@ -268,6 +268,50 @@ class TestSecretScannerTool(unittest.TestCase):
         excluded_findings = self.scanner.scan(excluded_lines, "config.py")
         self.assertFalse(any(f.rule_id == "SEC-011" for f in excluded_findings))
 
+    def test_sec_002_case_sensitive_boundaries_and_bootstrap_corpus_clean(self):
+        b64_line = (
+            '"nXUC8CnQdxBZsvu45sQ2byZDacT60Jc6hbrRJVdA3kANvAgOIrRtVMnIjRIJoRa9UGZUQAlHRK+VRCwJu1Vg1Np0UdaQhrRuVdIE"'
+        )
+        self.assertEqual(self.scanner.scan(b64_line, "bootstrap.sh"), [])
+
+        corpus_block = "\n".join(
+            [
+                "RELEASE_CORPUS_B64 = (",
+                f"    {b64_line}",
+                '    "eNrsvduSHMmVrvcqIcxYE8BUVsX5AJC9GwTQ3ZjpRkMASM5sog3pEeFRlYOszJrMLKCLBM10pRuZSWZb+04X2ne61K2eZ7+A9Aj6"',
+                ")",
+            ]
+        )
+        self.assertEqual(self.scanner.scan(corpus_block, "bootstrap.sh"), [])
+
+        repo_bootstrap = pathlib.Path(__file__).resolve().parents[2] / "bootstrap.sh"
+        self.assertEqual(
+            self.scanner.scan(repo_bootstrap.read_text(encoding="utf-8"), "bootstrap.sh"),
+            [],
+        )
+
+        lower_aws = "akia" + "iosfodnn7example"
+        embedded_left = "prefixAKIA" + "IOSFODNN7EXAMPLE"
+        embedded_right = "AKIA" + "IOSFODNN7EXAMPLEsuffix"
+        task_prefix = "task-" + "1234567890abcdef123456"
+        neg_lines = "\n".join(
+            [
+                f'k1 = "{lower_aws}"',
+                f'k2 = "{embedded_left}"',
+                f'k3 = "{embedded_right}"',
+                f'k4 = "{task_prefix}"',
+            ]
+        )
+        self.assertEqual(self.scanner.scan(neg_lines, "safe.py"), [])
+
+        real_akia = "AKIA" + "IOSFODNN7EXAMPLE"
+        real_asia = "ASIA" + "IOSFODNN7EXAMPLE"
+        pos_findings = self.scanner.scan(
+            f'A = "{real_akia}"\nB = "{real_asia}"',
+            "leaked.py",
+        )
+        self.assertEqual([f.rule_id for f in pos_findings], ["SEC-002", "SEC-002"])
+
 
 class TestAstSecurityCheckerTool(unittest.TestCase):
     def setUp(self):
@@ -697,6 +741,82 @@ Then return 404 Not Found
             )
             (plans_dir / "2026-12-06-evil-plan.md").unlink()
             self.assertIsNone(discover_branch_spec(root, changed_files=["src/app.py"]))
+
+    def test_discover_branch_spec_stacked_branch_prefers_active_over_shipped(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = pathlib.Path(tmpdir)
+            plans_dir = root / "docs" / "plans"
+            specs_dir = root / "docs" / "specs"
+            plans_dir.mkdir(parents=True)
+            specs_dir.mkdir(parents=True)
+
+            early_spec = specs_dir / "2026-12-03-early-design.md"
+            mid_spec = specs_dir / "2026-12-04-mid-design.md"
+            feat_spec = specs_dir / "2026-12-05-feature-design.md"
+            for spec in (early_spec, mid_spec, feat_spec):
+                spec.write_text("---\nkind: spec\nstatus: approved\n---\n", encoding="utf-8")
+
+            (plans_dir / "2026-12-03-early-plan.md").write_text(
+                "---\nslug: early\nkind: plan\nstatus: shipped\n"
+                "parent: docs/specs/2026-12-03-early-design.md\n---\n",
+                encoding="utf-8",
+            )
+            (plans_dir / "2026-12-04-mid-plan.md").write_text(
+                "---\nslug: mid\nkind: plan\nstatus: approved\n"
+                "parent: docs/specs/2026-12-04-mid-design.md\n---\n",
+                encoding="utf-8",
+            )
+            (plans_dir / "2026-12-05-feature-plan.md").write_text(
+                "---\nslug: feature\nkind: plan\nstatus: in-progress\n"
+                "parent: docs/specs/2026-12-05-feature-design.md\n---\n",
+                encoding="utf-8",
+            )
+
+            changed = [
+                "docs/plans/2026-12-03-early-plan.md",
+                "docs/specs/2026-12-03-early-design.md",
+                "docs/plans/2026-12-04-mid-plan.md",
+                "docs/plans/2026-12-05-feature-plan.md",
+                "docs/specs/2026-12-05-feature-design.md",
+            ]
+            # (1) active + branch-slug match wins over earlier shipped and other active plans
+            self.assertEqual(
+                discover_branch_spec(root, changed_files=changed, branch_name="feat/feature"),
+                feat_spec,
+            )
+            self.assertEqual(
+                discover_branch_spec(root, changed_files=changed, branch_name="feat/mid"),
+                mid_spec,
+            )
+            # (2) active newest-first when branch slug does not match
+            self.assertEqual(
+                discover_branch_spec(root, changed_files=changed, branch_name="feat/other"),
+                feat_spec,
+            )
+
+            # (3) shipped + branch-slug match beats other shipped plans when no active plans changed
+            (plans_dir / "2026-12-05-feature-plan.md").write_text(
+                "---\nslug: feature\nkind: plan\nstatus: shipped\n"
+                "parent: docs/specs/2026-12-05-feature-design.md\n---\n",
+                encoding="utf-8",
+            )
+            shipped_changed = [
+                "docs/plans/2026-12-03-early-plan.md",
+                "docs/plans/2026-12-05-feature-plan.md",
+            ]
+            self.assertEqual(
+                discover_branch_spec(
+                    root, changed_files=shipped_changed, branch_name="feat/feature"
+                ),
+                feat_spec,
+            )
+            # (4) newest shipped wins when no active or branch match
+            self.assertEqual(
+                discover_branch_spec(
+                    root, changed_files=shipped_changed, branch_name="feat/other"
+                ),
+                feat_spec,
+            )
 
 
 if __name__ == "__main__":

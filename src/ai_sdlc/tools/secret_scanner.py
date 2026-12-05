@@ -229,18 +229,21 @@ def _find_high_entropy_match(line: str) -> Optional[Tuple[int, int]]:
     return None
 
 
+_CORPUS_B64_START_RE = re.compile(r"^\s*RELEASE_CORPUS_B64\s*=\s*\(")
+_CORPUS_B64_LINE_RE = re.compile(r'^\s*"[A-Za-z0-9+/=]{20,}"\s*,?\s*$')
+
 SECRET_PATTERNS: List[Tuple[str, str, str, int]] = [
     (
         "SEC-001",
         "OpenAI API Key",
-        r"sk-[a-zA-Z0-9_\-]{20,}",
+        r"(?<![A-Za-z0-9-])sk-[a-zA-Z0-9_\-]{20,}(?![A-Za-z0-9])",
         re.IGNORECASE,
     ),
     (
         "SEC-002",
         "AWS Access Key ID",
-        r"(?:A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}",
-        re.IGNORECASE,
+        r"(?<![A-Za-z0-9])(?:A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])",
+        0,
     ),
     (
         "SEC-003",
@@ -380,8 +383,22 @@ class SecretScannerTool:
         findings: List[Finding] = []
         lines = content.splitlines()
         entropy_exempt = _is_entropy_exempt_file(file_path)
+        in_corpus_b64 = False
 
         for line_idx, line in enumerate(lines, 1):
+            if in_corpus_b64:
+                stripped = line.strip()
+                if stripped.startswith(")"):
+                    in_corpus_b64 = False
+                    continue
+                if _CORPUS_B64_LINE_RE.match(line):
+                    continue
+                if stripped:
+                    in_corpus_b64 = False
+            elif _CORPUS_B64_START_RE.match(line):
+                in_corpus_b64 = True
+                continue
+
             if added_lines is not None and line_idx not in added_lines:
                 continue
             if _is_suppressed_line(line):

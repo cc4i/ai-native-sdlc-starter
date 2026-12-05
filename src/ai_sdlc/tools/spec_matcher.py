@@ -124,6 +124,29 @@ def _plan_parent_spec(
     return _resolve_contained(repo_root, root_resolved, parent, specs_root)
 
 
+def _normalize_branch_slug(branch_name: str) -> str:
+    norm = _BRANCH_PREFIX_RE.sub("", branch_name.strip()).strip().lower()
+    return "" if norm in ("", "main", "master", "head") else norm
+
+
+def _matches_branch_slug(
+    fm: Dict[str, str], artifact_path: Path, norm_branch: str, suffix: str
+) -> bool:
+    if not norm_branch:
+        return False
+    slug = fm.get("slug", "").strip().lower()
+    stem_norm = _DATED_PREFIX_RE.sub("", artifact_path.stem).lower()
+    stem_trimmed = (
+        stem_norm[: -len(suffix)] if suffix and stem_norm.endswith(suffix) else stem_norm
+    )
+    return slug == norm_branch or stem_trimmed == norm_branch or stem_norm == norm_branch
+
+
+def _date_sort_key(path: Path, fm: Dict[str, str]) -> str:
+    date_match = _DATED_PREFIX_RE.match(path.name)
+    return date_match.group(1) if date_match else fm.get("date", "").strip()
+
+
 def discover_branch_spec(
     repo_root: Union[Path, str],
     changed_files: Sequence[str] = (),
@@ -131,8 +154,9 @@ def discover_branch_spec(
 ) -> Optional[Path]:
     """
     Discover the governing spec under docs/specs/ for a branch or PR diff.
-    Precedence: (1) changed plan parent, (2) changed spec, (3) active branch-slug plan parent,
-    (4) latest dated active plan parent. Skips 00-ROADMAP.md, parent: none, and path escapes.
+    Ranks changed plans/specs by: (1) active + branch-slug match, (2) active newest-first,
+    (3) shipped + branch-slug match, (4) other changed plans/specs newest-first; falls back
+    to active disk plans. Skips 00-ROADMAP.md, parent: none, abandoned plans, and .. escapes.
     """
     root_input = Path(repo_root)
     root_resolved = root_input.resolve()
@@ -141,27 +165,50 @@ def discover_branch_spec(
     if not specs_root.is_dir():
         return None
 
-    # 1. Changed plans
+    norm_branch = _normalize_branch_slug(branch_name)
+    changed_candidates: List[Tuple[Tuple[int, str, int, str], Path]] = []
+
     for raw in changed_files:
         norm = _normalize_rel(raw)
         if norm.startswith("docs/plans/") and norm.endswith(".md"):
             plan_path = _resolve_contained(root_input, root_resolved, norm, plans_root)
-            if plan_path is not None:
-                spec_path = _plan_parent_spec(root_input, root_resolved, specs_root, plan_path)
-                if spec_path is not None:
-                    return spec_path
-
-    # 2. Changed specs
-    for raw in changed_files:
-        norm = _normalize_rel(raw)
-        if (
+            if plan_path is None or plan_path.name in _SKIP_PLAN_NAMES:
+                continue
+            spec_path = _plan_parent_spec(root_input, root_resolved, specs_root, plan_path)
+            if spec_path is None:
+                continue
+            fm = _extract_front_matter(plan_path)
+            status = fm.get("status", "").strip().lower()
+            if status == "abandoned":
+                continue
+            is_active = status in _ACTIVE_PLAN_STATUSES
+            is_branch_match = _matches_branch_slug(fm, plan_path, norm_branch, "-plan")
+            if is_active and is_branch_match:
+                tier = 4
+            elif is_active:
+                tier = 3
+            elif status == "shipped" and is_branch_match:
+                tier = 2
+            else:
+                tier = 1
+            date_key = _date_sort_key(plan_path, fm)
+            changed_candidates.append(((tier, date_key, 1, plan_path.name), spec_path))
+        elif (
             norm.startswith("docs/specs/")
             and norm.endswith(".md")
             and Path(norm).name != "README.md"
         ):
             spec_path = _resolve_contained(root_input, root_resolved, norm, specs_root)
-            if spec_path is not None:
-                return spec_path
+            if spec_path is None:
+                continue
+            fm = _extract_front_matter(spec_path)
+            is_branch_match = _matches_branch_slug(fm, spec_path, norm_branch, "-design")
+            tier = 2 if is_branch_match else 1
+            date_key = _date_sort_key(spec_path, fm)
+            changed_candidates.append(((tier, date_key, 0, spec_path.name), spec_path))
+
+    if changed_candidates:
+        return max(changed_candidates, key=lambda item: item[0])[1]
 
     if not plans_root.is_dir():
         return None
@@ -177,8 +224,7 @@ def discover_branch_spec(
         spec_path = _plan_parent_spec(root_input, root_resolved, specs_root, plan_rel)
         if spec_path is None:
             continue
-        date_match = _DATED_PREFIX_RE.match(plan_file.name)
-        date_key = date_match.group(1) if date_match else fm.get("date", "").strip()
+        date_key = _date_sort_key(plan_file, fm)
         active_plans.append(((date_key, plan_file.name), fm, plan_file, spec_path))
 
     if not active_plans:
@@ -186,17 +232,13 @@ def discover_branch_spec(
 
     active_plans.sort(key=lambda item: item[0], reverse=True)
 
-    # 3. Active plan matching normalized branch slug
-    norm_branch = _BRANCH_PREFIX_RE.sub("", branch_name.strip()).strip().lower()
-    if norm_branch and norm_branch not in ("main", "master", "head"):
+    # Active plan matching normalized branch slug
+    if norm_branch:
         for _, fm, plan_file, spec_path in active_plans:
-            slug = fm.get("slug", "").strip().lower()
-            stem_norm = _DATED_PREFIX_RE.sub("", plan_file.stem).lower()
-            stem_no_plan = stem_norm[:-5] if stem_norm.endswith("-plan") else stem_norm
-            if slug == norm_branch or stem_no_plan == norm_branch or stem_norm == norm_branch:
+            if _matches_branch_slug(fm, plan_file, norm_branch, "-plan"):
                 return spec_path
 
-    # 4. Latest dated active plan
+    # Latest dated active plan
     dated = [item for item in active_plans if item[0][0]]
     chosen = dated[0] if dated else active_plans[0]
     return chosen[3]

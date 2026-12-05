@@ -108,7 +108,7 @@ class ClaudeReviewer(BaseSemanticReviewer):
         result = _extract_json_block(raw_text)
         return _parse_findings_report(
             result,
-            default_rule_id="CLAUDE-3.7",
+            default_rule_id="CLAUDE-5",
             model_name=self.model,
         )
 

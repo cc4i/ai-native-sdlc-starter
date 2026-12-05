@@ -98,7 +98,7 @@ class TestSemanticReviewer(unittest.TestCase):
         self.assertEqual(len(report.findings), 7)
         self.assertEqual(report.findings[0].severity, Severity.BLOCKER)
         self.assertEqual(report.findings[1].severity, Severity.IMPORTANT)
-        self.assertEqual(report.findings[0].rule_id, "CLAUDE-3.7")
+        self.assertEqual(report.findings[0].rule_id, "CLAUDE-5")
 
         # Fallback on network error
         mock_urlopen.side_effect = Exception("API Timeout")
