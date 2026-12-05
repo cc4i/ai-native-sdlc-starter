@@ -208,8 +208,8 @@ parent: docs/specs/2026-12-05-installable-review-engine-design.md
 - [x] **Step 9.5 (Implementation Commit)**: Stage all modified/moved/created Phase 5 paths explicitly (`git add -- <paths>`, no `-A`, no `--no-verify`) and commit (`feat(p5): installable ai_sdlc package, SSOT release pipeline, hunk review & CI lifecycle`).
 
 ### Track 5 — Execution Group 10: Corpus Refresh & Post-Commit Rebuild
-- [ ] **Step 10.1**: Run `python3 scripts/build_bootstrap.py refresh-corpus` (harvesting committed `bootstrap.sh` and updated `.agents/skills/pr-review/SKILL.md` into `scripts/bootstrap/corpus.json`), then run `python3 scripts/build_bootstrap.py build` and `python3 scripts/build_bootstrap.py --check`.
-- [ ] **Step 10.2**: Run `make verify && make eval && make doctor && .venv/bin/pytest tests/integration/test_bootstrap_e2e.py -v`, verify clean `SHA256SUMS` compatibility + updated corpus parity, tick all `§5` Proof checkboxes (`- [x]`, keeping `Group 11` `Ship` unticked until Stage 5), stage explicit files (`git add -- scripts/bootstrap/corpus.json bootstrap.sh docs/plans/2026-12-05-installable-review-engine-plan.md`), commit (`chore(bootstrap): refresh release corpus for Phase 5 templates and skills` -> `<impl_sha>`, making this Step 10.2 `HEAD` commit the `<impl_sha>` referenced by Group 11), and confirm clean working tree prior to Stage 4 `verifier` final audit.
+- [x] **Step 10.1**: Run `python3 scripts/build_bootstrap.py refresh-corpus` (harvesting committed `bootstrap.sh` and updated `.agents/skills/pr-review/SKILL.md` into `scripts/bootstrap/corpus.json`), then run `python3 scripts/build_bootstrap.py build` and `python3 scripts/build_bootstrap.py --check`.
+- [x] **Step 10.2**: Run `make verify && make eval && make doctor && .venv/bin/pytest tests/integration/test_bootstrap_e2e.py -v`, verify clean `SHA256SUMS` compatibility + updated corpus parity, tick all `§5` Proof checkboxes (`- [x]`, keeping `Group 11` `Ship` unticked until Stage 5), stage explicit files (`git add -- scripts/bootstrap/corpus.json bootstrap.sh docs/plans/2026-12-05-installable-review-engine-plan.md`), commit (`chore(bootstrap): refresh release corpus for Phase 5 templates and skills` -> `<impl_sha>`, making this Step 10.2 `HEAD` commit the `<impl_sha>` referenced by Group 11), and confirm clean working tree prior to Stage 4 `verifier` final audit.
 
 ---
 
@@ -235,9 +235,9 @@ parent: docs/specs/2026-12-05-installable-review-engine-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Full Verification**: `make verify` (including `check_boundaries.py --check`, `check_feature_map.py`, `ruff`, `mypy_ratchet.py`, `check_todos.py`, full unit & integration test suites) exits `0`.
-- [ ] **Diagnostics & Package Build**: `make doctor`, `uv build`, and isolated venv `ai-sdlc --version` (`ai-sdlc 1.1.0`) exit `0`.
-- [ ] **AI Evals**: `make eval` and `python3 evals/run_evals.py` exit `0` with dataset integrity and grader checks passing.
-- [ ] **Type Ratchet**: `MYPY_RC=0; MYPY_OUT="$(uv run mypy src scripts 2>&1)" || MYPY_RC=$?; [ "$MYPY_RC" -le 1 ] && printf '%s\n' "$MYPY_OUT" | python3 scripts/mypy_ratchet.py --baseline mypy-baseline.json` exits `0` with `<= 8` baseline errors (`7` `src/ai_sdlc/agent/` errors eliminated).
-- [ ] **Release & Bootstrap**: `./scripts/release.sh --dry-run v1.1.0`, `bash -n scripts/release.sh`, `bash -n scripts/bootstrap/template.sh`, `python3 scripts/build_bootstrap.py --check`, `python3 scripts/agent_surfaces.py check`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, and `python3 scripts/generate_docs_index.py --check` all exit `0`.
-- [ ] **Zero Legacy `src.` Callers**: Plain `grep -rnE '(from src\.|import src\.)' src/ai_sdlc/ scripts/check-control-bands.py evals/run_evals.py` returns zero hits (exit `1`).
+- [x] **Full Verification**: `make verify` (including `check_boundaries.py --check`, `check_feature_map.py`, `ruff`, `mypy_ratchet.py`, `check_todos.py`, full unit & integration test suites) exits `0`.
+- [x] **Diagnostics & Package Build**: `make doctor`, `uv build`, and isolated venv `ai-sdlc --version` (`ai-sdlc 1.1.0`) exit `0`.
+- [x] **AI Evals**: `make eval` and `python3 evals/run_evals.py` exit `0` with dataset integrity and grader checks passing.
+- [x] **Type Ratchet**: `MYPY_RC=0; MYPY_OUT="$(uv run mypy src scripts 2>&1)" || MYPY_RC=$?; [ "$MYPY_RC" -le 1 ] && printf '%s\n' "$MYPY_OUT" | python3 scripts/mypy_ratchet.py --baseline mypy-baseline.json` exits `0` with `<= 8` baseline errors (`7` `src/ai_sdlc/agent/` errors eliminated).
+- [x] **Release & Bootstrap**: `./scripts/release.sh --dry-run v1.1.0`, `bash -n scripts/release.sh`, `bash -n scripts/bootstrap/template.sh`, `python3 scripts/build_bootstrap.py --check`, `python3 scripts/agent_surfaces.py check`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, and `python3 scripts/generate_docs_index.py --check` all exit `0`.
+- [x] **Zero Legacy `src.` Callers**: Plain `grep -rnE '(from src\.|import src\.)' src/ai_sdlc/ scripts/check-control-bands.py evals/run_evals.py` returns zero hits (exit `1`).
