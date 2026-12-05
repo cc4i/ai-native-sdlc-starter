@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -125,6 +127,102 @@ class TestVerifyHarness(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertEqual(executed, [])
             self.assertTrue(verify_sh_ran)
+
+    def test_verify_step4_fails_on_untracked_todo_and_passes_with_allow_marker(self):
+        check_todos_src = REPO_ROOT / "scripts" / "check_todos.py"
+        with tempfile.TemporaryDirectory(prefix="verify_todos_") as tmpdir:
+            tmp = Path(tmpdir)
+            script = self._isolated_verify(tmp)
+            shutil.copy2(check_todos_src, tmp / "scripts" / "check_todos.py")
+            (tmp / "src").mkdir()
+            (tmp / "src" / "feature.py").write_text("# TODO: finish implementation\n", encoding="utf-8")
+
+            res_fail = subprocess.run(
+                [BASH, str(script)],
+                cwd=tmp,
+                env=_git_env(),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_fail.returncode, 1, res_fail.stdout + res_fail.stderr)
+            self.assertIn("src/feature.py", res_fail.stdout)
+
+            (tmp / "src" / "feature.py").write_text(
+                "# TODO: finish implementation (sdlc:allow-todo)\n", encoding="utf-8"
+            )
+            res_ok = subprocess.run(
+                [BASH, str(script)],
+                cwd=tmp,
+                env=_git_env(),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+
+    def test_verify_full_mode_mypy_ratchet_rc1_vs_rc2_abort(self):
+        ratchet_src = REPO_ROOT / "scripts" / "mypy_ratchet.py"
+        with tempfile.TemporaryDirectory(prefix="verify_mypy_") as tmpdir:
+            tmp = Path(tmpdir)
+            script = self._isolated_verify(tmp)
+            shutil.copy2(ratchet_src, tmp / "scripts" / "mypy_ratchet.py")
+            (tmp / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+            (tmp / "mypy-baseline.json").write_text(
+                json.dumps({"src/cli.py\targ-type": 1}) + "\n", encoding="utf-8"
+            )
+
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            for tool in ("bash", "git"):
+                resolved = shutil.which(tool)
+                assert resolved
+                (bin_dir / tool).symlink_to(resolved)
+            (bin_dir / "python3").symlink_to(sys.executable)
+
+            stub_mypy = bin_dir / "mypy"
+            stub_mypy.write_text(
+                "#!/usr/bin/env bash\n"
+                'printf "%b" "${STUB_MYPY_OUT:-}"\n'
+                'exit "${STUB_MYPY_RC:-0}"\n',
+                encoding="utf-8",
+            )
+            stub_mypy.chmod(0o755)
+
+            base_env = _git_env()
+            base_env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+
+            # 1. mypy exits 1 with baselined error -> ratchet passes exit 0
+            env1 = dict(base_env)
+            env1["STUB_MYPY_RC"] = "1"
+            env1["STUB_MYPY_OUT"] = "src/cli.py:10: error: Bad arg  [arg-type]\\n"
+            res_ok = subprocess.run(
+                [BASH, str(script)], cwd=tmp, env=env1, capture_output=True, text=True
+            )
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+            self.assertIn("mypy-ratchet: no new errors", res_ok.stdout)
+
+            # 2. mypy exits 1 with regression -> ratchet fails exit 1
+            env_reg = dict(base_env)
+            env_reg["STUB_MYPY_RC"] = "1"
+            env_reg["STUB_MYPY_OUT"] = (
+                "src/cli.py:10: error: Bad arg  [arg-type]\\n"
+                "src/cli.py:20: error: Extra error  [return]\\n"
+            )
+            res_reg = subprocess.run(
+                [BASH, str(script)], cwd=tmp, env=env_reg, capture_output=True, text=True
+            )
+            self.assertEqual(res_reg.returncode, 1, res_reg.stdout + res_reg.stderr)
+            self.assertIn("mypy-ratchet: 1 new error(s)", res_reg.stdout)
+
+            # 3. mypy crashes with exit 2 -> abort immediately with exit 2 (no ratchet run)
+            env2 = dict(base_env)
+            env2["STUB_MYPY_RC"] = "2"
+            env2["STUB_MYPY_OUT"] = "mypy: invalid configuration\\n"
+            res_abort = subprocess.run(
+                [BASH, str(script)], cwd=tmp, env=env2, capture_output=True, text=True
+            )
+            self.assertEqual(res_abort.returncode, 2, res_abort.stdout + res_abort.stderr)
+            self.assertIn("mypy: invalid configuration", res_abort.stdout)
+            self.assertNotIn("mypy-ratchet:", res_abort.stdout)
 
 
 if __name__ == "__main__":

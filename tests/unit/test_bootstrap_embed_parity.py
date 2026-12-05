@@ -59,7 +59,7 @@ def _apply_tokens(text: str, tokens: list[list[str]]) -> str:
 class TestBootstrapEmbedParity(unittest.TestCase):
     def test_parity_set_counts(self) -> None:
         modes = [e["mode"] for e in _parity_set()]
-        self.assertEqual(modes.count("verbatim"), 35)
+        self.assertEqual(modes.count("verbatim"), 38)
         self.assertEqual(modes.count("tokenized"), 13)
 
     def test_every_surface_file_is_embedded_identically(self) -> None:

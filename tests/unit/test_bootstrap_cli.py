@@ -136,6 +136,31 @@ class TestBootstrapAndMakefileCli(unittest.TestCase):
         self.assertIn("Unknown tool", res.stdout + res.stderr)
         self.assertIn("antigravity", res.stdout + res.stderr)
 
+    def test_bootstrap_rejects_unsupported_and_empty_stack_before_mkdir(self):
+        """Passing invalid, empty, or missing-value --stack must exit 1 without creating target dir."""
+        cases = [
+            (["--stack=ruby"], "Unsupported --stack 'ruby'"),
+            (["--stack", "ruby"], "Unsupported --stack 'ruby'"),
+            (["--stack="], "Unsupported --stack ''"),
+            (["--stack"], "Unsupported --stack ''"),
+            (["--stack", "--yes"], "Unsupported --stack ''"),
+        ]
+        for extra, expected_msg in cases:
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmpdir:
+                target = Path(tmpdir) / "should-not-exist"
+                res = subprocess.run(
+                    ["bash", str(self.bootstrap_script), str(target), *extra],
+                    cwd=str(self.root_dir),
+                    capture_output=True,
+                    text=True,
+                    stdin=subprocess.DEVNULL,
+                    timeout=20,
+                )
+                combined = res.stdout + res.stderr
+                self.assertEqual(res.returncode, 1, combined)
+                self.assertIn(expected_msg, combined)
+                self.assertFalse(target.exists(), f"{extra} created target directory before failing")
+
     def test_bootstrap_safety_guard_prevents_starter_repo_overwrite(self):
         """Running bootstrap.sh targeting the starter repo must be blocked by the safety guard."""
         for cmd in (

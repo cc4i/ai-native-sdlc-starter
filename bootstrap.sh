@@ -257,8 +257,9 @@ if [ $# -eq 0 ]; then
     usage 0
 fi
 
-for arg in "$@"; do
-    case $arg in
+while [ $# -gt 0 ]; do
+    arg="$1"
+    case "$arg" in
         -h|--help)
             usage 0
             ;;
@@ -269,6 +270,22 @@ for arg in "$@"; do
         --stack=*)
             STACK="${arg#*=}"
             STACK_EXPLICIT=true
+            ;;
+        --stack)
+            STACK_EXPLICIT=true
+            if [ $# -ge 2 ]; then
+                case "$2" in
+                    -*)
+                        STACK=""
+                        ;;
+                    *)
+                        STACK="$2"
+                        shift
+                        ;;
+                esac
+            else
+                STACK=""
+            fi
             ;;
         --tools=*)
             TOOLS_ARG="${arg#*=}"
@@ -327,7 +344,20 @@ for arg in "$@"; do
             TARGET_DIR="$arg"
             ;;
     esac
+    shift
 done
+
+if [ "$STACK_EXPLICIT" = true ]; then
+    STACK="$(printf '%s' "$STACK" | tr '[:upper:]' '[:lower:]')"
+    case "$STACK" in
+        python|typescript|go|rust|generic)
+            ;;
+        *)
+            echo -e "${RED}❌ Error: Unsupported --stack '${STACK}'. Expected one of: python, typescript, go, rust, generic.${RESET}" >&2
+            exit 1
+            ;;
+    esac
+fi
 
 if { [ "$DRY_RUN" = true ] || [ "$INTERACTIVE" = true ]; } && [ "$UPDATE_MODE" = false ]; then
     echo -e "${RED}❌ Error: --dry-run and --interactive can only be used with --update.${RESET}" >&2
@@ -1146,6 +1176,14 @@ set_layout_paths
 
 if [ -z "$PROJECT_NAME" ]; then
     PROJECT_NAME="$(basename "$TARGET_DIR_FULL")"
+fi
+
+if [ "$STACK_EXPLICIT" = false ] && [ -n "$STACK" ]; then
+    STACK="$(printf '%s' "$STACK" | tr '[:upper:]' '[:lower:]')"
+    case "$STACK" in
+        python|typescript|go|rust|generic) ;;
+        *) STACK="" ;;
+    esac
 fi
 
 if [ "$STACK_EXPLICIT" = true ]; then
@@ -2839,9 +2877,12 @@ This is the single rulebook for every coding agent in this repository: Google An
 
 | Command | Contract |
 | :--- | :--- |
-| `make verify` | Docs chain, index, directive, agent-surface, boundary, and feature-map checks; syntax checks; the test suite; anti-shortcut scan. Must exit 0. |
-| `make test` | Unit and integration tests. |
-| `make lint` / `make format` | Artifact and directive checks; `format` is a placeholder until you configure a formatter. |
+| `make verify` | Docs chain, index, directive, agent-surface, boundary, and feature-map checks; stack lint/syntax; test suite; diff-scoped `TODO`/`FIXME` gate. Must exit 0. |
+| `make verify-fast` | Fast verification loop (`verify.sh --fast`): affected tests (`@SDLC_SCRIPTS_REL@/check_affected_tests.py --run`) and staged diff `TODO`/`FIXME` check. |
+| `make test` | Stack-native unit and integration tests (`pytest`/`unittest`, `pnpm`/`npm`/`vitest`, `go test`, `cargo test`, or `tests/`; skips cleanly when uninitialized). |
+| `make lint` / `make format` | Artifact and directive checks plus stack-native lint/typecheck and formatting (`ruff`/`mypy`, `tsc`/`eslint`/`prettier`, `go vet`/`gofmt`, `cargo clippy`/`fmt`). |
+| `make doctor` | Read-only workspace health diagnostic (`@SDLC_SCRIPTS_REL@/sdlc_doctor.py`; supports `ARGS='--json --strict'`, requires `python3` >= 3.9). |
+| `make clean` | Remove stack build artifacts and caches while preserving virtual environments and `node_modules`. |
 | `make eval` | AI regression evals (plus the eval integrity lock when installed with `--with-eval-integrity`). |
 | `make new-intent TITLE="..."` | Scaffold a dated intent from the template. |
 | `python3 @SDLC_SCRIPTS_REL@/agent_surfaces.py check` | Fails when skills, subagents, hooks, adapters, or this matrix drift. |
@@ -9879,7 +9920,8 @@ def parse(stream: Iterable[str]) -> collections.Counter[str]:
         match = _ERROR.match(raw.rstrip("\n"))
         if match is None:
             continue
-        found[f"{match['file']}\t{match['code']}"] += 1
+        file_path = match["file"].replace("\\", "/")
+        found[f"{file_path}\t{match['code']}"] += 1
     return found
 
 
@@ -9951,13 +9993,14 @@ if __name__ == "__main__":
 SDLC_EMBED_EOF
 cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/check_affected_tests.py"
 #!/usr/bin/env python3
-"""AST-resolved affected test discovery and execution across Python and TypeScript workspaces.
+"""AST-resolved affected test discovery and execution across Python, TS/JS, Go, and Rust.
 
-Parses `git diff -U0` changed line ranges, extracts modified Python AST symbols
-(functions, classes, top-level constants) plus TypeScript reverse-import BFS graphs,
-and runs (or prints via `--dry-run`) only the impacted unit tests.
+Parses `git diff -U0` changed line ranges, extracts modified Python AST symbols,
+builds TypeScript/JavaScript workspace reverse-import BFS graphs, and maps Go
+packages and Rust crates. Runs (or prints via `--dry-run` / `--json`) impacted tests,
+falling back to stdlib `unittest` when `uv`/`pytest` are unavailable.
 
-Pure Python 3.14 stdlib. Exit codes: 0 clean / dry-run / nothing affected, 1 check failed.
+Pure Python 3.9+ stdlib. Exit codes: 0 clean / dry-run / nothing affected, 1 check failed.
 """
 
 from __future__ import annotations
@@ -9965,28 +10008,59 @@ from __future__ import annotations
 import argparse
 import ast
 import collections
+import json
+import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+
+DEFAULT_CODE_PREFIXES = ("src",)
+_TS_TEST_RE = re.compile(r"\.(test|spec)\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$")
+_TS_CODE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
+_TS_RESOLVE_EXTS = (
+    "",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mts",
+    ".cts",
+    ".mjs",
+    ".cjs",
+    "/index.ts",
+    "/index.tsx",
+    "/index.js",
+    "/index.mts",
+    "/index.cts",
+)
+_TS_SKIP_DIRS = frozenset({"node_modules", "dist", "build", ".next", ".turbo", ".git"})
+_TS_SPECIFIER_RE = re.compile(
+    r"""(?:from\s+|import\s*\(\s*|import\s+|vi\.(?:mock|doMock)\s*\(\s*)['"]([^'"]+)['"]"""
+)
+_BROAD_PY_FILES = frozenset({"pyproject.toml", "tests/conftest.py", "conftest.py"})
+_CARGO_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
+_CARGO_NAME_RE = re.compile(r"""^\s*name\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$""")
 
 
 def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
     script_dir = pathlib.Path(script_file).resolve().parent
     if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
         return script_dir.parent.parent
+    if script_dir.name == "scripts":
+        return script_dir.parent
+    for parent in [script_dir, *script_dir.parents]:
+        if (
+            (parent / ".sdlc" / "guard.json").is_file()
+            or (parent / "sdlc-guard.json").is_file()
+            or (parent / ".git").exists()
+        ):
+            return parent
     return script_dir.parent
 
 
 REPO = _resolve_repo_root(__file__)
-
-_TS_TEST_RE = re.compile(r"\.(test|spec)\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$")
-_TS_CODE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts")
-_TS_RESOLVE_EXTS = ("", ".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.tsx", "/index.js")
-_TS_SPECIFIER_RE = re.compile(
-    r"""(?:from\s+|import\s*\(\s*|import\s+|vi\.(?:mock|doMock)\s*\(\s*)['"]([^'"]+)['"]"""
-)
-_BROAD_PY_FILES = frozenset({"pyproject.toml", "tests/conftest.py", "conftest.py"})
 
 
 def _git(repo: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -9998,6 +10072,32 @@ def _git(repo: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def load_code_prefixes(repo_root: pathlib.Path) -> list[str]:
+    """Load and normalize `code_prefixes` from `.sdlc/guard.json` or `sdlc-guard.json`."""
+    for rel in (".sdlc/guard.json", "sdlc-guard.json"):
+        cfg_path = repo_root / rel
+        if not cfg_path.is_file():
+            continue
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        raw = data.get("code_prefixes") if isinstance(data, dict) else None
+        if isinstance(raw, list) and raw:
+            prefixes: list[str] = []
+            seen: set[str] = set()
+            for item in raw:
+                if not isinstance(item, str):
+                    continue
+                norm = item.strip().lstrip("./").rstrip("/")
+                if norm and norm not in seen:
+                    seen.add(norm)
+                    prefixes.append(norm)
+            if prefixes:
+                return prefixes
+    return list(DEFAULT_CODE_PREFIXES)
+
+
 def resolve_base_ref(repo: pathlib.Path) -> str:
     for candidate in ("origin/main", "main", "HEAD~1"):
         if _git(repo, "rev-parse", "--verify", candidate).returncode == 0:
@@ -10005,7 +10105,15 @@ def resolve_base_ref(repo: pathlib.Path) -> str:
     return "HEAD"
 
 
-def collect_changed_files(base: str, repo: pathlib.Path, working_tree: bool) -> list[str]:
+def collect_changed_files(
+    base: str,
+    repo: pathlib.Path,
+    working_tree: bool,
+    staged: bool = False,
+) -> list[str]:
+    if staged:
+        files = set(_git(repo, "diff", "--cached", "--name-only").stdout.splitlines())
+        return sorted(f for f in files if f)
     files = set(_git(repo, "diff", "--name-only", f"{base}...HEAD").stdout.splitlines())
     if working_tree:
         files.update(_git(repo, "diff", "--name-only", "HEAD").stdout.splitlines())
@@ -10035,9 +10143,15 @@ def _parse_diff_lines(diff_text: str, out: dict[str, set[int]]) -> None:
 
 
 def collect_changed_lines(
-    base: str, repo: pathlib.Path, working_tree: bool
+    base: str,
+    repo: pathlib.Path,
+    working_tree: bool,
+    staged: bool = False,
 ) -> dict[str, set[int]]:
     changed: dict[str, set[int]] = {}
+    if staged:
+        _parse_diff_lines(_git(repo, "diff", "-U0", "--cached").stdout, changed)
+        return changed
     _parse_diff_lines(_git(repo, "diff", "-U0", f"{base}...HEAD").stdout, changed)
     if working_tree:
         _parse_diff_lines(_git(repo, "diff", "-U0", "HEAD").stdout, changed)
@@ -10073,27 +10187,58 @@ def extract_python_symbols(path: pathlib.Path, lines: set[int]) -> set[str]:
     return symbols
 
 
+def _is_python_test_path(rel_path: str, tests_dir: str) -> bool:
+    parts = pathlib.PurePosixPath(rel_path).parts
+    if not parts:
+        return False
+    if rel_path.startswith(f"{tests_dir}/"):
+        return True
+    if any(part in {"tests", "test"} for part in parts[:-1]):
+        return True
+    name = parts[-1]
+    return name.startswith("test_") or name.endswith("_test.py")
+
+
 def discover_python_tests(
     repo: pathlib.Path,
     changed: list[str],
     changed_lines: dict[str, set[int]],
     src_dir: str = "src",
     tests_dir: str = "tests",
+    src_dirs: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[list[str], list[str], bool]:
     if any(f in _BROAD_PY_FILES for f in changed):
         return [], [tests_dir], True
 
+    if src_dirs is not None:
+        prefixes = [
+            p.strip().lstrip("./").rstrip("/")
+            for p in src_dirs
+            if p.strip().lstrip("./").rstrip("/")
+        ]
+    elif src_dir != "src":
+        prefixes = [src_dir.strip().lstrip("./").rstrip("/")]
+    else:
+        prefixes = load_code_prefixes(repo)
+
     symbols: set[str] = set()
     for rel, lines in changed_lines.items():
-        if rel.startswith(f"{src_dir}/") and rel.endswith(".py"):
+        if not rel.endswith(".py"):
+            continue
+        if rel.startswith("scripts/bootstrap/templates/"):
+            continue
+        if _is_python_test_path(rel, tests_dir):
+            continue
+        if any(rel == p or rel.startswith(f"{p}/") for p in prefixes):
             symbols.update(extract_python_symbols(repo / rel, lines))
 
     matched: set[str] = set()
     for rel in changed:
+        name = pathlib.PurePosixPath(rel).name
         if (
             rel.startswith(f"{tests_dir}/")
             and rel.endswith(".py")
-            and pathlib.Path(rel).name.startswith("test_")
+            and (name.startswith("test_") or name.endswith("_test.py"))
             and (repo / rel).is_file()
         ):
             matched.add(rel)
@@ -10101,61 +10246,130 @@ def discover_python_tests(
     tests_root = repo / tests_dir
     if tests_root.is_dir() and symbols:
         pattern = re.compile(r"\b(" + "|".join(re.escape(s) for s in sorted(symbols)) + r")\b")
-        for tf in tests_root.rglob("test_*.py"):
-            if pattern.search(tf.read_text(encoding="utf-8", errors="ignore")):
-                matched.add(tf.relative_to(repo).as_posix())
+        for pat in ("test_*.py", "*_test.py"):
+            for tf in tests_root.rglob(pat):
+                if pattern.search(tf.read_text(encoding="utf-8", errors="ignore")):
+                    matched.add(tf.relative_to(repo).as_posix())
 
     return sorted(symbols), sorted(matched), False
+
+
+def _is_ts_test_file(rel: str) -> bool:
+    return bool(_TS_TEST_RE.search(rel)) or "/__tests__/" in f"/{rel}"
 
 
 def _resolve_ts_specifier(
     spec: str, importer: pathlib.Path, ws_dir: pathlib.Path
 ) -> str | None:
-    src_dir = ws_dir / "src"
+    ws_resolved = ws_dir.resolve()
+    candidates: list[pathlib.Path] = []
     if spec.startswith("@/"):
-        raw = src_dir / spec[2:]
+        candidates.append(ws_dir / "src" / spec[2:])
+        candidates.append(ws_dir / spec[2:])
     elif spec.startswith(("./", "../")):
-        raw = importer.parent / spec
+        candidates.append(importer.parent / spec)
     else:
         return None
-    for ext in _TS_RESOLVE_EXTS:
-        cand = pathlib.Path(str(raw) + ext).resolve()
-        if cand.is_file() and cand.is_relative_to(src_dir.resolve()):
-            return cand.relative_to(ws_dir.resolve()).as_posix()
+
+    for raw in candidates:
+        for ext in _TS_RESOLVE_EXTS:
+            cand = pathlib.Path(str(raw) + ext).resolve()
+            if cand.is_file() and cand.is_relative_to(ws_resolved):
+                return cand.relative_to(ws_resolved).as_posix()
+        if raw.suffix in (".js", ".jsx", ".mjs", ".cjs"):
+            alt_exts = (".ts", ".tsx") if raw.suffix in (".js", ".jsx") else (".mts", ".cts")
+            for alt in alt_exts:
+                cand = raw.with_suffix(alt).resolve()
+                if cand.is_file() and cand.is_relative_to(ws_resolved):
+                    return cand.relative_to(ws_resolved).as_posix()
     return None
 
 
-def discover_ts_tests(repo: pathlib.Path, changed: list[str]) -> dict[str, list[str]]:
-    """Find TS workspaces (directories with `package.json` + `src/`) and BFS reverse-imports."""
+def _collect_ts_workspaces(repo: pathlib.Path) -> list[pathlib.Path]:
+    raw_manifests: list[pathlib.Path] = []
+    if (repo / "package.json").is_file():
+        raw_manifests.append(repo / "package.json")
+    for glob_pat in ("*/package.json", "packages/*/package.json", "apps/*/package.json"):
+        raw_manifests.extend(sorted(repo.glob(glob_pat)))
+
+    seen: set[pathlib.Path] = set()
+    workspaces: list[pathlib.Path] = []
+    for pkg in raw_manifests:
+        rel_parts = pkg.relative_to(repo).parts
+        if any(part in _TS_SKIP_DIRS for part in rel_parts):
+            continue
+        ws_dir = pkg.parent.resolve()
+        if ws_dir not in seen:
+            seen.add(ws_dir)
+            workspaces.append(pkg.parent)
+    return workspaces
+
+
+def _iter_ws_code_files(ws: pathlib.Path) -> list[pathlib.Path]:
+    found: list[pathlib.Path] = []
+    for root, dirs, files in os.walk(ws):
+        dirs[:] = sorted(d for d in dirs if d not in _TS_SKIP_DIRS)
+        root_path = pathlib.Path(root)
+        for fname in sorted(files):
+            if fname.endswith(_TS_CODE_EXTS):
+                found.append(root_path / fname)
+    return found
+
+
+def discover_ts_tests(
+    repo: pathlib.Path,
+    changed: list[str],
+    code_prefixes: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, list[str]]:
+    """Find JS/TS workspaces and run reverse-import BFS to affected tests."""
     results: dict[str, list[str]] = {}
-    ts_workspaces: list[pathlib.Path] = []
-    if (repo / "package.json").is_file() and (repo / "src").is_dir():
-        ts_workspaces.append(repo)
-    for pkg in sorted(repo.glob("*/package.json")):
-        if (pkg.parent / "src").is_dir():
-            ts_workspaces.append(pkg.parent)
+    prefixes = load_code_prefixes(repo) if code_prefixes is None else list(code_prefixes)
+    source_prefixes: list[str] = []
+    for p in ("src", "lib", "app", *prefixes):
+        norm = p.strip().lstrip("./").rstrip("/")
+        if norm and norm not in source_prefixes:
+            source_prefixes.append(norm)
+
+    ts_workspaces = _collect_ts_workspaces(repo)
+    ts_workspaces.sort(
+        key=lambda p: (
+            0 if p == repo else len(p.relative_to(repo).parts),
+            p.relative_to(repo).as_posix(),
+        ),
+        reverse=True,
+    )
+    claimed: set[str] = set()
 
     for ws in ts_workspaces:
         ws_rel = ws.relative_to(repo).as_posix()
         prefix = "" if ws_rel == "." else f"{ws_rel}/"
-        ws_changed = [
-            f.removeprefix(prefix)
-            for f in changed
-            if (prefix == "" or f.startswith(prefix))
-            and f.removeprefix(prefix).startswith("src/")
-            and f.endswith(_TS_CODE_EXTS)
-        ]
+        ws_changed: list[str] = []
+        for f in changed:
+            if f in claimed:
+                continue
+            if prefix and not f.startswith(prefix):
+                continue
+            rel_in_ws = f if not prefix else f.removeprefix(prefix)
+            if not rel_in_ws.endswith(_TS_CODE_EXTS):
+                continue
+            if any(part in _TS_SKIP_DIRS for part in pathlib.PurePosixPath(rel_in_ws).parts):
+                continue
+            if _is_ts_test_file(rel_in_ws) or any(
+                rel_in_ws == sp or rel_in_ws.startswith(f"{sp}/")
+                for sp in source_prefixes
+            ):
+                ws_changed.append(rel_in_ws)
+                claimed.add(f)
+
         if not ws_changed:
             continue
 
         dependents: dict[str, set[str]] = {}
-        for f in (ws / "src").rglob("*"):
-            if not f.is_file() or not f.name.endswith(_TS_CODE_EXTS):
-                continue
-            rel = f.relative_to(ws).as_posix()
-            text = f.read_text(encoding="utf-8", errors="ignore")
+        for code_file in _iter_ws_code_files(ws):
+            rel = code_file.relative_to(ws).as_posix()
+            text = code_file.read_text(encoding="utf-8", errors="ignore")
             for m in _TS_SPECIFIER_RE.finditer(text):
-                target = _resolve_ts_specifier(m.group(1), f, ws)
+                target = _resolve_ts_specifier(m.group(1), code_file, ws)
                 if target and target != rel:
                     dependents.setdefault(target, set()).add(rel)
 
@@ -10166,7 +10380,7 @@ def discover_ts_tests(repo: pathlib.Path, changed: list[str]) -> dict[str, list[
         seen = set(ws_changed)
         while queue:
             cur, depth = queue.popleft()
-            if _TS_TEST_RE.search(cur):
+            if _is_ts_test_file(cur):
                 matched.add(cur)
                 continue
             if depth >= 3:
@@ -10178,7 +10392,187 @@ def discover_ts_tests(repo: pathlib.Path, changed: list[str]) -> dict[str, list[
 
         if matched:
             results[ws_rel] = sorted(matched)
-    return results
+    return dict(sorted(results.items()))
+
+
+def discover_go_targets(repo_root: pathlib.Path, changed: list[str]) -> list[str]:
+    """Map changed Go files to package targets with `*_test.go`, or `['./...']`."""
+    if any(pathlib.PurePosixPath(f).name in {"go.mod", "go.sum"} for f in changed):
+        return ["./..."]
+    targets: set[str] = set()
+    for rel in changed:
+        posix = pathlib.PurePosixPath(rel)
+        if not rel.endswith(".go") or "vendor" in posix.parts:
+            continue
+        pkg_rel = posix.parent
+        pkg_dir = repo_root if str(pkg_rel) == "." else repo_root / pkg_rel
+        if pkg_dir.is_dir() and any(pkg_dir.glob("*_test.go")):
+            targets.add("./" if str(pkg_rel) == "." else f"./{pkg_rel.as_posix()}")
+    return sorted(targets)
+
+
+def _parse_cargo_manifest(cargo_path: pathlib.Path) -> tuple[str | None, bool]:
+    """Return `(package_name, has_workspace_section)` parsed strictly by TOML section."""
+    try:
+        text = cargo_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None, False
+    in_package = False
+    has_workspace = False
+    pkg_name: str | None = None
+    for raw in text.splitlines():
+        sec = _CARGO_SECTION_RE.match(raw)
+        if sec:
+            section = sec.group(1).strip()
+            in_package = section == "package"
+            if section == "workspace" or section.startswith("workspace."):
+                has_workspace = True
+            continue
+        if in_package and pkg_name is None:
+            nm = _CARGO_NAME_RE.match(raw)
+            if nm:
+                pkg_name = nm.group(1) or nm.group(2)
+    return pkg_name, has_workspace
+
+
+def discover_rust_targets(repo_root: pathlib.Path, changed: list[str]) -> list[str]:
+    """Map changed Rust files / `Cargo.toml` manifests to crate names or `['--workspace']`."""
+    if any(pathlib.PurePosixPath(f).name == "Cargo.lock" for f in changed):
+        return ["--workspace"]
+
+    repo_resolved = repo_root.resolve()
+    crates: set[str] = set()
+    for rel in changed:
+        posix = pathlib.PurePosixPath(rel)
+        is_manifest = posix.name == "Cargo.toml"
+        if not (rel.endswith(".rs") or is_manifest):
+            continue
+        start_dir = (repo_resolved / posix.parent).resolve()
+        cur = start_dir
+        while True:
+            manifest = cur / "Cargo.toml"
+            if manifest.is_file():
+                pkg_name, has_workspace = _parse_cargo_manifest(manifest)
+                if (is_manifest and cur == start_dir and has_workspace) or (
+                    has_workspace and pkg_name is None
+                ):
+                    return ["--workspace"]
+                if pkg_name:
+                    crates.add(pkg_name)
+                    break
+            if cur == repo_resolved or repo_resolved not in cur.parents:
+                break
+            cur = cur.parent
+    return sorted(crates)
+
+
+def _python_unittest_targets(repo_root: pathlib.Path, py_tests: list[str]) -> list[str]:
+    targets: list[str] = []
+    for rel in py_tests:
+        path = repo_root / rel
+        if path.is_dir():
+            for pat in ("test_*.py", "*_test.py"):
+                for tf in sorted(path.rglob(pat)):
+                    tf_rel = tf.relative_to(repo_root).as_posix()
+                    parts = tf_rel[:-3].split("/")
+                    if all(seg.isidentifier() for seg in parts):
+                        targets.append(".".join(parts))
+                    else:
+                        targets.append(tf_rel)
+        elif rel.endswith(".py"):
+            parts = rel[:-3].split("/")
+            if all(seg.isidentifier() for seg in parts):
+                targets.append(".".join(parts))
+            else:
+                targets.append(rel)
+        else:
+            targets.append(rel)
+    return targets
+
+
+def _select_python_runner(
+    repo_root: pathlib.Path, py_tests: list[str]
+) -> list[str] | None:
+    if shutil.which("uv") and (
+        (repo_root / "pyproject.toml").is_file() or (repo_root / ".venv").is_dir()
+    ):
+        has_venv_pytest = (repo_root / ".venv" / "bin" / "pytest").is_file()
+        if not has_venv_pytest:
+            probe = subprocess.run(
+                ["uv", "run", "--no-sync", "pytest", "--version"],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+            )
+            has_venv_pytest = probe.returncode == 0
+        if has_venv_pytest:
+            return ["uv", "run", "pytest", "-q", *py_tests]
+
+    if shutil.which("pytest"):
+        return ["pytest", "-q", *py_tests]
+
+    unittest_targets = _python_unittest_targets(repo_root, py_tests)
+    if not unittest_targets:
+        return None
+    print(
+        "[fallback] pytest unavailable; using python3 -m unittest",
+        file=sys.stderr,
+    )
+    return [sys.executable, "-m", "unittest", *unittest_targets]
+
+
+def run_affected(
+    repo_root: pathlib.Path,
+    py_tests: list[str],
+    ts_matches: dict[str, list[str]],
+    go_targets: list[str],
+    rust_targets: list[str],
+    quiet_stdout: bool = False,
+) -> int:
+    exit_code = 0
+    sub_stdout = sys.stderr if quiet_stdout else None
+
+    if py_tests:
+        cmd = _select_python_runner(repo_root, py_tests)
+        if cmd is not None:
+            res = subprocess.run(cmd, cwd=repo_root, stdout=sub_stdout)
+            if res.returncode != 0:
+                exit_code = 1
+
+    for ws, tests in sorted(ts_matches.items()):
+        ws_dir = repo_root if ws == "." else repo_root / ws
+        local_vitest = ws_dir / "node_modules" / ".bin" / "vitest"
+        if local_vitest.is_file():
+            ts_cmd = [str(local_vitest), "run", *tests]
+        elif shutil.which("npx"):
+            ts_cmd = ["npx", "vitest", "run", *tests]
+        else:
+            continue
+        res = subprocess.run(ts_cmd, cwd=ws_dir, stdout=sub_stdout)
+        if res.returncode != 0:
+            exit_code = 1
+
+    if go_targets and shutil.which("go"):
+        res = subprocess.run(["go", "test", *go_targets], cwd=repo_root, stdout=sub_stdout)
+        if res.returncode != 0:
+            exit_code = 1
+
+    if rust_targets and shutil.which("cargo"):
+        if "--workspace" in rust_targets:
+            res = subprocess.run(
+                ["cargo", "test", "--workspace"], cwd=repo_root, stdout=sub_stdout
+            )
+            if res.returncode != 0:
+                exit_code = 1
+        else:
+            for crate in rust_targets:
+                res = subprocess.run(
+                    ["cargo", "test", "-p", crate], cwd=repo_root, stdout=sub_stdout
+                )
+                if res.returncode != 0:
+                    exit_code = 1
+
+    return exit_code
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -10186,18 +10580,48 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
     parser.add_argument("--base", default=None, help="Base git ref")
     parser.add_argument("--working-tree", action="store_true", help="Include uncommitted changes")
+    parser.add_argument("--staged", action="store_true", help="Inspect staged diff only")
     parser.add_argument("--dry-run", action="store_true", help="Print plan without executing")
+    parser.add_argument("--run", action="store_true", help="Execute affected tests (default)")
+    parser.add_argument("--json", action="store_true", help="Emit JSON summary to stdout")
     args = parser.parse_args(argv)
 
     repo = pathlib.Path(args.repo).resolve()
     base = args.base or resolve_base_ref(repo)
-    changed = collect_changed_files(base, repo, args.working_tree)
-    changed_lines = collect_changed_lines(base, repo, args.working_tree)
+    changed = collect_changed_files(base, repo, args.working_tree, staged=args.staged)
+    changed_lines = collect_changed_lines(base, repo, args.working_tree, staged=args.staged)
 
-    symbols, py_tests, broad_py = discover_python_tests(repo, changed, changed_lines)
-    ts_matches = discover_ts_tests(repo, changed)
+    code_prefixes = load_code_prefixes(repo)
+    symbols, py_tests, broad_py = discover_python_tests(
+        repo, changed, changed_lines, src_dirs=code_prefixes
+    )
+    ts_matches = discover_ts_tests(repo, changed, code_prefixes=code_prefixes)
+    go_targets = discover_go_targets(repo, changed)
+    rust_targets = discover_rust_targets(repo, changed)
 
-    if not py_tests and not ts_matches:
+    ts_flat = sorted(
+        tests_item
+        for ws, tests in ts_matches.items()
+        for tests_item in ([t if ws == "." else f"{ws}/{t}" for t in tests])
+    )
+    broad = bool(broad_py or "./..." in go_targets or "--workspace" in rust_targets)
+
+    if args.json:
+        payload = {
+            "python": py_tests,
+            "typescript": ts_flat,
+            "go": go_targets,
+            "rust": rust_targets,
+            "broad": broad,
+        }
+        print(json.dumps(payload, indent=2))
+        if args.dry_run or (not py_tests and not ts_matches and not go_targets and not rust_targets):
+            return 0
+        return run_affected(
+            repo, py_tests, ts_matches, go_targets, rust_targets, quiet_stdout=True
+        )
+
+    if not py_tests and not ts_matches and not go_targets and not rust_targets:
         print("check-affected-tests: no affected unit tests discovered")
         return 0
 
@@ -10206,22 +10630,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  python ({'broad' if broad_py else 'targeted'}): {', '.join(py_tests)}")
     for ws, tests in sorted(ts_matches.items()):
         print(f"  ts[{ws}]: {', '.join(tests)}")
+    if go_targets:
+        print(f"  go: {', '.join(go_targets)}")
+    if rust_targets:
+        print(f"  rust: {', '.join(rust_targets)}")
 
     if args.dry_run:
         return 0
 
-    exit_code = 0
-    if py_tests:
-        cmd = ["uv", "run", "pytest", "-q", *py_tests]
-        res = subprocess.run(cmd, cwd=repo)
-        if res.returncode != 0:
-            exit_code = 1
-    for ws, tests in sorted(ts_matches.items()):
-        ws_dir = repo if ws == "." else repo / ws
-        res = subprocess.run(["npx", "vitest", "run", *tests], cwd=ws_dir)
-        if res.returncode != 0:
-            exit_code = 1
-    return exit_code
+    return run_affected(repo, py_tests, ts_matches, go_targets, rust_targets)
 
 
 if __name__ == "__main__":
@@ -10427,6 +10844,1251 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(all_violations)} allowlisted legacy import(s), 0 new violations"
     )
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/check_todos.py"
+#!/usr/bin/env python3
+"""Diff-scoped TODO / FIXME gate across code prefixes (spec §3.3.C).
+
+Scans newly added comment lines in configured `code_prefixes` code files
+against a resolved base ref (or `--staged` / shallow / empty-repo fallbacks).
+Uses Python `tokenize.COMMENT` for `.py`/`.pyi` and quote/backtick-aware
+comment-delimiter scanning for non-Python languages so regexes, strings,
+docstrings, docs, and test fixtures never trigger false positives.
+
+Pure Python 3.9+ stdlib.
+Exit codes: 0 clean, 1 violation(s) found, 2 invalid arguments or unresolved base.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tokenize
+
+DEFAULT_CODE_PREFIXES = ("src", "scripts", "app", "lib")
+ALLOW_MARKER = "sdlc:allow-todo"
+_TODO_RE = re.compile(r"\b(TODO|FIXME)\b")
+_HUNK_RE = re.compile(r"\+(\d+)(?:,(\d+))?")
+_TEST_FILE_RE = re.compile(r"\.(?:test|spec)\.[^.]+$")
+_RUST_CHAR_RE = re.compile(
+    r"^'(?:[^'\\]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.))'"
+)
+
+CODE_SUFFIXES = frozenset(
+    {
+        ".py",
+        ".pyi",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs",
+        ".mts",
+        ".cts",
+        ".go",
+        ".rs",
+        ".sh",
+        ".bash",
+        ".zsh",
+        ".java",
+        ".kt",
+        ".rb",
+        ".c",
+        ".cc",
+        ".cpp",
+        ".h",
+        ".hpp",
+        ".sql",
+    }
+)
+
+_HASH_COMMENT_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".rb"})
+_SHELL_COMMENT_SUFFIXES = frozenset({".sh", ".bash", ".zsh"})
+_BACKTICK_MULTILINE_SUFFIXES = frozenset(
+    {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".go"}
+)
+
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    if script_dir.name == "scripts":
+        return script_dir.parent
+    for parent in [script_dir, *script_dir.parents]:
+        if (
+            (parent / ".sdlc" / "guard.json").is_file()
+            or (parent / "sdlc-guard.json").is_file()
+            or (parent / ".git").exists()
+        ):
+            return parent
+    return script_dir.parent
+
+
+REPO = _resolve_repo_root(__file__)
+
+
+def _git(repo: pathlib.Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-c", "core.quotePath=false", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+
+
+def load_code_prefixes(repo_root: pathlib.Path) -> list[str]:
+    """Load and normalize `code_prefixes` from `.sdlc/guard.json` or `sdlc-guard.json`."""
+    for rel in (".sdlc/guard.json", "sdlc-guard.json"):
+        cfg_path = repo_root / rel
+        if not cfg_path.is_file():
+            continue
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        raw = data.get("code_prefixes") if isinstance(data, dict) else None
+        if isinstance(raw, list) and raw:
+            prefixes: list[str] = []
+            seen: set[str] = set()
+            for item in raw:
+                if not isinstance(item, str):
+                    continue
+                norm = item.strip().lstrip("./").rstrip("/")
+                if norm and norm not in seen:
+                    seen.add(norm)
+                    prefixes.append(norm)
+            if prefixes:
+                return prefixes
+    return list(DEFAULT_CODE_PREFIXES)
+
+
+def is_excluded_test(rel_path: str) -> bool:
+    parts = pathlib.PurePosixPath(rel_path).parts
+    if not parts:
+        return False
+    if any(part in {"tests", "test", "__tests__"} for part in parts[:-1]):
+        return True
+    name = parts[-1]
+    if name.startswith("test_") and name.endswith((".py", ".pyi")):
+        return True
+    if name.endswith("_test.py") or name.endswith("_test.go"):
+        return True
+    if _TEST_FILE_RE.search(name):
+        return True
+    return False
+
+
+def is_eligible_file(rel_path: str, code_prefixes: list[str]) -> bool:
+    posix = pathlib.PurePosixPath(rel_path)
+    if posix.suffix.lower() not in CODE_SUFFIXES:
+        return False
+    if is_excluded_test(rel_path):
+        return False
+    return any(rel_path == p or rel_path.startswith(f"{p}/") for p in code_prefixes)
+
+
+def _parse_diff_added_lines(diff_text: str, out: dict[str, set[int]]) -> None:
+    cur_file: str | None = None
+    for line in diff_text.splitlines():
+        if line.startswith("+++ b/"):
+            cur_file = line[6:]
+        elif line.startswith("+++ /dev/null"):
+            cur_file = None
+        elif line.startswith("@@ ") and cur_file:
+            match = _HUNK_RE.search(line)
+            if match:
+                start = int(match.group(1))
+                count = int(match.group(2)) if match.group(2) is not None else 1
+                if count > 0:
+                    out.setdefault(cur_file, set()).update(range(start, start + count))
+
+
+def _resolve_auto_base(repo: pathlib.Path) -> str | None:
+    candidates: list[str] = []
+    gh_base = os.environ.get("GITHUB_BASE_REF", "").strip()
+    if gh_base:
+        candidates.append(f"origin/{gh_base}")
+    candidates.extend(("origin/main", "main", "origin/master", "master", "HEAD~1"))
+    for cand in candidates:
+        res = _git(repo, "rev-parse", "--verify", "--quiet", f"{cand}^{{commit}}")
+        if res.returncode == 0:
+            return cand
+    return None
+
+
+def _collect_untracked_lines(
+    repo: pathlib.Path, code_prefixes: list[str], out: dict[str, set[int]]
+) -> None:
+    untracked = _git(repo, "ls-files", "--others", "--exclude-standard")
+    if untracked.returncode != 0:
+        return
+    for rel in untracked.stdout.splitlines():
+        if not rel or not is_eligible_file(rel, code_prefixes):
+            continue
+        full = repo / rel
+        if not full.is_file():
+            continue
+        lines = full.read_text(encoding="utf-8", errors="ignore").splitlines()
+        if lines:
+            out.setdefault(rel, set()).update(range(1, len(lines) + 1))
+
+
+def collect_added_lines(
+    repo: pathlib.Path,
+    code_prefixes: list[str],
+    base_arg: str | None,
+    staged: bool,
+) -> tuple[dict[str, set[int]], str | None]:
+    """Return `(file -> set[1-based line numbers], resolved_base_or_None)`."""
+    added: dict[str, set[int]] = {}
+    if staged:
+        diff = _git(repo, "diff", "-U0", "--cached")
+        _parse_diff_added_lines(diff.stdout, added)
+        return added, None
+
+    has_head = _git(repo, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
+    if not has_head:
+        _parse_diff_added_lines(_git(repo, "diff", "-U0", "--cached").stdout, added)
+        _parse_diff_added_lines(_git(repo, "diff", "-U0").stdout, added)
+        _collect_untracked_lines(repo, code_prefixes, added)
+        return added, None
+
+    resolved_base = base_arg
+    if resolved_base is None:
+        resolved_base = _resolve_auto_base(repo)
+
+    if resolved_base is not None:
+        mb = _git(repo, "merge-base", resolved_base, "HEAD")
+        compare_ref = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else resolved_base
+        _parse_diff_added_lines(_git(repo, "diff", "-U0", compare_ref).stdout, added)
+        _collect_untracked_lines(repo, code_prefixes, added)
+        return added, resolved_base
+
+    print(
+        "[info] Base ref unavailable (shallow or single-commit history); "
+        "scanning working-tree and untracked changes only.",
+        file=sys.stderr,
+    )
+    _parse_diff_added_lines(_git(repo, "diff", "-U0", "HEAD").stdout, added)
+    _collect_untracked_lines(repo, code_prefixes, added)
+    return added, None
+
+
+def _scan_python_comments(text: str, added_lines: set[int]) -> list[tuple[int, str]]:
+    """Return `(lineno, comment_text)` for Python comments on `added_lines`."""
+    found: list[tuple[int, str]] = []
+    seen_lines: set[int] = set()
+    last_line = 0
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            last_line = max(last_line, tok.end[0])
+            if tok.type == tokenize.COMMENT and tok.start[0] in added_lines:
+                seen_lines.add(tok.start[0])
+                found.append((tok.start[0], tok.string))
+    except (tokenize.TokenError, IndentationError):
+        lines = text.splitlines()
+        for ln in sorted(added_lines):
+            if ln in seen_lines or ln < last_line or ln < 1 or ln > len(lines):
+                continue
+            raw = lines[ln - 1]
+            idx = raw.find("#")
+            if idx != -1:
+                found.append((ln, raw[idx:]))
+    return found
+
+
+def _scan_hash_line(line: str, is_shell: bool) -> list[str]:
+    snippets: list[str] = []
+    in_quote: str | None = None
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if in_quote is not None:
+            if ch == "\\" and not (is_shell and in_quote == "'"):
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch == "\\":
+            i += 2
+            continue
+        if ch in ("'", '"', "`"):
+            in_quote = ch
+            i += 1
+            continue
+        if ch == "#":
+            if not is_shell or i == 0 or line[i - 1] in " \t;|&({":
+                snippets.append(line[i:])
+                break
+        i += 1
+    return snippets
+
+
+def _scan_sql_comments(text: str, added_lines: set[int]) -> list[tuple[int, str]]:
+    found: list[tuple[int, str]] = []
+    in_block = False
+    for lineno, line in enumerate(text.splitlines(), 1):
+        snippets: list[str] = []
+        in_quote: str | None = None
+        i = 0
+        n = len(line)
+        while i < n:
+            if in_block:
+                end = line.find("*/", i)
+                if end != -1:
+                    snippets.append(line[i : end + 2])
+                    in_block = False
+                    i = end + 2
+                    continue
+                snippets.append(line[i:])
+                break
+            ch = line[i]
+            if in_quote is not None:
+                if ch == in_quote:
+                    if i + 1 < n and line[i + 1] == in_quote:
+                        i += 2
+                        continue
+                    in_quote = None
+                elif ch == "\\":
+                    i += 2
+                    continue
+                i += 1
+                continue
+            if ch in ("'", '"'):
+                in_quote = ch
+                i += 1
+                continue
+            if line[i : i + 2] == "--":
+                snippets.append(line[i:])
+                break
+            if line[i : i + 2] == "/*":
+                end = line.find("*/", i + 2)
+                if end != -1:
+                    snippets.append(line[i : end + 2])
+                    i = end + 2
+                    continue
+                snippets.append(line[i:])
+                in_block = True
+                break
+            i += 1
+        if lineno in added_lines:
+            for snip in snippets:
+                found.append((lineno, snip))
+    return found
+
+
+def _scan_cstyle_comments(
+    text: str, suffix: str, added_lines: set[int]
+) -> list[tuple[int, str]]:
+    found: list[tuple[int, str]] = []
+    supports_backtick_ml = suffix in _BACKTICK_MULTILINE_SUFFIXES
+    is_go = suffix == ".go"
+    is_rust = suffix == ".rs"
+    in_block = False
+    in_backtick = False
+
+    for lineno, line in enumerate(text.splitlines(), 1):
+        snippets: list[str] = []
+        in_quote: str | None = None
+        i = 0
+        n = len(line)
+        while i < n:
+            if in_block:
+                end = line.find("*/", i)
+                if end != -1:
+                    snippets.append(line[i : end + 2])
+                    in_block = False
+                    i = end + 2
+                    continue
+                snippets.append(line[i:])
+                break
+            if in_backtick:
+                if not is_go and line[i] == "\\":
+                    i += 2
+                    continue
+                if line[i] == "`":
+                    in_backtick = False
+                i += 1
+                continue
+            ch = line[i]
+            if in_quote is not None:
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == in_quote:
+                    in_quote = None
+                i += 1
+                continue
+            if line[i : i + 2] == "//":
+                snippets.append(line[i:])
+                break
+            if line[i : i + 2] == "/*":
+                end = line.find("*/", i + 2)
+                if end != -1:
+                    snippets.append(line[i : end + 2])
+                    i = end + 2
+                    continue
+                snippets.append(line[i:])
+                in_block = True
+                break
+            if supports_backtick_ml and ch == "`":
+                in_backtick = True
+                i += 1
+                continue
+            if ch == '"':
+                in_quote = '"'
+                i += 1
+                continue
+            if ch == "'":
+                if is_rust:
+                    m = _RUST_CHAR_RE.match(line[i:])
+                    if m:
+                        i += m.end()
+                        continue
+                    i += 1
+                    continue
+                in_quote = "'"
+                i += 1
+                continue
+            i += 1
+
+        if lineno in added_lines:
+            if not snippets and not in_backtick:
+                stripped = line.lstrip()
+                if stripped.startswith("* ") or stripped == "*":
+                    snippets.append(stripped)
+            for snip in snippets:
+                found.append((lineno, snip))
+    return found
+
+
+def scan_file_for_todos(
+    rel_path: str, text: str, added_lines: set[int]
+) -> list[dict[str, object]]:
+    suffix = pathlib.PurePosixPath(rel_path).suffix.lower()
+    if suffix in {".py", ".pyi"}:
+        comment_entries = _scan_python_comments(text, added_lines)
+    elif suffix in _HASH_COMMENT_SUFFIXES:
+        is_shell = suffix in _SHELL_COMMENT_SUFFIXES
+        lines = text.splitlines()
+        comment_entries = []
+        for ln in sorted(added_lines):
+            if 1 <= ln <= len(lines):
+                for snip in _scan_hash_line(lines[ln - 1], is_shell=is_shell):
+                    comment_entries.append((ln, snip))
+    elif suffix == ".sql":
+        comment_entries = _scan_sql_comments(text, added_lines)
+    else:
+        comment_entries = _scan_cstyle_comments(text, suffix, added_lines)
+
+    violations: list[dict[str, object]] = []
+    seen_lines: set[int] = set()
+    all_lines = text.splitlines()
+    for lineno, comment_text in comment_entries:
+        if lineno in seen_lines or ALLOW_MARKER in comment_text:
+            continue
+        match = _TODO_RE.search(comment_text)
+        if match:
+            seen_lines.add(lineno)
+            line_text = (
+                all_lines[lineno - 1].strip()
+                if 1 <= lineno <= len(all_lines)
+                else comment_text.strip()
+            )
+            violations.append(
+                {
+                    "file": rel_path,
+                    "line": lineno,
+                    "keyword": match.group(1),
+                    "text": line_text,
+                }
+            )
+    return violations
+
+
+def _read_target_text(
+    repo: pathlib.Path, rel_path: str, staged: bool
+) -> str | None:
+    full = repo / rel_path
+    if not full.is_file():
+        return None
+    if staged:
+        blob = _git(repo, "show", f":{rel_path}")
+        if blob.returncode == 0:
+            return blob.stdout
+    try:
+        return full.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Diff-scoped TODO / FIXME comment gate."
+    )
+    parser.add_argument("--repo", default=str(REPO), help="Repository root path")
+    parser.add_argument("--base", default=None, help="Explicit base git ref")
+    parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="Scan staged index diff only",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit structured JSON output to stdout",
+    )
+    args = parser.parse_args(argv)
+
+    repo = pathlib.Path(args.repo).resolve()
+    if not repo.is_dir():
+        print(f"check-todos: repository path does not exist: {repo}", file=sys.stderr)
+        return 2
+
+    if _git(repo, "rev-parse", "--git-dir").returncode != 0:
+        print(f"check-todos: not a git repository: {repo}", file=sys.stderr)
+        return 2
+
+    if args.base is not None:
+        verify_base = _git(
+            repo, "rev-parse", "--verify", "--quiet", f"{args.base}^{{commit}}"
+        )
+        if verify_base.returncode != 0:
+            print(
+                f"check-todos: base ref '{args.base}' cannot be resolved",
+                file=sys.stderr,
+            )
+            return 2
+
+    code_prefixes = load_code_prefixes(repo)
+    added_by_file, resolved_base = collect_added_lines(
+        repo, code_prefixes, args.base, args.staged
+    )
+
+    violations: list[dict[str, object]] = []
+    scanned_files = 0
+    for rel_path in sorted(added_by_file):
+        if not is_eligible_file(rel_path, code_prefixes):
+            continue
+        text = _read_target_text(repo, rel_path, args.staged)
+        if text is None:
+            continue
+        scanned_files += 1
+        violations.extend(scan_file_for_todos(rel_path, text, added_by_file[rel_path]))
+
+    if args.json:
+        payload = {
+            "repo_root": str(repo),
+            "ok": len(violations) == 0,
+            "mode": "staged" if args.staged else "diff",
+            "base": resolved_base,
+            "scanned_files": scanned_files,
+            "violations": violations,
+        }
+        print(json.dumps(payload, indent=2))
+        return 1 if violations else 0
+
+    if violations:
+        print(f"check-todos: {len(violations)} unapproved TODO/FIXME comment(s) found:")
+        for item in violations:
+            print(f"  {item['file']}:{item['line']}: {item['text']}")
+        print(
+            f"  Remediation: resolve the stub or add '{ALLOW_MARKER}' inside the comment."
+        )
+        return 1
+
+    print(f"  ✓ Zero unapproved TODO/FIXME stubs ({scanned_files} file(s) scanned).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+SDLC_EMBED_EOF
+cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/sdlc_doctor.py"
+#!/usr/bin/env python3
+"""Read-only workspace health diagnostic for AI-Native SDLC repositories.
+
+Runs 10 deterministic checks across Python version, git hooks, guard config,
+stack toolchain, docs chain, docs index, agent surfaces, architecture
+boundaries, bootstrap parity (starter-only), and optional companion plugins.
+
+Pure Python 3.9+ stdlib; performs zero file writes and zero network calls.
+
+Usage:
+    python3 scripts/sdlc_doctor.py [--repo PATH] [--json] [--strict]
+
+Exit codes:
+    0  Healthy (fail == 0, and warn == 0 when --strict is set)
+    1  One or more failed checks (or warnings when --strict is set)
+    2  Invalid CLI usage or nonexistent --repo directory
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+from typing import Any, Sequence
+
+_TOML_MODULE: Any = None
+try:
+    import tomllib as _tomllib_mod
+
+    _TOML_MODULE = _tomllib_mod
+except ImportError:
+    _TOML_MODULE = None
+
+SUPPORTED_STACKS = ("python", "typescript", "go", "rust", "generic")
+
+KNOWN_GUARD_BOOL_FLAGS = (
+    "require_plan_before_code",
+    "require_design_confirm",
+    "block_self_promotion",
+    "require_approval_stamp",
+    "enable_stop_gate",
+    "enforce_plan_file_boundary",
+    "forbid_em_dash",
+    "forbid_coauthored_by",
+    "enable_feature_map_gate",
+    "enable_affected_tests_gate",
+    "enable_live_receipt_gate",
+    "require_spec_mermaid",
+    "require_spec_alternatives",
+)
+
+COMPANION_DIRS = (
+    ".claude/",
+    ".codex/",
+    ".github/agents/",
+    ".codegraph/",
+    ".agents/",
+)
+
+_TOML_SECTION_RE = re.compile(r"^\s*\[([^\[\]]+)\]\s*(?:#.*)?$")
+_REQUIRES_PYTHON_RE = re.compile(
+    r"""^\s*requires-python\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$"""
+)
+_PEP440_FLOOR_RE = re.compile(r"\s*(?:>=|~=|==)\s*(\d+)\.(\d+)")
+
+
+def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
+    """Resolve repo root relative to this script's location."""
+    script_dir = pathlib.Path(script_file).resolve().parent
+    if script_dir.name == "scripts" and script_dir.parent.name == ".sdlc":
+        return script_dir.parent.parent
+    return script_dir.parent
+
+
+def discover_repo_root(cwd: pathlib.Path, script_file: str | pathlib.Path) -> pathlib.Path:
+    """Walk upward from cwd to locate an SDLC/git repo root, falling back to script root."""
+    resolved = cwd.resolve()
+    ancestors = [resolved, *resolved.parents]
+    for directory in ancestors:
+        if (
+            (directory / ".sdlc").is_dir()
+            or (directory / "sdlc-guard.json").is_file()
+            or (directory / ".git").exists()
+        ):
+            return directory
+    for directory in ancestors:
+        if (directory / "AGENTS.md").is_file() or (directory / "Makefile").is_file():
+            return directory
+    return _resolve_repo_root(script_file)
+
+
+def _make_check(
+    check_id: str,
+    name: str,
+    status: str,
+    detail: str,
+    remediation: str = "",
+) -> dict[str, str]:
+    return {
+        "id": check_id,
+        "name": name,
+        "status": status,
+        "detail": detail,
+        "remediation": remediation,
+    }
+
+
+def _load_manifest(repo: pathlib.Path) -> dict[str, Any]:
+    manifest_path = repo / ".sdlc" / "manifest.json"
+    if not manifest_path.is_file():
+        return {}
+    try:
+        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def detect_layout(repo: pathlib.Path, manifest: dict[str, Any]) -> str:
+    """Return 'tidy' (.sdlc/) or 'legacy' (root scripts/ and sdlc-guard.json)."""
+    manifest_layout = str(manifest.get("layout") or "").strip().lower()
+    if manifest_layout in ("tidy", "legacy"):
+        return manifest_layout
+    if (
+        (repo / ".sdlc" / "guard.json").is_file()
+        or (repo / ".sdlc" / "scripts").is_dir()
+        or (repo / ".sdlc").is_dir()
+    ):
+        return "tidy"
+    if (
+        (repo / "sdlc-guard.json").is_file()
+        or (repo / "scripts").is_dir()
+        or (repo / "REVIEW.md").is_file()
+    ):
+        return "legacy"
+    return "tidy"
+
+
+def detect_stack(repo: pathlib.Path, manifest: dict[str, Any]) -> str:
+    """Resolve stack from .sdlc/manifest.json or repository language manifests."""
+    manifest_stack = str(manifest.get("stack") or "").strip().lower()
+    if manifest_stack in SUPPORTED_STACKS:
+        return manifest_stack
+    if (repo / "package.json").is_file() or (repo / "tsconfig.json").is_file():
+        return "typescript"
+    if (
+        (repo / "requirements.txt").is_file()
+        or (repo / "pyproject.toml").is_file()
+        or (repo / "Pipfile").is_file()
+    ):
+        return "python"
+    if (repo / "go.mod").is_file():
+        return "go"
+    if (repo / "Cargo.toml").is_file():
+        return "rust"
+    return "generic"
+
+
+def _find_script(repo: pathlib.Path, self_dir: pathlib.Path, filename: str) -> pathlib.Path | None:
+    for candidate in (
+        repo / ".sdlc" / "scripts" / filename,
+        repo / "scripts" / filename,
+        self_dir / filename,
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _run_readonly(cmd: Sequence[str], cwd: pathlib.Path) -> tuple[int, str]:
+    """Execute a read-only subprocess without shell invocation or bytecode writes."""
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    proc = subprocess.run(
+        list(cmd),
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    combined = "\n".join(part for part in (proc.stdout.strip(), proc.stderr.strip()) if part)
+    return proc.returncode, combined
+
+
+def _first_line(text: str, fallback: str) -> str:
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped:
+            return stripped
+    return fallback
+
+
+def _extract_requires_python(pyproject_path: pathlib.Path) -> str | None:
+    try:
+        text = pyproject_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if _TOML_MODULE is not None:
+        try:
+            data = _TOML_MODULE.loads(text)
+        except Exception:
+            return None
+        if isinstance(data, dict):
+            project = data.get("project")
+            if isinstance(project, dict):
+                spec = project.get("requires-python")
+                return str(spec).strip() if isinstance(spec, str) and spec.strip() else None
+        return None
+
+    in_project = False
+    for raw in text.splitlines():
+        sec = _TOML_SECTION_RE.match(raw)
+        if sec:
+            in_project = sec.group(1).strip() == "project"
+            continue
+        if in_project:
+            match = _REQUIRES_PYTHON_RE.match(raw)
+            if match:
+                return (match.group(1) or match.group(2) or "").strip() or None
+    return None
+
+
+def _parse_python_floor(spec: str) -> tuple[int, int] | None:
+    for clause in spec.split(","):
+        match = _PEP440_FLOOR_RE.match(clause)
+        if match:
+            return int(match.group(1)), int(match.group(2))
+    return None
+
+
+def _check_python_version(repo: pathlib.Path) -> dict[str, str]:
+    ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    if sys.version_info < (3, 9):
+        return _make_check(
+            "python_version",
+            "Python Version",
+            "fail",
+            f"Python {ver} is below minimum 3.9",
+            "Install Python 3.9 or newer.",
+        )
+    pyproject = repo / "pyproject.toml"
+    if pyproject.is_file():
+        req_spec = _extract_requires_python(pyproject)
+        floor = _parse_python_floor(req_spec) if req_spec else None
+        if floor is not None and (sys.version_info.major, sys.version_info.minor) < floor:
+            return _make_check(
+                "python_version",
+                "Python Version",
+                "warn",
+                f"Active Python {ver} is older than pyproject.toml requires-python ({req_spec})",
+                f"Run with Python >= {floor[0]}.{floor[1]} (for example via uv run or .venv/bin/python).",
+            )
+    return _make_check("python_version", "Python Version", "pass", f"Python {ver} (>= 3.9)")
+
+
+def _check_git_hooks(repo: pathlib.Path) -> dict[str, str]:
+    if shutil.which("git") is None:
+        return _make_check(
+            "git_hooks",
+            "Git Hooks",
+            "warn",
+            "git executable not found on PATH",
+            "Install git and run 'make install-hooks'.",
+        )
+    rc_wt, out_wt = _run_readonly(["git", "rev-parse", "--is-inside-work-tree"], repo)
+    if rc_wt != 0 or out_wt.strip() != "true":
+        return _make_check(
+            "git_hooks",
+            "Git Hooks",
+            "info",
+            "Not inside a git work tree; hook check skipped",
+        )
+    hooks_dir = repo / ".githooks"
+    if not hooks_dir.is_dir():
+        return _make_check(
+            "git_hooks",
+            "Git Hooks",
+            "info",
+            "No .githooks/ directory present",
+        )
+    rc_cfg, hooks_path = _run_readonly(["git", "config", "--get", "core.hooksPath"], repo)
+    configured = hooks_path.strip() if rc_cfg == 0 else ""
+    if configured != ".githooks":
+        return _make_check(
+            "git_hooks",
+            "Git Hooks",
+            "warn",
+            f"git core.hooksPath is '{configured or 'unset'}', expected '.githooks'",
+            "Run 'make install-hooks' (or 'git config core.hooksPath .githooks').",
+        )
+
+    missing = [name for name in ("pre-commit", "pre-push") if not (hooks_dir / name).is_file()]
+    if missing:
+        return _make_check(
+            "git_hooks",
+            "Git Hooks",
+            "warn",
+            f"Missing hook script(s) in .githooks/: {', '.join(missing)}",
+            "Run 'make init' or restore .githooks/pre-commit and .githooks/pre-push.",
+        )
+    non_exec = [
+        name for name in ("pre-commit", "pre-push") if not os.access(hooks_dir / name, os.X_OK)
+    ]
+    if non_exec:
+        return _make_check(
+            "git_hooks",
+            "Git Hooks",
+            "warn",
+            f"Non-executable hook script(s) in .githooks/: {', '.join(non_exec)}",
+            "Run 'chmod +x .githooks/*' or 'make install-hooks'.",
+        )
+    return _make_check(
+        "git_hooks",
+        "Git Hooks",
+        "pass",
+        "core.hooksPath=.githooks and pre-commit/pre-push are executable",
+    )
+
+
+def _check_guard_config(repo: pathlib.Path) -> dict[str, str]:
+    candidates = (repo / ".sdlc" / "guard.json", repo / "sdlc-guard.json")
+    cfg_path = next((p for p in candidates if p.is_file()), None)
+    if cfg_path is None:
+        return _make_check(
+            "guard_config",
+            "Guard Config",
+            "fail",
+            "Missing .sdlc/guard.json and sdlc-guard.json",
+            "Run bootstrap.sh or create .sdlc/guard.json / sdlc-guard.json.",
+        )
+    rel = cfg_path.relative_to(repo).as_posix()
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return _make_check(
+            "guard_config",
+            "Guard Config",
+            "fail",
+            f"{rel}: invalid JSON ({exc})",
+            f"Fix JSON syntax in {rel}.",
+        )
+    if not isinstance(data, dict):
+        return _make_check(
+            "guard_config",
+            "Guard Config",
+            "fail",
+            f"{rel}: top-level value must be a JSON object",
+            f"Replace {rel} contents with a JSON object.",
+        )
+    code_prefixes = data.get("code_prefixes")
+    if (
+        not isinstance(code_prefixes, list)
+        or not code_prefixes
+        or not all(isinstance(item, str) and item.strip() for item in code_prefixes)
+    ):
+        return _make_check(
+            "guard_config",
+            "Guard Config",
+            "fail",
+            f"{rel}: 'code_prefixes' must be a non-empty list of strings",
+            f"Set 'code_prefixes' in {rel} to a non-empty list of path strings.",
+        )
+    for flag in KNOWN_GUARD_BOOL_FLAGS:
+        if flag in data and not isinstance(data[flag], bool):
+            return _make_check(
+                "guard_config",
+                "Guard Config",
+                "fail",
+                f"{rel}: '{flag}' must be a boolean",
+                f"Set '{flag}' to true or false in {rel}.",
+            )
+    return _make_check(
+        "guard_config",
+        "Guard Config",
+        "pass",
+        f"{rel} valid ({len(code_prefixes)} code_prefixes)",
+    )
+
+
+def _has_tool(repo: pathlib.Path, tool: str, *, check_venv: bool = False, check_node: bool = False) -> bool:
+    if check_venv and (repo / ".venv" / "bin" / tool).is_file():
+        return True
+    if check_node and (repo / "node_modules" / ".bin" / tool).is_file():
+        return True
+    return shutil.which(tool) is not None
+
+
+def _check_toolchain(repo: pathlib.Path, stack: str) -> dict[str, str]:
+    core_missing = [tool for tool in ("git", "python3") if shutil.which(tool) is None]
+    if core_missing:
+        return _make_check(
+            "toolchain",
+            "Stack Toolchain",
+            "fail",
+            f"Missing core executable(s): {', '.join(core_missing)}",
+            "Install git and python3 on PATH.",
+        )
+
+    manifest_exists = False
+    missing_stack: list[str] = []
+    hint = ""
+
+    if stack == "python":
+        manifest_exists = (
+            (repo / "pyproject.toml").is_file()
+            or (repo / "requirements.txt").is_file()
+            or (repo / "Pipfile").is_file()
+        )
+        for tool in ("uv", "pytest", "ruff", "mypy"):
+            if not _has_tool(repo, tool, check_venv=True):
+                missing_stack.append(tool)
+        hint = "Install uv and run 'uv sync --dev' to provide pytest, ruff, and mypy."
+    elif stack == "typescript":
+        manifest_exists = (repo / "package.json").is_file() or (repo / "tsconfig.json").is_file()
+        if shutil.which("node") is None:
+            missing_stack.append("node")
+        if (repo / "pnpm-lock.yaml").is_file():
+            if shutil.which("pnpm") is None:
+                missing_stack.append("pnpm")
+        elif shutil.which("pnpm") is None and shutil.which("npm") is None:
+            missing_stack.append("npm/pnpm")
+        if not _has_tool(repo, "tsc", check_node=True):
+            missing_stack.append("tsc")
+        hint = "Install Node.js/npm (or pnpm) and run 'npm install' / 'pnpm install'."
+    elif stack == "go":
+        manifest_exists = (repo / "go.mod").is_file()
+        if shutil.which("go") is None:
+            missing_stack.append("go")
+        hint = "Install the Go toolchain (https://go.dev/dl/)."
+    elif stack == "rust":
+        manifest_exists = (repo / "Cargo.toml").is_file()
+        if shutil.which("cargo") is None:
+            missing_stack.append("cargo")
+        hint = "Install Rust and Cargo via rustup (https://rustup.rs/)."
+
+    if missing_stack:
+        if manifest_exists:
+            return _make_check(
+                "toolchain",
+                "Stack Toolchain",
+                "warn",
+                f"stack={stack}: missing tool(s): {', '.join(missing_stack)}",
+                hint,
+            )
+        return _make_check(
+            "toolchain",
+            "Stack Toolchain",
+            "info",
+            f"stack={stack} (no language manifest yet); missing optional tool(s): {', '.join(missing_stack)}",
+            hint,
+        )
+    return _make_check(
+        "toolchain",
+        "Stack Toolchain",
+        "pass",
+        f"stack={stack}: git, python3, and stack tools available",
+    )
+
+
+def _check_subprocess_gate(
+    *,
+    check_id: str,
+    name: str,
+    repo: pathlib.Path,
+    self_dir: pathlib.Path,
+    script_name: str,
+    args: Sequence[str],
+    remediation: str,
+) -> dict[str, str]:
+    script_path = _find_script(repo, self_dir, script_name)
+    if script_path is None:
+        return _make_check(
+            check_id,
+            name,
+            "fail",
+            f"{script_name} not found in .sdlc/scripts/ or scripts/",
+            f"Restore {script_name} via bootstrap.sh --update.",
+        )
+    rc, output = _run_readonly([sys.executable, "-B", str(script_path), *args], repo)
+    if rc == 0:
+        return _make_check(check_id, name, "pass", _first_line(output, f"{script_name} passed"))
+    return _make_check(
+        check_id,
+        name,
+        "fail",
+        _first_line(output, f"{script_name} exited {rc}"),
+        remediation,
+    )
+
+
+def _check_boundaries(repo: pathlib.Path, self_dir: pathlib.Path) -> dict[str, str]:
+    has_cfg = (repo / ".sdlc" / "boundaries.json").is_file() or (repo / "boundaries.json").is_file()
+    if not has_cfg:
+        return _make_check(
+            "boundaries",
+            "Architecture Boundaries",
+            "info",
+            "No .sdlc/boundaries.json or boundaries.json configured",
+        )
+    return _check_subprocess_gate(
+        check_id="boundaries",
+        name="Architecture Boundaries",
+        repo=repo,
+        self_dir=self_dir,
+        script_name="check_boundaries.py",
+        args=("--repo", str(repo), "--check"),
+        remediation="Resolve forbidden import violations or update boundaries config.",
+    )
+
+
+def _check_bootstrap_parity(repo: pathlib.Path, self_dir: pathlib.Path) -> dict[str, str]:
+    if not (repo / "scripts" / "bootstrap" / "embeds.json").is_file():
+        return _make_check(
+            "bootstrap_parity",
+            "Bootstrap Parity",
+            "info",
+            "skipped in downstream repo",
+        )
+    return _check_subprocess_gate(
+        check_id="bootstrap_parity",
+        name="Bootstrap Parity",
+        repo=repo,
+        self_dir=self_dir,
+        script_name="build_bootstrap.py",
+        args=("--repo", str(repo), "--check"),
+        remediation="Run 'python3 scripts/build_bootstrap.py build' to repack bootstrap.sh.",
+    )
+
+
+def _check_companion_plugins(repo: pathlib.Path) -> dict[str, str]:
+    present: list[str] = []
+    absent: list[str] = []
+    for rel in COMPANION_DIRS:
+        path = repo / rel.rstrip("/")
+        if path.is_dir() or path.is_symlink():
+            present.append(rel)
+        else:
+            absent.append(rel)
+    present_text = ", ".join(present) if present else "none"
+    absent_text = ", ".join(absent) if absent else "none"
+    return _make_check(
+        "companion_plugins",
+        "Companion Plugins",
+        "info",
+        f"detected: {present_text}; optional absent: {absent_text}",
+    )
+
+
+def run_doctor(repo: pathlib.Path, *, strict: bool = False) -> tuple[dict[str, Any], int]:
+    """Run all 10 read-only checks and return `(report_dict, exit_code)`."""
+    resolved_repo = repo.resolve()
+    self_dir = pathlib.Path(__file__).resolve().parent
+    manifest = _load_manifest(resolved_repo)
+    layout = detect_layout(resolved_repo, manifest)
+    stack = detect_stack(resolved_repo, manifest)
+
+    checks = [
+        _check_python_version(resolved_repo),
+        _check_git_hooks(resolved_repo),
+        _check_guard_config(resolved_repo),
+        _check_toolchain(resolved_repo, stack),
+        _check_subprocess_gate(
+            check_id="docs_chain",
+            name="Docs Chain",
+            repo=resolved_repo,
+            self_dir=self_dir,
+            script_name="check_docs_chain.py",
+            args=("--repo", str(resolved_repo)),
+            remediation="Fix docs chain errors reported by check_docs_chain.py.",
+        ),
+        _check_subprocess_gate(
+            check_id="docs_index",
+            name="Docs Index",
+            repo=resolved_repo,
+            self_dir=self_dir,
+            script_name="generate_docs_index.py",
+            args=("--repo", str(resolved_repo), "--check"),
+            remediation="Run generate_docs_index.py to regenerate docs/INDEX.md.",
+        ),
+        _check_subprocess_gate(
+            check_id="agent_surfaces",
+            name="Agent Surfaces",
+            repo=resolved_repo,
+            self_dir=self_dir,
+            script_name="agent_surfaces.py",
+            args=("check", "--root", str(resolved_repo)),
+            remediation="Run 'python3 scripts/agent_surfaces.py sync' to repair surfaces.",
+        ),
+        _check_boundaries(resolved_repo, self_dir),
+        _check_bootstrap_parity(resolved_repo, self_dir),
+        _check_companion_plugins(resolved_repo),
+    ]
+
+    summary = {
+        "pass": sum(1 for c in checks if c["status"] == "pass"),
+        "warn": sum(1 for c in checks if c["status"] == "warn"),
+        "info": sum(1 for c in checks if c["status"] == "info"),
+        "fail": sum(1 for c in checks if c["status"] == "fail"),
+    }
+    ok = summary["fail"] == 0 and (not strict or summary["warn"] == 0)
+    exit_code = 0 if ok else 1
+    report: dict[str, Any] = {
+        "repo_root": str(resolved_repo),
+        "layout": layout,
+        "stack": stack,
+        "ok": ok,
+        "summary": summary,
+        "checks": checks,
+    }
+    return report, exit_code
+
+
+def _format_text(report: dict[str, Any]) -> str:
+    lines = [
+        f"SDLC Doctor: {report['repo_root']} (layout={report['layout']}, stack={report['stack']})",
+        "",
+    ]
+    for chk in report["checks"]:
+        tag = chk["status"].upper()
+        lines.append(f"  [{tag:4s}] {chk['name']} ({chk['id']}): {chk['detail']}")
+        if chk["remediation"]:
+            lines.append(f"         -> {chk['remediation']}")
+    summary = report["summary"]
+    lines.append("")
+    lines.append(
+        f"Summary: pass={summary['pass']} warn={summary['warn']} "
+        f"info={summary['info']} fail={summary['fail']} ok={report['ok']}"
+    )
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Read-only AI-Native SDLC workspace diagnostic.")
+    parser.add_argument(
+        "--repo",
+        default=None,
+        help="Repository root path (default: auto-discover upward from cwd)",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON diagnostics")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit 1 on warnings in addition to failures",
+    )
+    args = parser.parse_args(argv)
+
+    if args.repo is not None:
+        repo = pathlib.Path(args.repo).expanduser().resolve()
+        if not repo.exists() or not repo.is_dir():
+            print(
+                f"sdlc-doctor: error: --repo path does not exist or is not a directory: {args.repo}",
+                file=sys.stderr,
+            )
+            return 2
+    else:
+        repo = discover_repo_root(pathlib.Path.cwd(), __file__)
+
+    report, exit_code = run_doctor(repo, strict=args.strict)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(_format_text(report))
+    return exit_code
 
 
 if __name__ == "__main__":
@@ -10644,9 +12306,31 @@ cat << 'SDLC_EMBED_EOF' > "${BOUNDARIES_CFG_REL}"
 }
 SDLC_EMBED_EOF
 
-cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/verify.sh"
+case "$STACK" in
+    python)
+        cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/verify.sh"
 #!/usr/bin/env bash
 set -euo pipefail
+
+usage() {
+    echo "Usage: verify.sh [--fast]" >&2
+}
+
+MODE="full"
+if [ "$#" -gt 1 ]; then
+    usage
+    exit 2
+fi
+if [ "$#" -eq 1 ]; then
+    case "$1" in
+        --fast) MODE="fast" ;;
+        *)
+            usage
+            exit 2
+            ;;
+    esac
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
     ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -10663,11 +12347,12 @@ fi
 export UV_CACHE_DIR="${ROOT_DIR}/.uv_cache"
 
 echo "=================================================="
-echo "🚀 [SDLC Verify] Running Local Verification Loop..."
+echo "🚀 [SDLC Verify - Python] Running Local Verification Loop..."
+echo "Mode: ${MODE}"
 echo "=================================================="
 
 echo "🔍 (1/4) Checking artifact integrity, index, directives, boundaries, and feature map..."
-if [ -d ".git" ] && [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
+if [ -e ".git" ] && [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
     HOOKS_PATH=$(git config --get core.hooksPath 2>/dev/null || true)
     if [ "$HOOKS_PATH" != ".githooks" ]; then
         echo "  ❌ Git hooks are not active (core.hooksPath='${HOOKS_PATH:-unset}', expected '.githooks')."
@@ -10691,41 +12376,585 @@ if [ -f "${SDLC_SCRIPTS_DIR}/check_feature_map.py" ] && { [ -f "./.sdlc/surface.
     python3 "${SDLC_SCRIPTS_DIR}/check_feature_map.py"
 fi
 
-echo "🧹 (2/4) Running syntax & lint checks..."
+echo "🧹 (2/4) Running shell & Python syntax, Ruff, and mypy ratchet checks..."
 for script in .sdlc/scripts/*.sh scripts/*.sh; do
-    if [ -f "$script" ]; then bash -n "$script"; fi
+    if [ -f "$script" ]; then
+        bash -n "$script"
+    fi
 done
-for pyfile in .sdlc/scripts/*.py scripts/*.py evals/*.py; do
-    if [ -f "$pyfile" ]; then python3 -m py_compile "$pyfile"; fi
-done
-if command -v node >/dev/null 2>&1; then
-    for jsfile in $(find public src -name "*.js" 2>/dev/null || true); do
-        if [ -f "$jsfile" ]; then node -c "$jsfile"; fi
-    done
+if command -v python3 >/dev/null 2>&1; then
+    find . \( -path './.venv' -o -path './.git' -o -path './.uv_cache' -o -path './.sdlc/.backup' -o -path './build' -o -path './dist' -o -name '__pycache__' \) -prune \
+        -o -type f -name '*.py' -exec python3 -m py_compile {} +
 fi
-echo "  ✓ Scripts and source syntax valid."
+if [ -f "pyproject.toml" ] || [ -f "ruff.toml" ] || [ -f ".ruff.toml" ]; then
+    if [ -d ".sdlc" ]; then
+        RUFF_EXCLUDE=(--extend-exclude .sdlc,evals)
+    elif [ -f "scripts/agent_guard.py" ]; then
+        RUFF_EXCLUDE=(--extend-exclude scripts,evals)
+    else
+        RUFF_EXCLUDE=(--extend-exclude evals)
+    fi
+    if command -v uv >/dev/null 2>&1 && { [ -f "pyproject.toml" ] || [ -d ".venv" ]; } && { [ -x ".venv/bin/ruff" ] || uv run --no-sync ruff --version >/dev/null 2>&1; }; then
+        uv run --no-sync ruff check "${RUFF_EXCLUDE[@]}" .
+    elif command -v ruff >/dev/null 2>&1; then
+        ruff check "${RUFF_EXCLUDE[@]}" .
+    fi
+fi
+if [ "$MODE" = "full" ] && [ -f "${ROOT_DIR}/mypy-baseline.json" ] && [ -f "${SDLC_SCRIPTS_DIR}/mypy_ratchet.py" ] && { [ -f "pyproject.toml" ] || [ -f "mypy.ini" ] || [ -f ".mypy.ini" ] || [ -f "setup.cfg" ]; }; then
+    MYPY_CMD=()
+    if command -v uv >/dev/null 2>&1 && { [ -f "pyproject.toml" ] || [ -d ".venv" ]; } && { [ -x ".venv/bin/mypy" ] || uv run --no-sync mypy --version >/dev/null 2>&1; }; then
+        MYPY_CMD=(uv run --no-sync mypy)
+    elif command -v mypy >/dev/null 2>&1; then
+        MYPY_CMD=(mypy)
+    else
+        echo "  ❌ Error: mypy-baseline.json exists but mypy was not found." >&2
+        exit 1
+    fi
+    if [ -d ".sdlc" ]; then
+        MYPY_EXCLUDE='(^|/)(\.sdlc|evals|\.venv|\.uv_cache)(/|$)'
+    elif [ -f "scripts/agent_guard.py" ]; then
+        MYPY_EXCLUDE='(^|/)(scripts|evals|\.venv|\.uv_cache)(/|$)'
+    else
+        MYPY_EXCLUDE='(^|/)(evals|\.venv|\.uv_cache)(/|$)'
+    fi
+    MYPY_TARGETS=()
+    for d in src app lib; do
+        [ -d "$d" ] && MYPY_TARGETS+=("$d")
+    done
+    if [ ${#MYPY_TARGETS[@]} -eq 0 ]; then
+        MYPY_TARGETS=(".")
+    fi
+    MYPY_RC=0
+    MYPY_OUT="$("${MYPY_CMD[@]}" --exclude "$MYPY_EXCLUDE" "${MYPY_TARGETS[@]}" 2>&1)" || MYPY_RC=$?
+    if [ "$MYPY_RC" -ge 2 ]; then
+        printf '%s\n' "$MYPY_OUT"
+        exit "$MYPY_RC"
+    fi
+    printf '%s\n' "$MYPY_OUT" | python3 "${SDLC_SCRIPTS_DIR}/mypy_ratchet.py" --baseline "${ROOT_DIR}/mypy-baseline.json"
+fi
+echo "  ✓ Scripts and Python checks valid."
 
-echo "🧪 (3/4) Executing test suite..."
-if [ -d "tests" ] && command -v python3 >/dev/null 2>&1; then
-    python3 -m unittest discover tests -v
+echo "🧪 (3/4) Executing Python test suite..."
+if [ "$MODE" = "fast" ] && [ -f "${SDLC_SCRIPTS_DIR}/check_affected_tests.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_affected_tests.py" --run
+elif [ ! -d "tests" ]; then
+    echo "  [skip] No tests/ directory yet."
+elif command -v uv >/dev/null 2>&1 && { [ -f "pyproject.toml" ] || [ -d ".venv" ]; } && { [ -x ".venv/bin/pytest" ] || uv run --no-sync pytest --version >/dev/null 2>&1; }; then
+    uv run --no-sync pytest
+elif command -v pytest >/dev/null 2>&1; then
+    pytest
+elif command -v python3 >/dev/null 2>&1; then
+    python3 -m unittest discover -s tests -v
+else
+    echo "  ❌ Error: python3 not found on PATH." >&2
+    exit 1
 fi
 echo "  ✓ Tests green."
 
-echo "🛡️  (4/4) Scanning for unapproved shortcuts (TODO / FIXME stubs)..."
-if [ -d "src" ]; then
-    TODOS=$(grep -rnE "(TODO|FIXME):" src/ 2>/dev/null || true)
-    if [ -n "$TODOS" ]; then
-        echo "  ⚠️  Warning: Active TODOs detected in src/:"
-        echo "$TODOS"
+echo "🛡️  (4/4) Scanning newly added code for untracked TODO / FIXME stubs..."
+if [ -f "${SDLC_SCRIPTS_DIR}/check_todos.py" ]; then
+    if [ "$MODE" = "fast" ] && git rev-parse --git-dir >/dev/null 2>&1 && ! git diff --cached --quiet 2>/dev/null; then
+        python3 "${SDLC_SCRIPTS_DIR}/check_todos.py" --repo "${ROOT_DIR}" --staged
     else
-        echo "  ✓ Zero unapproved TODO stubs in src/."
+        python3 "${SDLC_SCRIPTS_DIR}/check_todos.py" --repo "${ROOT_DIR}"
     fi
+else
+    echo "  [skip] check_todos.py not present."
 fi
 
 echo "=================================================="
 echo "✅ [SDLC Verify] ALL CHECKS PASSED. Ready for review."
 echo "=================================================="
 SDLC_EMBED_EOF
+        ;;
+    typescript)
+        cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/verify.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    echo "Usage: verify.sh [--fast]" >&2
+}
+
+MODE="full"
+if [ "$#" -gt 1 ]; then
+    usage
+    exit 2
+fi
+if [ "$#" -eq 1 ]; then
+    case "$1" in
+        --fast) MODE="fast" ;;
+        *)
+            usage
+            exit 2
+            ;;
+    esac
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+else
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    SDLC_SCRIPTS_DIR="./scripts"
+fi
+cd "${ROOT_DIR}"
+if [ -d "./.sdlc/scripts" ]; then
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+fi
+
+echo "=================================================="
+echo "🚀 [SDLC Verify - TypeScript] Running Local Verification Loop..."
+echo "Mode: ${MODE}"
+echo "=================================================="
+
+echo "🔍 (1/4) Checking artifact integrity, index, directives, boundaries, and feature map..."
+if [ -e ".git" ] && [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
+    HOOKS_PATH=$(git config --get core.hooksPath 2>/dev/null || true)
+    if [ "$HOOKS_PATH" != ".githooks" ]; then
+        echo "  ❌ Git hooks are not active (core.hooksPath='${HOOKS_PATH:-unset}', expected '.githooks')."
+        echo "     Remediation: Run 'make init' or 'bash ${SDLC_SCRIPTS_DIR}/install-hooks.sh' to activate SDLC hooks."
+        exit 1
+    fi
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check-artifacts.sh" ]; then
+    bash "${SDLC_SCRIPTS_DIR}/check-artifacts.sh"
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_agents_md.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_agents_md.py"
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" check
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_boundaries.py" ] && { [ -f "./.sdlc/boundaries.json" ] || [ -f "./boundaries.json" ]; }; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_boundaries.py" --check
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_feature_map.py" ] && { [ -f "./.sdlc/surface.json" ] || [ -f "./sdlc-surface.json" ]; } && [ -f "./docs/FEATURE-MAP.md" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_feature_map.py"
+fi
+
+echo "🧹 (2/4) Running shell syntax, TypeScript typecheck, and lint checks..."
+for script in .sdlc/scripts/*.sh scripts/*.sh; do
+    if [ -f "$script" ]; then
+        bash -n "$script"
+    fi
+done
+
+PM="npm"
+if [ -f "pnpm-lock.yaml" ] && command -v pnpm >/dev/null 2>&1; then
+    PM="pnpm"
+fi
+
+TS_LINT_RAN=false
+if [ -f "tsconfig.json" ]; then
+    if [ -x "./node_modules/.bin/tsc" ]; then
+        ./node_modules/.bin/tsc --noEmit
+    elif command -v tsc >/dev/null 2>&1; then
+        tsc --noEmit
+    else
+        echo "  ❌ Error: tsconfig.json exists but tsc was not found (./node_modules/.bin/tsc or PATH)." >&2
+        exit 1
+    fi
+    TS_LINT_RAN=true
+fi
+
+if [ -f "package.json" ]; then
+    if python3 -c 'import json,sys; d=json.load(open("package.json",encoding="utf-8")); s=d.get("scripts"); sys.exit(0 if isinstance(s,dict) and "lint" in s else 1)' 2>/dev/null; then
+        "$PM" run lint
+        TS_LINT_RAN=true
+    elif [ -x "./node_modules/.bin/eslint" ]; then
+        ./node_modules/.bin/eslint .
+        TS_LINT_RAN=true
+    elif command -v eslint >/dev/null 2>&1; then
+        eslint .
+        TS_LINT_RAN=true
+    fi
+fi
+
+if [ "$TS_LINT_RAN" = false ] && command -v node >/dev/null 2>&1; then
+    find . \( -path './node_modules' -o -path './.git' -o -path './.sdlc' -o -path './dist' -o -path './build' -o -path './.next' -o -path './coverage' \) -prune \
+        -o -type f \( -name '*.js' -o -name '*.mjs' \) -exec sh -c 'for f do node -c "$f" || exit 1; done' _ {} +
+fi
+echo "  ✓ Scripts and TypeScript checks valid."
+
+echo "🧪 (3/4) Executing TypeScript/JS test suite..."
+if [ "$MODE" = "fast" ] && [ -f "${SDLC_SCRIPTS_DIR}/check_affected_tests.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_affected_tests.py" --run
+elif [ ! -f "package.json" ]; then
+    echo "  [skip] No package.json yet."
+elif python3 -c 'import json,sys; d=json.load(open("package.json",encoding="utf-8")); s=d.get("scripts"); sys.exit(0 if isinstance(s,dict) and "test" in s else 1)' 2>/dev/null; then
+    "$PM" test
+elif [ -x "./node_modules/.bin/vitest" ]; then
+    ./node_modules/.bin/vitest run
+else
+    echo "  [skip] No test script or vitest binary configured."
+fi
+echo "  ✓ Tests green."
+
+echo "🛡️  (4/4) Scanning newly added code for untracked TODO / FIXME stubs..."
+if [ -f "${SDLC_SCRIPTS_DIR}/check_todos.py" ]; then
+    if [ "$MODE" = "fast" ] && git rev-parse --git-dir >/dev/null 2>&1 && ! git diff --cached --quiet 2>/dev/null; then
+        python3 "${SDLC_SCRIPTS_DIR}/check_todos.py" --repo "${ROOT_DIR}" --staged
+    else
+        python3 "${SDLC_SCRIPTS_DIR}/check_todos.py" --repo "${ROOT_DIR}"
+    fi
+else
+    echo "  [skip] check_todos.py not present."
+fi
+
+echo "=================================================="
+echo "✅ [SDLC Verify] ALL CHECKS PASSED. Ready for review."
+echo "=================================================="
+SDLC_EMBED_EOF
+        ;;
+    go)
+        cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/verify.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    echo "Usage: verify.sh [--fast]" >&2
+}
+
+MODE="full"
+if [ "$#" -gt 1 ]; then
+    usage
+    exit 2
+fi
+if [ "$#" -eq 1 ]; then
+    case "$1" in
+        --fast) MODE="fast" ;;
+        *)
+            usage
+            exit 2
+            ;;
+    esac
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+else
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    SDLC_SCRIPTS_DIR="./scripts"
+fi
+cd "${ROOT_DIR}"
+if [ -d "./.sdlc/scripts" ]; then
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+fi
+
+echo "=================================================="
+echo "🚀 [SDLC Verify - Go] Running Local Verification Loop..."
+echo "Mode: ${MODE}"
+echo "=================================================="
+
+echo "🔍 (1/4) Checking artifact integrity, index, directives, boundaries, and feature map..."
+if [ -e ".git" ] && [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
+    HOOKS_PATH=$(git config --get core.hooksPath 2>/dev/null || true)
+    if [ "$HOOKS_PATH" != ".githooks" ]; then
+        echo "  ❌ Git hooks are not active (core.hooksPath='${HOOKS_PATH:-unset}', expected '.githooks')."
+        echo "     Remediation: Run 'make init' or 'bash ${SDLC_SCRIPTS_DIR}/install-hooks.sh' to activate SDLC hooks."
+        exit 1
+    fi
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check-artifacts.sh" ]; then
+    bash "${SDLC_SCRIPTS_DIR}/check-artifacts.sh"
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_agents_md.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_agents_md.py"
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" check
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_boundaries.py" ] && { [ -f "./.sdlc/boundaries.json" ] || [ -f "./boundaries.json" ]; }; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_boundaries.py" --check
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_feature_map.py" ] && { [ -f "./.sdlc/surface.json" ] || [ -f "./sdlc-surface.json" ]; } && [ -f "./docs/FEATURE-MAP.md" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_feature_map.py"
+fi
+
+echo "🧹 (2/4) Running shell syntax, gofmt, and go vet checks..."
+for script in .sdlc/scripts/*.sh scripts/*.sh; do
+    if [ -f "$script" ]; then
+        bash -n "$script"
+    fi
+done
+if [ -f "go.mod" ]; then
+    if ! command -v gofmt >/dev/null 2>&1 || ! command -v go >/dev/null 2>&1; then
+        echo "  ❌ Error: go.mod exists but 'go'/'gofmt' was not found on PATH." >&2
+        exit 1
+    fi
+    UNFORMATTED="$(gofmt -l .)"
+    if [ -n "$UNFORMATTED" ]; then
+        echo "  ❌ Go files are not formatted with gofmt:" >&2
+        printf '%s\n' "$UNFORMATTED" >&2
+        exit 1
+    fi
+    go vet ./...
+else
+    echo "  [skip] No go.mod yet; skipping Go format/vet checks."
+fi
+echo "  ✓ Scripts and Go checks valid."
+
+echo "🧪 (3/4) Executing Go test suite..."
+if [ "$MODE" = "fast" ] && [ -f "${SDLC_SCRIPTS_DIR}/check_affected_tests.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_affected_tests.py" --run
+elif [ -f "go.mod" ]; then
+    if ! command -v go >/dev/null 2>&1; then
+        echo "  ❌ Error: go.mod exists but 'go' was not found on PATH." >&2
+        exit 1
+    fi
+    go test ./...
+else
+    echo "  [skip] No go.mod yet."
+fi
+echo "  ✓ Tests green."
+
+echo "🛡️  (4/4) Scanning newly added code for untracked TODO / FIXME stubs..."
+if [ -f "${SDLC_SCRIPTS_DIR}/check_todos.py" ]; then
+    if [ "$MODE" = "fast" ] && git rev-parse --git-dir >/dev/null 2>&1 && ! git diff --cached --quiet 2>/dev/null; then
+        python3 "${SDLC_SCRIPTS_DIR}/check_todos.py" --repo "${ROOT_DIR}" --staged
+    else
+        python3 "${SDLC_SCRIPTS_DIR}/check_todos.py" --repo "${ROOT_DIR}"
+    fi
+else
+    echo "  [skip] check_todos.py not present."
+fi
+
+echo "=================================================="
+echo "✅ [SDLC Verify] ALL CHECKS PASSED. Ready for review."
+echo "=================================================="
+SDLC_EMBED_EOF
+        ;;
+    rust)
+        cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/verify.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    echo "Usage: verify.sh [--fast]" >&2
+}
+
+MODE="full"
+if [ "$#" -gt 1 ]; then
+    usage
+    exit 2
+fi
+if [ "$#" -eq 1 ]; then
+    case "$1" in
+        --fast) MODE="fast" ;;
+        *)
+            usage
+            exit 2
+            ;;
+    esac
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+else
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    SDLC_SCRIPTS_DIR="./scripts"
+fi
+cd "${ROOT_DIR}"
+if [ -d "./.sdlc/scripts" ]; then
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+fi
+
+echo "=================================================="
+echo "🚀 [SDLC Verify - Rust] Running Local Verification Loop..."
+echo "Mode: ${MODE}"
+echo "=================================================="
+
+echo "🔍 (1/4) Checking artifact integrity, index, directives, boundaries, and feature map..."
+if [ -e ".git" ] && [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
+    HOOKS_PATH=$(git config --get core.hooksPath 2>/dev/null || true)
+    if [ "$HOOKS_PATH" != ".githooks" ]; then
+        echo "  ❌ Git hooks are not active (core.hooksPath='${HOOKS_PATH:-unset}', expected '.githooks')."
+        echo "     Remediation: Run 'make init' or 'bash ${SDLC_SCRIPTS_DIR}/install-hooks.sh' to activate SDLC hooks."
+        exit 1
+    fi
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check-artifacts.sh" ]; then
+    bash "${SDLC_SCRIPTS_DIR}/check-artifacts.sh"
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_agents_md.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_agents_md.py"
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" check
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_boundaries.py" ] && { [ -f "./.sdlc/boundaries.json" ] || [ -f "./boundaries.json" ]; }; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_boundaries.py" --check
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_feature_map.py" ] && { [ -f "./.sdlc/surface.json" ] || [ -f "./sdlc-surface.json" ]; } && [ -f "./docs/FEATURE-MAP.md" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_feature_map.py"
+fi
+
+echo "🧹 (2/4) Running shell syntax, cargo fmt, and cargo clippy checks..."
+for script in .sdlc/scripts/*.sh scripts/*.sh; do
+    if [ -f "$script" ]; then
+        bash -n "$script"
+    fi
+done
+if [ -f "Cargo.toml" ]; then
+    if ! command -v cargo >/dev/null 2>&1; then
+        echo "  ❌ Error: Cargo.toml exists but 'cargo' was not found on PATH." >&2
+        exit 1
+    fi
+    cargo fmt --check
+    cargo clippy --all-targets -- -D warnings
+else
+    echo "  [skip] No Cargo.toml yet; skipping Rust format/clippy checks."
+fi
+echo "  ✓ Scripts and Rust checks valid."
+
+echo "🧪 (3/4) Executing Rust test suite..."
+if [ "$MODE" = "fast" ] && [ -f "${SDLC_SCRIPTS_DIR}/check_affected_tests.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_affected_tests.py" --run
+elif [ -f "Cargo.toml" ]; then
+    if ! command -v cargo >/dev/null 2>&1; then
+        echo "  ❌ Error: Cargo.toml exists but 'cargo' was not found on PATH." >&2
+        exit 1
+    fi
+    cargo test
+else
+    echo "  [skip] No Cargo.toml yet."
+fi
+echo "  ✓ Tests green."
+
+echo "🛡️  (4/4) Scanning newly added code for untracked TODO / FIXME stubs..."
+if [ -f "${SDLC_SCRIPTS_DIR}/check_todos.py" ]; then
+    if [ "$MODE" = "fast" ] && git rev-parse --git-dir >/dev/null 2>&1 && ! git diff --cached --quiet 2>/dev/null; then
+        python3 "${SDLC_SCRIPTS_DIR}/check_todos.py" --repo "${ROOT_DIR}" --staged
+    else
+        python3 "${SDLC_SCRIPTS_DIR}/check_todos.py" --repo "${ROOT_DIR}"
+    fi
+else
+    echo "  [skip] check_todos.py not present."
+fi
+
+echo "=================================================="
+echo "✅ [SDLC Verify] ALL CHECKS PASSED. Ready for review."
+echo "=================================================="
+SDLC_EMBED_EOF
+        ;;
+    generic|*)
+        cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/verify.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    echo "Usage: verify.sh [--fast]" >&2
+}
+
+MODE="full"
+if [ "$#" -gt 1 ]; then
+    usage
+    exit 2
+fi
+if [ "$#" -eq 1 ]; then
+    case "$1" in
+        --fast) MODE="fast" ;;
+        *)
+            usage
+            exit 2
+            ;;
+    esac
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "$(basename "${SCRIPT_DIR}")" = "scripts" ] && [ "$(basename "$(dirname "${SCRIPT_DIR}")")" = ".sdlc" ]; then
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+else
+    ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+    SDLC_SCRIPTS_DIR="./scripts"
+fi
+cd "${ROOT_DIR}"
+if [ -d "./.sdlc/scripts" ]; then
+    SDLC_SCRIPTS_DIR="./.sdlc/scripts"
+fi
+
+echo "=================================================="
+echo "🚀 [SDLC Verify - Generic] Running Local Verification Loop..."
+echo "Mode: ${MODE}"
+echo "=================================================="
+
+echo "🔍 (1/4) Checking artifact integrity, index, directives, boundaries, and feature map..."
+if [ -e ".git" ] && [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
+    HOOKS_PATH=$(git config --get core.hooksPath 2>/dev/null || true)
+    if [ "$HOOKS_PATH" != ".githooks" ]; then
+        echo "  ❌ Git hooks are not active (core.hooksPath='${HOOKS_PATH:-unset}', expected '.githooks')."
+        echo "     Remediation: Run 'make init' or 'bash ${SDLC_SCRIPTS_DIR}/install-hooks.sh' to activate SDLC hooks."
+        exit 1
+    fi
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check-artifacts.sh" ]; then
+    bash "${SDLC_SCRIPTS_DIR}/check-artifacts.sh"
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_agents_md.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_agents_md.py"
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/agent_surfaces.py" check
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_boundaries.py" ] && { [ -f "./.sdlc/boundaries.json" ] || [ -f "./boundaries.json" ]; }; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_boundaries.py" --check
+fi
+if [ -f "${SDLC_SCRIPTS_DIR}/check_feature_map.py" ] && { [ -f "./.sdlc/surface.json" ] || [ -f "./sdlc-surface.json" ]; } && [ -f "./docs/FEATURE-MAP.md" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_feature_map.py"
+fi
+
+echo "🧹 (2/4) Running shell, Python, and JS syntax checks..."
+for script in .sdlc/scripts/*.sh scripts/*.sh; do
+    if [ -f "$script" ]; then
+        bash -n "$script"
+    fi
+done
+if command -v python3 >/dev/null 2>&1; then
+    find . \( -path './.venv' -o -path './.git' -o -path './.uv_cache' -o -path './.sdlc/.backup' -o -path './build' -o -path './dist' -o -name '__pycache__' \) -prune \
+        -o -type f -name '*.py' -exec python3 -m py_compile {} +
+fi
+if command -v node >/dev/null 2>&1; then
+    find . \( -path './node_modules' -o -path './.git' -o -path './.sdlc' -o -path './dist' -o -path './build' -o -path './coverage' \) -prune \
+        -o -type f \( -name '*.js' -o -name '*.mjs' \) -exec sh -c 'for f do node -c "$f" || exit 1; done' _ {} +
+fi
+echo "  ✓ Scripts and source syntax valid."
+
+echo "🧪 (3/4) Executing test suite..."
+if [ "$MODE" = "fast" ] && [ -f "${SDLC_SCRIPTS_DIR}/check_affected_tests.py" ]; then
+    python3 "${SDLC_SCRIPTS_DIR}/check_affected_tests.py" --run
+elif [ -d "tests" ] && command -v python3 >/dev/null 2>&1; then
+    python3 -m unittest discover -s tests -v
+elif [ -x "./scripts/test.sh" ]; then
+    ./scripts/test.sh
+else
+    echo "  [skip] No tests/ directory or executable scripts/test.sh yet."
+fi
+echo "  ✓ Tests green."
+
+echo "🛡️  (4/4) Scanning newly added code for untracked TODO / FIXME stubs..."
+if [ -f "${SDLC_SCRIPTS_DIR}/check_todos.py" ]; then
+    if [ "$MODE" = "fast" ] && git rev-parse --git-dir >/dev/null 2>&1 && ! git diff --cached --quiet 2>/dev/null; then
+        python3 "${SDLC_SCRIPTS_DIR}/check_todos.py" --repo "${ROOT_DIR}" --staged
+    else
+        python3 "${SDLC_SCRIPTS_DIR}/check_todos.py" --repo "${ROOT_DIR}"
+    fi
+else
+    echo "  [skip] check_todos.py not present."
+fi
+
+echo "=================================================="
+echo "✅ [SDLC Verify] ALL CHECKS PASSED. Ready for review."
+echo "=================================================="
+SDLC_EMBED_EOF
+        ;;
+esac
 
 cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/update-sdlc.sh"
 #!/usr/bin/env bash
@@ -12219,29 +14448,34 @@ chmod +x "${SDLC_SCRIPTS_REL}"/*.sh "${SDLC_SCRIPTS_REL}"/*.py evals/*.py .githo
 # ------------------------------------------------------------------------------
 if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}📦 (7/7) Generating Makefile, CI workflows, .gitignore, and docs/INDEX.md...${RESET}"; fi
 
-cat << 'SDLC_EMBED_EOF' > Makefile
+case "$STACK" in
+    python)
+        cat << 'SDLC_EMBED_EOF' > Makefile
 export UV_CACHE_DIR ?= $(CURDIR)/.uv_cache
 SDLC_SCRIPTS ?= @SDLC_SCRIPTS_REL@
 BOUNDARIES_CFG ?= @BOUNDARIES_CFG_REL@
 SURFACE_CFG ?= @SURFACE_CFG_REL@
 
-.PHONY: all help init install-hooks verify test lint eval format new-intent audit check-bands update-sdlc clean
+.PHONY: all help init install-hooks verify verify-fast test lint format eval new-intent audit check-bands doctor update-sdlc clean
 
 all: verify
 
 help:
-	@echo "AI-Native SDLC Commands:"
+	@echo "AI-Native SDLC Commands (@STACK@):"
 	@echo "  make init          - Initialize project and install Git enforcement hooks"
 	@echo "  make install-hooks - Configure .githooks as git core.hooksPath"
-	@echo "  make verify        - Run local verification loop (gates + lint + tests)"
-	@echo "  make test          - Run test suite"
-	@echo "  make lint          - Run artifact & directive checks"
+	@echo "  make verify        - Run full local verification loop (gates + lint + tests + TODO gate)"
+	@echo "  make verify-fast   - Run fast verification loop (staged/affected checks)"
+	@echo "  make test          - Run Python test suite (pytest / unittest)"
+	@echo "  make lint          - Run artifact, directive, Ruff, and mypy ratchet checks"
+	@echo "  make format        - Format Python codebase with Ruff"
 	@echo "  make eval          - Run continuous AI regression evaluations"
 	@echo "  make check-bands   - Check statistical control bands and telemetry thresholds"
-	@echo "  make format        - Format codebase"
+	@echo "  make doctor        - Run read-only workspace health diagnostics (supports ARGS='--json --strict')"
 	@echo "  make new-intent    - Scaffold new intent (make new-intent TITLE='...')"
 	@echo "  make audit         - Run docs chain, directives, boundaries, and feature-map checks"
 	@echo "  make update-sdlc   - Safely update managed SDLC files (supports ARGS='--dry-run')"
+	@echo "  make clean         - Remove Python caches and build artifacts (preserves .venv)"
 
 init: install-hooks
 	@echo "✅ AI-Native SDLC project initialized."
@@ -12252,14 +14486,97 @@ install-hooks:
 verify:
 	@bash ./$(SDLC_SCRIPTS)/verify.sh
 
+verify-fast:
+	@bash ./$(SDLC_SCRIPTS)/verify.sh --fast
+
 test:
-	@echo "🧪 Running tests..."
-	@if [ -d "tests" ] && command -v python3 >/dev/null 2>&1; then python3 -m unittest discover tests -v; fi
+	@echo "🧪 Running Python tests..."
+	@if [ ! -d "tests" ]; then \
+		echo "[skip] No tests/ directory yet"; \
+	elif command -v uv >/dev/null 2>&1 && { [ -f "pyproject.toml" ] || [ -d ".venv" ]; } && { [ -x ".venv/bin/pytest" ] || uv run --no-sync pytest --version >/dev/null 2>&1; }; then \
+		uv run --no-sync pytest; \
+	elif command -v pytest >/dev/null 2>&1; then \
+		pytest; \
+	elif command -v python3 >/dev/null 2>&1; then \
+		python3 -m unittest discover -s tests -v; \
+	else \
+		echo "❌ Error: python3 not found on PATH." >&2; \
+		exit 1; \
+	fi
 	@echo "✓ All tests green."
 
 lint:
 	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
 	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@if [ -f "pyproject.toml" ] || [ -f "ruff.toml" ] || [ -f ".ruff.toml" ]; then \
+		if [ -d ".sdlc" ]; then \
+			RUFF_EXCLUDE="--extend-exclude .sdlc,evals"; \
+		elif [ -f "scripts/agent_guard.py" ]; then \
+			RUFF_EXCLUDE="--extend-exclude scripts,evals"; \
+		else \
+			RUFF_EXCLUDE="--extend-exclude evals"; \
+		fi; \
+		if command -v uv >/dev/null 2>&1 && { [ -f "pyproject.toml" ] || [ -d ".venv" ]; } && { [ -x ".venv/bin/ruff" ] || uv run --no-sync ruff --version >/dev/null 2>&1; }; then \
+			uv run --no-sync ruff check $$RUFF_EXCLUDE .; \
+		elif command -v ruff >/dev/null 2>&1; then \
+			ruff check $$RUFF_EXCLUDE .; \
+		else \
+			echo "[skip] ruff not installed"; \
+		fi; \
+	else \
+		echo "[skip] No pyproject.toml or ruff config; skipping ruff"; \
+	fi
+	@if [ -f "mypy-baseline.json" ] && [ -f "./$(SDLC_SCRIPTS)/mypy_ratchet.py" ] && { [ -f "pyproject.toml" ] || [ -f "mypy.ini" ] || [ -f ".mypy.ini" ] || [ -f "setup.cfg" ]; }; then \
+		MYPY_CMD=""; \
+		if command -v uv >/dev/null 2>&1 && { [ -f "pyproject.toml" ] || [ -d ".venv" ]; } && { [ -x ".venv/bin/mypy" ] || uv run --no-sync mypy --version >/dev/null 2>&1; }; then \
+			MYPY_CMD="uv run --no-sync mypy"; \
+		elif command -v mypy >/dev/null 2>&1; then \
+			MYPY_CMD="mypy"; \
+		else \
+			echo "❌ Error: mypy-baseline.json exists but mypy is not installed." >&2; \
+			exit 1; \
+		fi; \
+		if [ -d ".sdlc" ]; then \
+			MYPY_EXCLUDE='(^|/)(\.sdlc|evals|\.venv|\.uv_cache)(/|$$)'; \
+		elif [ -f "scripts/agent_guard.py" ]; then \
+			MYPY_EXCLUDE='(^|/)(scripts|evals|\.venv|\.uv_cache)(/|$$)'; \
+		else \
+			MYPY_EXCLUDE='(^|/)(evals|\.venv|\.uv_cache)(/|$$)'; \
+		fi; \
+		TARGETS=""; \
+		for d in src app lib; do \
+			[ -d "$$d" ] && TARGETS="$$TARGETS $$d"; \
+		done; \
+		[ -n "$$TARGETS" ] || TARGETS="."; \
+		MYPY_RC=0; \
+		MYPY_OUT="$$($$MYPY_CMD --exclude "$$MYPY_EXCLUDE" $$TARGETS 2>&1)" || MYPY_RC=$$?; \
+		if [ "$$MYPY_RC" -ge 2 ]; then \
+			printf '%s\n' "$$MYPY_OUT"; \
+			exit "$$MYPY_RC"; \
+		fi; \
+		printf '%s\n' "$$MYPY_OUT" | python3 ./$(SDLC_SCRIPTS)/mypy_ratchet.py --baseline mypy-baseline.json; \
+	fi
+
+format:
+	@echo "✨ Formatting Python codebase..."
+	@if [ -f "pyproject.toml" ] || [ -f "ruff.toml" ] || [ -f ".ruff.toml" ]; then \
+		if [ -d ".sdlc" ]; then \
+			RUFF_EXCLUDE="--extend-exclude .sdlc,evals"; \
+		elif [ -f "scripts/agent_guard.py" ]; then \
+			RUFF_EXCLUDE="--extend-exclude scripts,evals"; \
+		else \
+			RUFF_EXCLUDE="--extend-exclude evals"; \
+		fi; \
+		if command -v uv >/dev/null 2>&1 && { [ -f "pyproject.toml" ] || [ -d ".venv" ]; } && { [ -x ".venv/bin/ruff" ] || uv run --no-sync ruff --version >/dev/null 2>&1; }; then \
+			uv run --no-sync ruff format $$RUFF_EXCLUDE .; \
+		elif command -v ruff >/dev/null 2>&1; then \
+			ruff format $$RUFF_EXCLUDE .; \
+		else \
+			echo "[skip] ruff not installed; skipping format."; \
+		fi; \
+	else \
+		echo "[skip] No pyproject.toml or ruff config; skipping format."; \
+	fi
 
 eval:
 	@python3 ./evals/run_evals.py
@@ -12267,8 +14584,8 @@ eval:
 check-bands:
 	@python3 ./$(SDLC_SCRIPTS)/check-control-bands.py
 
-format:
-	@echo "✨ Formatting codebase..."
+doctor:
+	@python3 ./$(SDLC_SCRIPTS)/sdlc_doctor.py $(ARGS)
 
 new-intent:
 	@if [ -z "$(TITLE)" ]; then echo "Usage: make new-intent TITLE='Feature Name'"; exit 1; fi
@@ -12282,10 +14599,449 @@ audit:
 
 update-sdlc:
 	@bash ./$(SDLC_SCRIPTS)/update-sdlc.sh $(ARGS)
+
+clean:
+	@echo "🧹 Cleaning Python caches and build artifacts (preserving .venv)..."
+	@rm -rf .pytest_cache .mypy_cache .ruff_cache .uv_cache .coverage htmlcov .eggs *.egg-info build dist
+	@find . -path './.venv' -prune -o -path './.git' -prune -o -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
+	@find . -path './.venv' -prune -o -path './.git' -prune -o -type f \( -name '*.pyc' -o -name '*.pyo' -o -name '*.pyd' \) -delete 2>/dev/null || true
 SDLC_EMBED_EOF
+        ;;
+    typescript)
+        cat << 'SDLC_EMBED_EOF' > Makefile
+SDLC_SCRIPTS ?= @SDLC_SCRIPTS_REL@
+BOUNDARIES_CFG ?= @BOUNDARIES_CFG_REL@
+SURFACE_CFG ?= @SURFACE_CFG_REL@
+
+.PHONY: all help init install-hooks verify verify-fast test lint format eval new-intent audit check-bands doctor update-sdlc clean
+
+all: verify
+
+help:
+	@echo "AI-Native SDLC Commands (@STACK@):"
+	@echo "  make init          - Initialize project and install Git enforcement hooks"
+	@echo "  make install-hooks - Configure .githooks as git core.hooksPath"
+	@echo "  make verify        - Run full local verification loop (gates + lint + tests + TODO gate)"
+	@echo "  make verify-fast   - Run fast verification loop (staged/affected checks)"
+	@echo "  make test          - Run TypeScript/JS test suite (pnpm/npm/vitest)"
+	@echo "  make lint          - Run artifact, directive, tsc, and eslint checks"
+	@echo "  make format        - Format TypeScript/JS codebase (package script or prettier)"
+	@echo "  make eval          - Run continuous AI regression evaluations"
+	@echo "  make check-bands   - Check statistical control bands and telemetry thresholds"
+	@echo "  make doctor        - Run read-only workspace health diagnostics (supports ARGS='--json --strict')"
+	@echo "  make new-intent    - Scaffold new intent (make new-intent TITLE='...')"
+	@echo "  make audit         - Run docs chain, directives, boundaries, and feature-map checks"
+	@echo "  make update-sdlc   - Safely update managed SDLC files (supports ARGS='--dry-run')"
+	@echo "  make clean         - Remove TypeScript build outputs and caches (preserves node_modules)"
+
+init: install-hooks
+	@echo "✅ AI-Native SDLC project initialized."
+
+install-hooks:
+	@bash ./$(SDLC_SCRIPTS)/install-hooks.sh
+
+verify:
+	@bash ./$(SDLC_SCRIPTS)/verify.sh
+
+verify-fast:
+	@bash ./$(SDLC_SCRIPTS)/verify.sh --fast
+
+test:
+	@echo "🧪 Running TypeScript tests..."
+	@if [ ! -f "package.json" ]; then \
+		echo "[skip] No package.json yet"; \
+	else \
+		PM="npm"; \
+		if [ -f "pnpm-lock.yaml" ] && command -v pnpm >/dev/null 2>&1; then \
+			PM="pnpm"; \
+		fi; \
+		if python3 -c 'import json,sys; d=json.load(open("package.json",encoding="utf-8")); s=d.get("scripts"); sys.exit(0 if isinstance(s,dict) and "test" in s else 1)' 2>/dev/null; then \
+			"$$PM" test; \
+		elif [ -x "./node_modules/.bin/vitest" ]; then \
+			./node_modules/.bin/vitest run; \
+		else \
+			echo "[skip] No test script or vitest binary configured"; \
+		fi; \
+	fi
+	@echo "✓ All tests green."
+
+lint:
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@if [ -f "tsconfig.json" ]; then \
+		if [ -x "./node_modules/.bin/tsc" ]; then \
+			./node_modules/.bin/tsc --noEmit; \
+		elif command -v tsc >/dev/null 2>&1; then \
+			tsc --noEmit; \
+		else \
+			echo "❌ Error: tsconfig.json exists but tsc was not found (./node_modules/.bin/tsc or PATH)." >&2; \
+			exit 1; \
+		fi; \
+	fi
+	@if [ ! -f "package.json" ]; then \
+		echo "[skip] No package.json yet"; \
+	else \
+		PM="npm"; \
+		if [ -f "pnpm-lock.yaml" ] && command -v pnpm >/dev/null 2>&1; then \
+			PM="pnpm"; \
+		fi; \
+		if python3 -c 'import json,sys; d=json.load(open("package.json",encoding="utf-8")); s=d.get("scripts"); sys.exit(0 if isinstance(s,dict) and "lint" in s else 1)' 2>/dev/null; then \
+			"$$PM" run lint; \
+		elif [ -x "./node_modules/.bin/eslint" ]; then \
+			./node_modules/.bin/eslint .; \
+		elif command -v eslint >/dev/null 2>&1; then \
+			eslint .; \
+		else \
+			echo "[skip] No lint script or eslint configured"; \
+		fi; \
+	fi
+
+format:
+	@echo "✨ Formatting TypeScript codebase..."
+	@if [ ! -f "package.json" ]; then \
+		echo "[skip] No package.json yet"; \
+	else \
+		PM="npm"; \
+		if [ -f "pnpm-lock.yaml" ] && command -v pnpm >/dev/null 2>&1; then \
+			PM="pnpm"; \
+		fi; \
+		if python3 -c 'import json,sys; d=json.load(open("package.json",encoding="utf-8")); s=d.get("scripts"); sys.exit(0 if isinstance(s,dict) and "format" in s else 1)' 2>/dev/null; then \
+			"$$PM" run format; \
+		elif [ -x "./node_modules/.bin/prettier" ]; then \
+			./node_modules/.bin/prettier --write .; \
+		elif command -v prettier >/dev/null 2>&1; then \
+			prettier --write .; \
+		else \
+			echo "[skip] No format script or prettier configured"; \
+		fi; \
+	fi
+
+eval:
+	@python3 ./evals/run_evals.py
+
+check-bands:
+	@python3 ./$(SDLC_SCRIPTS)/check-control-bands.py
+
+doctor:
+	@python3 ./$(SDLC_SCRIPTS)/sdlc_doctor.py $(ARGS)
+
+new-intent:
+	@if [ -z "$(TITLE)" ]; then echo "Usage: make new-intent TITLE='Feature Name'"; exit 1; fi
+	@bash ./$(SDLC_SCRIPTS)/new-intent.sh "$(TITLE)"
+
+audit:
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@if [ -f ./$(SDLC_SCRIPTS)/check_boundaries.py ] && [ -f ./$(BOUNDARIES_CFG) ]; then python3 ./$(SDLC_SCRIPTS)/check_boundaries.py --check; fi
+	@if [ -f ./$(SDLC_SCRIPTS)/check_feature_map.py ] && [ -f ./$(SURFACE_CFG) ] && [ -f ./docs/FEATURE-MAP.md ]; then python3 ./$(SDLC_SCRIPTS)/check_feature_map.py; fi
+
+update-sdlc:
+	@bash ./$(SDLC_SCRIPTS)/update-sdlc.sh $(ARGS)
+
+clean:
+	@echo "🧹 Cleaning TypeScript build artifacts and caches (preserving node_modules)..."
+	@rm -rf dist build .next .turbo coverage .eslintcache *.tsbuildinfo
+SDLC_EMBED_EOF
+        ;;
+    go)
+        cat << 'SDLC_EMBED_EOF' > Makefile
+SDLC_SCRIPTS ?= @SDLC_SCRIPTS_REL@
+BOUNDARIES_CFG ?= @BOUNDARIES_CFG_REL@
+SURFACE_CFG ?= @SURFACE_CFG_REL@
+
+.PHONY: all help init install-hooks verify verify-fast test lint format eval new-intent audit check-bands doctor update-sdlc clean
+
+all: verify
+
+help:
+	@echo "AI-Native SDLC Commands (@STACK@):"
+	@echo "  make init          - Initialize project and install Git enforcement hooks"
+	@echo "  make install-hooks - Configure .githooks as git core.hooksPath"
+	@echo "  make verify        - Run full local verification loop (gates + lint + tests + TODO gate)"
+	@echo "  make verify-fast   - Run fast verification loop (staged/affected checks)"
+	@echo "  make test          - Run Go test suite (go test ./...)"
+	@echo "  make lint          - Run artifact, directive, go vet, and golangci-lint checks"
+	@echo "  make format        - Format Go codebase with gofmt"
+	@echo "  make eval          - Run continuous AI regression evaluations"
+	@echo "  make check-bands   - Check statistical control bands and telemetry thresholds"
+	@echo "  make doctor        - Run read-only workspace health diagnostics (supports ARGS='--json --strict')"
+	@echo "  make new-intent    - Scaffold new intent (make new-intent TITLE='...')"
+	@echo "  make audit         - Run docs chain, directives, boundaries, and feature-map checks"
+	@echo "  make update-sdlc   - Safely update managed SDLC files (supports ARGS='--dry-run')"
+	@echo "  make clean         - Clean Go test/build caches and coverage outputs"
+
+init: install-hooks
+	@echo "✅ AI-Native SDLC project initialized."
+
+install-hooks:
+	@bash ./$(SDLC_SCRIPTS)/install-hooks.sh
+
+verify:
+	@bash ./$(SDLC_SCRIPTS)/verify.sh
+
+verify-fast:
+	@bash ./$(SDLC_SCRIPTS)/verify.sh --fast
+
+test:
+	@echo "🧪 Running Go tests..."
+	@if [ ! -f "go.mod" ]; then \
+		echo "[skip] No go.mod yet"; \
+	elif ! command -v go >/dev/null 2>&1; then \
+		echo "❌ Error: go.mod exists but 'go' was not found on PATH." >&2; \
+		exit 1; \
+	else \
+		go test ./...; \
+	fi
+	@echo "✓ All tests green."
+
+lint:
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@if [ ! -f "go.mod" ]; then \
+		echo "[skip] No go.mod yet"; \
+	elif ! command -v go >/dev/null 2>&1; then \
+		echo "❌ Error: go.mod exists but 'go' was not found on PATH." >&2; \
+		exit 1; \
+	else \
+		go vet ./...; \
+		if command -v golangci-lint >/dev/null 2>&1; then \
+			golangci-lint run; \
+		fi; \
+	fi
+
+format:
+	@echo "✨ Formatting Go codebase..."
+	@if [ -f "go.mod" ] && command -v gofmt >/dev/null 2>&1; then \
+		gofmt -w .; \
+	else \
+		echo "[skip] No go.mod yet or gofmt not found"; \
+	fi
+
+eval:
+	@python3 ./evals/run_evals.py
+
+check-bands:
+	@python3 ./$(SDLC_SCRIPTS)/check-control-bands.py
+
+doctor:
+	@python3 ./$(SDLC_SCRIPTS)/sdlc_doctor.py $(ARGS)
+
+new-intent:
+	@if [ -z "$(TITLE)" ]; then echo "Usage: make new-intent TITLE='Feature Name'"; exit 1; fi
+	@bash ./$(SDLC_SCRIPTS)/new-intent.sh "$(TITLE)"
+
+audit:
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@if [ -f ./$(SDLC_SCRIPTS)/check_boundaries.py ] && [ -f ./$(BOUNDARIES_CFG) ]; then python3 ./$(SDLC_SCRIPTS)/check_boundaries.py --check; fi
+	@if [ -f ./$(SDLC_SCRIPTS)/check_feature_map.py ] && [ -f ./$(SURFACE_CFG) ] && [ -f ./docs/FEATURE-MAP.md ]; then python3 ./$(SDLC_SCRIPTS)/check_feature_map.py; fi
+
+update-sdlc:
+	@bash ./$(SDLC_SCRIPTS)/update-sdlc.sh $(ARGS)
+
+clean:
+	@echo "🧹 Cleaning Go caches and build outputs..."
+	@if [ -f "go.mod" ] && command -v go >/dev/null 2>&1; then \
+		go clean -cache -testcache; \
+	fi
+	@rm -rf bin coverage.out coverage.html
+SDLC_EMBED_EOF
+        ;;
+    rust)
+        cat << 'SDLC_EMBED_EOF' > Makefile
+SDLC_SCRIPTS ?= @SDLC_SCRIPTS_REL@
+BOUNDARIES_CFG ?= @BOUNDARIES_CFG_REL@
+SURFACE_CFG ?= @SURFACE_CFG_REL@
+
+.PHONY: all help init install-hooks verify verify-fast test lint format eval new-intent audit check-bands doctor update-sdlc clean
+
+all: verify
+
+help:
+	@echo "AI-Native SDLC Commands (@STACK@):"
+	@echo "  make init          - Initialize project and install Git enforcement hooks"
+	@echo "  make install-hooks - Configure .githooks as git core.hooksPath"
+	@echo "  make verify        - Run full local verification loop (gates + lint + tests + TODO gate)"
+	@echo "  make verify-fast   - Run fast verification loop (staged/affected checks)"
+	@echo "  make test          - Run Rust test suite (cargo test)"
+	@echo "  make lint          - Run artifact, directive, cargo fmt --check, and clippy checks"
+	@echo "  make format        - Format Rust codebase with cargo fmt"
+	@echo "  make eval          - Run continuous AI regression evaluations"
+	@echo "  make check-bands   - Check statistical control bands and telemetry thresholds"
+	@echo "  make doctor        - Run read-only workspace health diagnostics (supports ARGS='--json --strict')"
+	@echo "  make new-intent    - Scaffold new intent (make new-intent TITLE='...')"
+	@echo "  make audit         - Run docs chain, directives, boundaries, and feature-map checks"
+	@echo "  make update-sdlc   - Safely update managed SDLC files (supports ARGS='--dry-run')"
+	@echo "  make clean         - Clean Cargo build artifacts and coverage outputs"
+
+init: install-hooks
+	@echo "✅ AI-Native SDLC project initialized."
+
+install-hooks:
+	@bash ./$(SDLC_SCRIPTS)/install-hooks.sh
+
+verify:
+	@bash ./$(SDLC_SCRIPTS)/verify.sh
+
+verify-fast:
+	@bash ./$(SDLC_SCRIPTS)/verify.sh --fast
+
+test:
+	@echo "🧪 Running Rust tests..."
+	@if [ ! -f "Cargo.toml" ]; then \
+		echo "[skip] No Cargo.toml yet"; \
+	elif ! command -v cargo >/dev/null 2>&1; then \
+		echo "❌ Error: Cargo.toml exists but 'cargo' was not found on PATH." >&2; \
+		exit 1; \
+	else \
+		cargo test; \
+	fi
+	@echo "✓ All tests green."
+
+lint:
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@if [ ! -f "Cargo.toml" ]; then \
+		echo "[skip] No Cargo.toml yet"; \
+	elif ! command -v cargo >/dev/null 2>&1; then \
+		echo "❌ Error: Cargo.toml exists but 'cargo' was not found on PATH." >&2; \
+		exit 1; \
+	else \
+		cargo fmt --check; \
+		cargo clippy --all-targets -- -D warnings; \
+	fi
+
+format:
+	@echo "✨ Formatting Rust codebase..."
+	@if [ -f "Cargo.toml" ] && command -v cargo >/dev/null 2>&1; then \
+		cargo fmt; \
+	else \
+		echo "[skip] No Cargo.toml yet or cargo not found"; \
+	fi
+
+eval:
+	@python3 ./evals/run_evals.py
+
+check-bands:
+	@python3 ./$(SDLC_SCRIPTS)/check-control-bands.py
+
+doctor:
+	@python3 ./$(SDLC_SCRIPTS)/sdlc_doctor.py $(ARGS)
+
+new-intent:
+	@if [ -z "$(TITLE)" ]; then echo "Usage: make new-intent TITLE='Feature Name'"; exit 1; fi
+	@bash ./$(SDLC_SCRIPTS)/new-intent.sh "$(TITLE)"
+
+audit:
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@if [ -f ./$(SDLC_SCRIPTS)/check_boundaries.py ] && [ -f ./$(BOUNDARIES_CFG) ]; then python3 ./$(SDLC_SCRIPTS)/check_boundaries.py --check; fi
+	@if [ -f ./$(SDLC_SCRIPTS)/check_feature_map.py ] && [ -f ./$(SURFACE_CFG) ] && [ -f ./docs/FEATURE-MAP.md ]; then python3 ./$(SDLC_SCRIPTS)/check_feature_map.py; fi
+
+update-sdlc:
+	@bash ./$(SDLC_SCRIPTS)/update-sdlc.sh $(ARGS)
+
+clean:
+	@echo "🧹 Cleaning Cargo artifacts and coverage outputs..."
+	@if [ -f "Cargo.toml" ] && command -v cargo >/dev/null 2>&1; then \
+		cargo clean; \
+	fi
+	@rm -rf coverage
+SDLC_EMBED_EOF
+        ;;
+    generic|*)
+        cat << 'SDLC_EMBED_EOF' > Makefile
+SDLC_SCRIPTS ?= @SDLC_SCRIPTS_REL@
+BOUNDARIES_CFG ?= @BOUNDARIES_CFG_REL@
+SURFACE_CFG ?= @SURFACE_CFG_REL@
+
+.PHONY: all help init install-hooks verify verify-fast test lint format eval new-intent audit check-bands doctor update-sdlc clean
+
+all: verify
+
+help:
+	@echo "AI-Native SDLC Commands (@STACK@):"
+	@echo "  make init          - Initialize project and install Git enforcement hooks"
+	@echo "  make install-hooks - Configure .githooks as git core.hooksPath"
+	@echo "  make verify        - Run full local verification loop (gates + lint + tests + TODO gate)"
+	@echo "  make verify-fast   - Run fast verification loop (staged/affected checks)"
+	@echo "  make test          - Run test suite (tests/ unittest or scripts/test.sh)"
+	@echo "  make lint          - Run artifact, directive, and agent-surface checks"
+	@echo "  make format        - Format codebase (placeholder until formatter configured)"
+	@echo "  make eval          - Run continuous AI regression evaluations"
+	@echo "  make check-bands   - Check statistical control bands and telemetry thresholds"
+	@echo "  make doctor        - Run read-only workspace health diagnostics (supports ARGS='--json --strict')"
+	@echo "  make new-intent    - Scaffold new intent (make new-intent TITLE='...')"
+	@echo "  make audit         - Run docs chain, directives, boundaries, and feature-map checks"
+	@echo "  make update-sdlc   - Safely update managed SDLC files (supports ARGS='--dry-run')"
+	@echo "  make clean         - Remove temporary build and cache artifacts"
+
+init: install-hooks
+	@echo "✅ AI-Native SDLC project initialized."
+
+install-hooks:
+	@bash ./$(SDLC_SCRIPTS)/install-hooks.sh
+
+verify:
+	@bash ./$(SDLC_SCRIPTS)/verify.sh
+
+verify-fast:
+	@bash ./$(SDLC_SCRIPTS)/verify.sh --fast
+
+test:
+	@echo "🧪 Running tests..."
+	@if [ -d "tests" ] && command -v python3 >/dev/null 2>&1; then \
+		python3 -m unittest discover -s tests -v; \
+	elif [ -x "./scripts/test.sh" ]; then \
+		./scripts/test.sh; \
+	else \
+		echo "[skip] No tests/ directory or executable scripts/test.sh yet"; \
+	fi
+	@echo "✓ All tests green."
+
+lint:
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@python3 ./$(SDLC_SCRIPTS)/agent_surfaces.py check
+
+format:
+	@echo "[skip] No project-specific formatter configured."
+
+eval:
+	@python3 ./evals/run_evals.py
+
+check-bands:
+	@python3 ./$(SDLC_SCRIPTS)/check-control-bands.py
+
+doctor:
+	@python3 ./$(SDLC_SCRIPTS)/sdlc_doctor.py $(ARGS)
+
+new-intent:
+	@if [ -z "$(TITLE)" ]; then echo "Usage: make new-intent TITLE='Feature Name'"; exit 1; fi
+	@bash ./$(SDLC_SCRIPTS)/new-intent.sh "$(TITLE)"
+
+audit:
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@if [ -f ./$(SDLC_SCRIPTS)/check_boundaries.py ] && [ -f ./$(BOUNDARIES_CFG) ]; then python3 ./$(SDLC_SCRIPTS)/check_boundaries.py --check; fi
+	@if [ -f ./$(SDLC_SCRIPTS)/check_feature_map.py ] && [ -f ./$(SURFACE_CFG) ] && [ -f ./docs/FEATURE-MAP.md ]; then python3 ./$(SDLC_SCRIPTS)/check_feature_map.py; fi
+
+update-sdlc:
+	@bash ./$(SDLC_SCRIPTS)/update-sdlc.sh $(ARGS)
+
+clean:
+	@echo "🧹 Cleaning temporary build and cache artifacts..."
+	@rm -rf build dist .cache coverage
+	@find . -path './.venv' -prune -o -path './.git' -prune -o -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
+	@find . -path './.venv' -prune -o -path './.git' -prune -o -type f \( -name '*.pyc' -o -name '*.pyo' -o -name '*.pyd' \) -delete 2>/dev/null || true
+SDLC_EMBED_EOF
+        ;;
+esac
 
 if [ "$WITH_CI" = true ]; then
-cat << 'SDLC_EMBED_EOF' > .github/workflows/sdlc-ci.yml
+    case "$STACK" in
+        python)
+            cat << 'SDLC_EMBED_EOF' > .github/workflows/sdlc-ci.yml
 name: SDLC CI
 on:
   pull_request:
@@ -12302,7 +15058,7 @@ jobs:
     name: Docs & SDLC Gates (zero-dependency)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py
@@ -12328,15 +15084,276 @@ jobs:
     name: Verify Review Policies & Harness
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: '3.x'
+          python-version: '3.14'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+      - name: Install Python dependencies (if present)
+        run: |
+          if [ -f uv.lock ]; then
+            uv sync --locked --dev
+          elif [ -f pyproject.toml ]; then
+            uv sync --dev
+          elif [ -f requirements.txt ]; then
+            uv pip install --system -r requirements.txt
+          fi
       - run: make verify
       - run: make eval
 SDLC_EMBED_EOF
+            ;;
+        typescript)
+            cat << 'SDLC_EMBED_EOF' > .github/workflows/sdlc-ci.yml
+name: SDLC CI
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  docs:
+    name: Docs & SDLC Gates (zero-dependency)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py
+      - name: Verify Branch Source Traceability on PR
+        if: github.event_name == 'pull_request'
+        run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py --require-plan-for-code --base "origin/${{ github.base_ref }}"
+      - run: python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check
+      - run: python3 @SDLC_SCRIPTS_REL@/check_agents_md.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_feature_map.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_boundaries.py --check
+      - name: Check Personal Agent Config & Home-Path Leaks
+        run: |
+          set -euo pipefail
+          if git ls-files --error-unmatch .claude/settings.local.json 2>/dev/null; then
+            echo "::error::.claude/settings.local.json is tracked."
+            exit 1
+          fi
+          if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- .claude .agents .codex .github/agents docs; then
+            echo "::error::A tracked agent config or docs file contains an absolute workstation home path."
+            exit 1
+          fi
+  verify:
+    name: Verify Review Policies & Harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Setup pnpm (if pnpm-lock.yaml exists)
+        if: hashFiles('pnpm-lock.yaml') != ''
+        uses: pnpm/action-setup@v6
+      - name: Install Node dependencies (if package.json exists)
+        run: |
+          if [ -f package.json ]; then
+            if [ -f pnpm-lock.yaml ] && command -v pnpm >/dev/null 2>&1; then
+              pnpm install --frozen-lockfile
+            elif [ -f package-lock.json ]; then
+              npm ci
+            else
+              npm install
+            fi
+          fi
+      - run: make verify
+      - run: make eval
+SDLC_EMBED_EOF
+            ;;
+        go)
+            cat << 'SDLC_EMBED_EOF' > .github/workflows/sdlc-ci.yml
+name: SDLC CI
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  docs:
+    name: Docs & SDLC Gates (zero-dependency)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py
+      - name: Verify Branch Source Traceability on PR
+        if: github.event_name == 'pull_request'
+        run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py --require-plan-for-code --base "origin/${{ github.base_ref }}"
+      - run: python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check
+      - run: python3 @SDLC_SCRIPTS_REL@/check_agents_md.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_feature_map.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_boundaries.py --check
+      - name: Check Personal Agent Config & Home-Path Leaks
+        run: |
+          set -euo pipefail
+          if git ls-files --error-unmatch .claude/settings.local.json 2>/dev/null; then
+            echo "::error::.claude/settings.local.json is tracked."
+            exit 1
+          fi
+          if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- .claude .agents .codex .github/agents docs; then
+            echo "::error::A tracked agent config or docs file contains an absolute workstation home path."
+            exit 1
+          fi
+  verify:
+    name: Verify Review Policies & Harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Setup Go (from go.mod)
+        if: hashFiles('go.mod') != ''
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Setup Go (stable fallback)
+        if: hashFiles('go.mod') == ''
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - run: make verify
+      - run: make eval
+SDLC_EMBED_EOF
+            ;;
+        rust)
+            cat << 'SDLC_EMBED_EOF' > .github/workflows/sdlc-ci.yml
+name: SDLC CI
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  docs:
+    name: Docs & SDLC Gates (zero-dependency)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py
+      - name: Verify Branch Source Traceability on PR
+        if: github.event_name == 'pull_request'
+        run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py --require-plan-for-code --base "origin/${{ github.base_ref }}"
+      - run: python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check
+      - run: python3 @SDLC_SCRIPTS_REL@/check_agents_md.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_feature_map.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_boundaries.py --check
+      - name: Check Personal Agent Config & Home-Path Leaks
+        run: |
+          set -euo pipefail
+          if git ls-files --error-unmatch .claude/settings.local.json 2>/dev/null; then
+            echo "::error::.claude/settings.local.json is tracked."
+            exit 1
+          fi
+          if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- .claude .agents .codex .github/agents docs; then
+            echo "::error::A tracked agent config or docs file contains an absolute workstation home path."
+            exit 1
+          fi
+  verify:
+    name: Verify Review Policies & Harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: make verify
+      - run: make eval
+SDLC_EMBED_EOF
+            ;;
+        generic|*)
+            cat << 'SDLC_EMBED_EOF' > .github/workflows/sdlc-ci.yml
+name: SDLC CI
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  docs:
+    name: Docs & SDLC Gates (zero-dependency)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py
+      - name: Verify Branch Source Traceability on PR
+        if: github.event_name == 'pull_request'
+        run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py --require-plan-for-code --base "origin/${{ github.base_ref }}"
+      - run: python3 @SDLC_SCRIPTS_REL@/generate_docs_index.py --check
+      - run: python3 @SDLC_SCRIPTS_REL@/check_agents_md.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_feature_map.py
+      - run: python3 @SDLC_SCRIPTS_REL@/check_boundaries.py --check
+      - name: Check Personal Agent Config & Home-Path Leaks
+        run: |
+          set -euo pipefail
+          if git ls-files --error-unmatch .claude/settings.local.json 2>/dev/null; then
+            echo "::error::.claude/settings.local.json is tracked."
+            exit 1
+          fi
+          if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- .claude .agents .codex .github/agents docs; then
+            echo "::error::A tracked agent config or docs file contains an absolute workstation home path."
+            exit 1
+          fi
+  verify:
+    name: Verify Review Policies & Harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - run: make verify
+      - run: make eval
+SDLC_EMBED_EOF
+            ;;
+    esac
 fi
 
 if [ ! -f ".gitignore" ] || [ "$EMIT_FORCE" = true ]; then
@@ -12368,6 +15385,36 @@ __pycache__/
 .playwright-mcp/
 gha-creds-*.json
 mypy-output.txt
+SDLC_EMBED_EOF
+fi
+
+if [ ! -f ".editorconfig" ] || [ "$EMIT_FORCE" = true ]; then
+cat << 'SDLC_EMBED_EOF' > .editorconfig
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{yml,yaml,json,ts,tsx,js,jsx,mjs,cjs,css,html}]
+indent_style = space
+indent_size = 2
+
+[Makefile]
+indent_style = tab
+
+[Makefile.*]
+indent_style = tab
+
+[*.go]
+indent_style = tab
+
+[*.md]
+trim_trailing_whitespace = false
 SDLC_EMBED_EOF
 fi
 
@@ -12552,6 +15599,7 @@ user_owned_set = {
     "DSH.md",
     ".github/dependabot.yml",
     ".gitignore",
+    ".editorconfig",
     ".claude/settings.json",
     ".agents/hooks.json",
     "docs/REVIEW.md",
@@ -12691,6 +15739,7 @@ user_owned_set = {
     "DSH.md",
     ".github/dependabot.yml",
     ".gitignore",
+    ".editorconfig",
     ".claude/settings.json",
     ".agents/hooks.json",
     "docs/REVIEW.md",
@@ -12790,7 +15839,7 @@ MANAGED_LEGACY_AGENTS = {
 # User-owned entry/hook files upgraded when untouched since the last bootstrap (sha == manifest or corpus).
 PRISTINE_UPGRADE = {
     "AGENTS.md", "CLAUDE.md", "DSH.md", "README.md", "Makefile", ".gitignore",
-    ".claude/settings.json", ".agents/hooks.json",
+    ".editorconfig", ".claude/settings.json", ".agents/hooks.json",
 }
 # Bootstrap-authored sentences inside living user-owned docs (applied BEFORE generic path rewrites).
 TEXT_REWRITES = {
@@ -12811,9 +15860,10 @@ TEXT_REWRITES = {
 SDLC_SCRIPT_NAMES = [
     "agent_guard.py", "agent_surfaces.py", "audit_eval_integrity.py", "audit_live_coverage_template.py",
     "check-artifacts.sh", "check-control-bands.py", "check_affected_tests.py", "check_agents_md.py",
-    "check_boundaries.py", "check_docs_chain.py", "check_feature_map.py", "generate_docs_index.py",
-    "install-hooks.sh", "mypy_ratchet.py", "new-intent.sh", "update-sdlc.sh", "validate_eval_graders.py",
-    "verify.sh", "verify_live_receipt.py",
+    "check_boundaries.py", "check_docs_chain.py", "check_feature_map.py", "check_todos.py",
+    "generate_docs_index.py", "install-hooks.sh", "mypy_ratchet.py", "new-intent.sh",
+    "sdlc_doctor.py", "update-sdlc.sh", "validate_eval_graders.py", "verify.sh",
+    "verify_live_receipt.py",
 ]
 LAYOUT_CONFIG_MOVES = [
     ("sdlc-guard.json", ".sdlc/guard.json"), ("sdlc-surface.json", ".sdlc/surface.json"),

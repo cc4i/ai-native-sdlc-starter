@@ -20,11 +20,14 @@ This is the single rulebook for every coding agent in this repository: Google An
 
 | Command | Contract |
 | :--- | :--- |
-| `make verify` | Docs chain, index, directive, agent-surface, boundary, and feature-map checks, lint, and the full test suite. Must exit 0. |
-| `make verify-fast` | Step 1–2 gates, `build_bootstrap.py --check`, and the parallel test suite without the bootstrap E2E tests; used by the pre-commit hook. |
+| `make verify` | Docs chain, index, directive, agent-surface, boundary, and feature-map checks, lint, `mypy` ratchet, diff `TODO`/`FIXME` gate, and full test suite. Must exit 0. |
+| `make verify-fast` | Step 1–2 gates, `build_bootstrap.py --check`, staged `TODO`/`FIXME` gate, and parallel test suite without bootstrap E2E tests; used by pre-commit. |
 | `make build-bootstrap` | Regenerate `bootstrap.sh` from `scripts/bootstrap/` and packed sources (`python3 scripts/build_bootstrap.py build`). |
 | `make test` | Unit and integration tests. |
-| `make lint` / `make format` | Lint and auto-format. |
+| `make lint` / `make format` | Lint (`ruff`) and auto-format. |
+| `make typecheck` | Run `mypy src scripts` against `mypy-baseline.json` via `scripts/mypy_ratchet.py`. |
+| `make doctor` | Run read-only workspace health diagnostics (`scripts/sdlc_doctor.py`; supports `ARGS='--json --strict'`, `python3` >= 3.9). |
+| `make clean` | Remove temporary build, test, lint, and type caches while preserving `.venv`. |
 | `make eval` | AI regression evals with integrity lock. |
 | `make new-intent TITLE="..."` | Scaffold a dated intent from the template. |
 | `make review-pr` | Deterministic secret and AST scan of the branch diff. `python3 -m src.cli review-pr --spec <spec>` adds spec compliance; `--semantic` or `--provider` (with an API key) adds an LLM review. |

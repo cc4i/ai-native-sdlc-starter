@@ -358,6 +358,18 @@
       "target": "\"${SDLC_SCRIPTS_REL}/check_boundaries.py\""
     },
     {
+      "id": "check-todos",
+      "mode": "verbatim",
+      "source": "scripts/check_todos.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/check_todos.py\""
+    },
+    {
+      "id": "sdlc-doctor",
+      "mode": "verbatim",
+      "source": "scripts/sdlc_doctor.py",
+      "target": "\"${SDLC_SCRIPTS_REL}/sdlc_doctor.py\""
+    },
+    {
       "id": "new-intent",
       "mode": "verbatim",
       "source": "scripts/new-intent.sh",
@@ -388,9 +400,33 @@
       "target": "\"${BOUNDARIES_CFG_REL}\""
     },
     {
-      "id": "verify-sh",
+      "id": "verify-python",
       "mode": "template",
-      "source": "scripts/bootstrap/templates/verify.sh",
+      "source": "scripts/bootstrap/templates/verify.python.sh",
+      "target": "\"${SDLC_SCRIPTS_REL}/verify.sh\""
+    },
+    {
+      "id": "verify-typescript",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/verify.typescript.sh",
+      "target": "\"${SDLC_SCRIPTS_REL}/verify.sh\""
+    },
+    {
+      "id": "verify-go",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/verify.go.sh",
+      "target": "\"${SDLC_SCRIPTS_REL}/verify.sh\""
+    },
+    {
+      "id": "verify-rust",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/verify.rust.sh",
+      "target": "\"${SDLC_SCRIPTS_REL}/verify.sh\""
+    },
+    {
+      "id": "verify-generic",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/verify.generic.sh",
       "target": "\"${SDLC_SCRIPTS_REL}/verify.sh\""
     },
     {
@@ -478,15 +514,63 @@
       "target": "evals/manifest.json"
     },
     {
-      "id": "makefile",
+      "id": "makefile-python",
       "mode": "template",
-      "source": "scripts/bootstrap/templates/Makefile",
+      "source": "scripts/bootstrap/templates/Makefile.python",
       "target": "Makefile"
     },
     {
-      "id": "sdlc-ci",
+      "id": "makefile-typescript",
       "mode": "template",
-      "source": "scripts/bootstrap/templates/sdlc-ci.yml",
+      "source": "scripts/bootstrap/templates/Makefile.typescript",
+      "target": "Makefile"
+    },
+    {
+      "id": "makefile-go",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/Makefile.go",
+      "target": "Makefile"
+    },
+    {
+      "id": "makefile-rust",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/Makefile.rust",
+      "target": "Makefile"
+    },
+    {
+      "id": "makefile-generic",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/Makefile.generic",
+      "target": "Makefile"
+    },
+    {
+      "id": "sdlc-ci-python",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/sdlc-ci.python.yml",
+      "target": ".github/workflows/sdlc-ci.yml"
+    },
+    {
+      "id": "sdlc-ci-typescript",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/sdlc-ci.typescript.yml",
+      "target": ".github/workflows/sdlc-ci.yml"
+    },
+    {
+      "id": "sdlc-ci-go",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/sdlc-ci.go.yml",
+      "target": ".github/workflows/sdlc-ci.yml"
+    },
+    {
+      "id": "sdlc-ci-rust",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/sdlc-ci.rust.yml",
+      "target": ".github/workflows/sdlc-ci.yml"
+    },
+    {
+      "id": "sdlc-ci-generic",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/sdlc-ci.generic.yml",
       "target": ".github/workflows/sdlc-ci.yml"
     },
     {
@@ -494,6 +578,12 @@
       "mode": "template",
       "source": "scripts/bootstrap/templates/gitignore.txt",
       "target": ".gitignore"
+    },
+    {
+      "id": "editorconfig",
+      "mode": "verbatim",
+      "source": ".editorconfig",
+      "target": ".editorconfig"
     },
     {
       "id": "bands-yaml",

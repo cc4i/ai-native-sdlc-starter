@@ -3,6 +3,7 @@ name = "ai-native-sdlc"
 version = "1.1.0"
 description = "Enterprise-grade starter template and CLI for the AI-Native Software Development Life Cycle"
 readme = "README.md"
+license = "MIT"
 authors = [
     { name = "Antigravity Team", email = "sdlc@antigravity.ai" }
 ]
@@ -16,6 +17,7 @@ ai-sdlc = "src.cli:main"
 
 [dependency-groups]
 dev = [
+    "mypy>=1.14.0",
     "pytest>=8.0.0",
     "pytest-xdist>=3.6.0",
     "ruff>=0.5.0",
@@ -35,6 +37,21 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
+
+[tool.mypy]
+python_version = "3.14"
+mypy_path = "."
+explicit_package_bases = true
+warn_unused_configs = true
+exclude = [
+  "^scripts/bootstrap/templates/",
+  "^\\.venv/",
+  "^build/",
+]
+
+[[tool.mypy.overrides]]
+module = ["yaml", "yaml.*", "pytest", "pytest.*", "ruff", "ruff.*"]
+ignore_missing_imports = true
 
 [[tool.uv.index]]
 url = "https://pypi.org/simple"

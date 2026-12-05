@@ -153,6 +153,8 @@ class TestDualLayoutResolution(unittest.TestCase):
                     "verify_live_receipt.py",
                     "check-control-bands.py",
                     "check_affected_tests.py",
+                    "check_todos.py",
+                    "sdlc_doctor.py",
                 ):
                     _copy_script(py_name, script_dir)
 
@@ -175,9 +177,24 @@ class TestDualLayoutResolution(unittest.TestCase):
                     "check-control-bands.py",
                     "audit_eval_integrity.py",
                     "validate_eval_graders.py",
+                    "check_todos.py",
                 ):
                     res = _run([sys.executable, str(script_dir / script_name)], other_cwd)
                     self.assertEqual(res.returncode, 0, f"{layout}/{script_name} failed:\n{res.stdout}\n{res.stderr}")
+
+                res_doc = _run([sys.executable, str(script_dir / "sdlc_doctor.py"), "--json"], other_cwd)
+                self.assertIn(res_doc.returncode, (0, 1), f"{layout}/sdlc_doctor.py crashed:\n{res_doc.stdout}\n{res_doc.stderr}")
+                doc_payload = json.loads(res_doc.stdout)
+                self.assertEqual(Path(doc_payload["repo_root"]).resolve(), repo.resolve())
+                self.assertEqual(doc_payload["layout"], "tidy" if layout == "tidy" else "legacy")
+                checks_by_id = {c["id"]: c for c in doc_payload["checks"]}
+                expected_guard = "guard.json" if layout == "tidy" else "sdlc-guard.json"
+                self.assertEqual(checks_by_id["guard_config"]["status"], "pass")
+                self.assertIn(expected_guard, checks_by_id["guard_config"]["detail"])
+                for check_id in ("docs_chain", "docs_index", "boundaries"):
+                    self.assertEqual(checks_by_id[check_id]["status"], "pass", checks_by_id[check_id])
+                failing_ids = [cid for cid, chk in checks_by_id.items() if chk["status"] == "fail"]
+                self.assertEqual(failing_ids, ["agent_surfaces"], failing_ids)
 
                 res_aff = _run([sys.executable, str(script_dir / "check_affected_tests.py"), "--dry-run", "--working-tree"], other_cwd)
                 self.assertEqual(res_aff.returncode, 0, res_aff.stdout + res_aff.stderr)

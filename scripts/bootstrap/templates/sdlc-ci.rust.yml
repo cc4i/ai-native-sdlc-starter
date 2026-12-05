@@ -14,7 +14,7 @@ jobs:
     name: Docs & SDLC Gates (zero-dependency)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - run: python3 @SDLC_SCRIPTS_REL@/check_docs_chain.py
@@ -40,11 +40,15 @@ jobs:
     name: Verify Review Policies & Harness
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: '3.x'
+          python-version: '3.14'
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
       - run: make verify
       - run: make eval

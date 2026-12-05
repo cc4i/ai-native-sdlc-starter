@@ -32,7 +32,8 @@ def parse(stream: Iterable[str]) -> collections.Counter[str]:
         match = _ERROR.match(raw.rstrip("\n"))
         if match is None:
             continue
-        found[f"{match['file']}\t{match['code']}"] += 1
+        file_path = match["file"].replace("\\", "/")
+        found[f"{file_path}\t{match['code']}"] += 1
     return found
 
 

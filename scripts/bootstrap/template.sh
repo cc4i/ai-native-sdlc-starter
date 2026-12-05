@@ -256,8 +256,9 @@ if [ $# -eq 0 ]; then
     usage 0
 fi
 
-for arg in "$@"; do
-    case $arg in
+while [ $# -gt 0 ]; do
+    arg="$1"
+    case "$arg" in
         -h|--help)
             usage 0
             ;;
@@ -268,6 +269,22 @@ for arg in "$@"; do
         --stack=*)
             STACK="${arg#*=}"
             STACK_EXPLICIT=true
+            ;;
+        --stack)
+            STACK_EXPLICIT=true
+            if [ $# -ge 2 ]; then
+                case "$2" in
+                    -*)
+                        STACK=""
+                        ;;
+                    *)
+                        STACK="$2"
+                        shift
+                        ;;
+                esac
+            else
+                STACK=""
+            fi
             ;;
         --tools=*)
             TOOLS_ARG="${arg#*=}"
@@ -326,7 +343,20 @@ for arg in "$@"; do
             TARGET_DIR="$arg"
             ;;
     esac
+    shift
 done
+
+if [ "$STACK_EXPLICIT" = true ]; then
+    STACK="$(printf '%s' "$STACK" | tr '[:upper:]' '[:lower:]')"
+    case "$STACK" in
+        python|typescript|go|rust|generic)
+            ;;
+        *)
+            echo -e "${RED}❌ Error: Unsupported --stack '${STACK}'. Expected one of: python, typescript, go, rust, generic.${RESET}" >&2
+            exit 1
+            ;;
+    esac
+fi
 
 if { [ "$DRY_RUN" = true ] || [ "$INTERACTIVE" = true ]; } && [ "$UPDATE_MODE" = false ]; then
     echo -e "${RED}❌ Error: --dry-run and --interactive can only be used with --update.${RESET}" >&2
@@ -651,6 +681,14 @@ if [ -z "$PROJECT_NAME" ]; then
     PROJECT_NAME="$(basename "$TARGET_DIR_FULL")"
 fi
 
+if [ "$STACK_EXPLICIT" = false ] && [ -n "$STACK" ]; then
+    STACK="$(printf '%s' "$STACK" | tr '[:upper:]' '[:lower:]')"
+    case "$STACK" in
+        python|typescript|go|rust|generic) ;;
+        *) STACK="" ;;
+    esac
+fi
+
 if [ "$STACK_EXPLICIT" = true ]; then
     STACK_SOURCE="flag"
 elif [ -n "$STACK" ]; then
@@ -845,6 +883,8 @@ if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}🛡️  (5/7) Installing T
 : SDLC_EMBED mypy-ratchet
 : SDLC_EMBED check-affected-tests
 : SDLC_EMBED check-boundaries
+: SDLC_EMBED check-todos
+: SDLC_EMBED sdlc-doctor
 : SDLC_EMBED new-intent
 : SDLC_EMBED check-artifacts
 : SDLC_EMBED dependabot
@@ -898,7 +938,23 @@ EOF
 
 : SDLC_EMBED boundaries-json
 
-: SDLC_EMBED verify-sh
+case "$STACK" in
+    python)
+        : SDLC_EMBED verify-python
+        ;;
+    typescript)
+        : SDLC_EMBED verify-typescript
+        ;;
+    go)
+        : SDLC_EMBED verify-go
+        ;;
+    rust)
+        : SDLC_EMBED verify-rust
+        ;;
+    generic|*)
+        : SDLC_EMBED verify-generic
+        ;;
+esac
 
 : SDLC_EMBED update-sdlc
 
@@ -942,14 +998,50 @@ chmod +x "${SDLC_SCRIPTS_REL}"/*.sh "${SDLC_SCRIPTS_REL}"/*.py evals/*.py .githo
 # ------------------------------------------------------------------------------
 if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}📦 (7/7) Generating Makefile, CI workflows, .gitignore, and docs/INDEX.md...${RESET}"; fi
 
-: SDLC_EMBED makefile
+case "$STACK" in
+    python)
+        : SDLC_EMBED makefile-python
+        ;;
+    typescript)
+        : SDLC_EMBED makefile-typescript
+        ;;
+    go)
+        : SDLC_EMBED makefile-go
+        ;;
+    rust)
+        : SDLC_EMBED makefile-rust
+        ;;
+    generic|*)
+        : SDLC_EMBED makefile-generic
+        ;;
+esac
 
 if [ "$WITH_CI" = true ]; then
-: SDLC_EMBED sdlc-ci
+    case "$STACK" in
+        python)
+            : SDLC_EMBED sdlc-ci-python
+            ;;
+        typescript)
+            : SDLC_EMBED sdlc-ci-typescript
+            ;;
+        go)
+            : SDLC_EMBED sdlc-ci-go
+            ;;
+        rust)
+            : SDLC_EMBED sdlc-ci-rust
+            ;;
+        generic|*)
+            : SDLC_EMBED sdlc-ci-generic
+            ;;
+    esac
 fi
 
 if [ ! -f ".gitignore" ] || [ "$EMIT_FORCE" = true ]; then
 : SDLC_EMBED gitignore
+fi
+
+if [ ! -f ".editorconfig" ] || [ "$EMIT_FORCE" = true ]; then
+: SDLC_EMBED editorconfig
 fi
 
 if [ ! -f "${BANDS_CFG_REL}" ] || [ "$EMIT_FORCE" = true ]; then
@@ -1023,6 +1115,7 @@ user_owned_set = {
     "DSH.md",
     ".github/dependabot.yml",
     ".gitignore",
+    ".editorconfig",
     ".claude/settings.json",
     ".agents/hooks.json",
     "docs/REVIEW.md",
@@ -1162,6 +1255,7 @@ user_owned_set = {
     "DSH.md",
     ".github/dependabot.yml",
     ".gitignore",
+    ".editorconfig",
     ".claude/settings.json",
     ".agents/hooks.json",
     "docs/REVIEW.md",
@@ -1261,7 +1355,7 @@ MANAGED_LEGACY_AGENTS = {
 # User-owned entry/hook files upgraded when untouched since the last bootstrap (sha == manifest or corpus).
 PRISTINE_UPGRADE = {
     "AGENTS.md", "CLAUDE.md", "DSH.md", "README.md", "Makefile", ".gitignore",
-    ".claude/settings.json", ".agents/hooks.json",
+    ".editorconfig", ".claude/settings.json", ".agents/hooks.json",
 }
 # Bootstrap-authored sentences inside living user-owned docs (applied BEFORE generic path rewrites).
 TEXT_REWRITES = {
@@ -1282,9 +1376,10 @@ TEXT_REWRITES = {
 SDLC_SCRIPT_NAMES = [
     "agent_guard.py", "agent_surfaces.py", "audit_eval_integrity.py", "audit_live_coverage_template.py",
     "check-artifacts.sh", "check-control-bands.py", "check_affected_tests.py", "check_agents_md.py",
-    "check_boundaries.py", "check_docs_chain.py", "check_feature_map.py", "generate_docs_index.py",
-    "install-hooks.sh", "mypy_ratchet.py", "new-intent.sh", "update-sdlc.sh", "validate_eval_graders.py",
-    "verify.sh", "verify_live_receipt.py",
+    "check_boundaries.py", "check_docs_chain.py", "check_feature_map.py", "check_todos.py",
+    "generate_docs_index.py", "install-hooks.sh", "mypy_ratchet.py", "new-intent.sh",
+    "sdlc_doctor.py", "update-sdlc.sh", "validate_eval_graders.py", "verify.sh",
+    "verify_live_receipt.py",
 ]
 LAYOUT_CONFIG_MOVES = [
     ("sdlc-guard.json", ".sdlc/guard.json"), ("sdlc-surface.json", ".sdlc/surface.json"),

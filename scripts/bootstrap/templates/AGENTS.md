@@ -23,9 +23,12 @@ This is the single rulebook for every coding agent in this repository: Google An
 
 | Command | Contract |
 | :--- | :--- |
-| `make verify` | Docs chain, index, directive, agent-surface, boundary, and feature-map checks; syntax checks; the test suite; anti-shortcut scan. Must exit 0. |
-| `make test` | Unit and integration tests. |
-| `make lint` / `make format` | Artifact and directive checks; `format` is a placeholder until you configure a formatter. |
+| `make verify` | Docs chain, index, directive, agent-surface, boundary, and feature-map checks; stack lint/syntax; test suite; diff-scoped `TODO`/`FIXME` gate. Must exit 0. |
+| `make verify-fast` | Fast verification loop (`verify.sh --fast`): affected tests (`@SDLC_SCRIPTS_REL@/check_affected_tests.py --run`) and staged diff `TODO`/`FIXME` check. |
+| `make test` | Stack-native unit and integration tests (`pytest`/`unittest`, `pnpm`/`npm`/`vitest`, `go test`, `cargo test`, or `tests/`; skips cleanly when uninitialized). |
+| `make lint` / `make format` | Artifact and directive checks plus stack-native lint/typecheck and formatting (`ruff`/`mypy`, `tsc`/`eslint`/`prettier`, `go vet`/`gofmt`, `cargo clippy`/`fmt`). |
+| `make doctor` | Read-only workspace health diagnostic (`@SDLC_SCRIPTS_REL@/sdlc_doctor.py`; supports `ARGS='--json --strict'`, requires `python3` >= 3.9). |
+| `make clean` | Remove stack build artifacts and caches while preserving virtual environments and `node_modules`. |
 | `make eval` | AI regression evals (plus the eval integrity lock when installed with `--with-eval-integrity`). |
 | `make new-intent TITLE="..."` | Scaffold a dated intent from the template. |
 | `python3 @SDLC_SCRIPTS_REL@/agent_surfaces.py check` | Fails when skills, subagents, hooks, adapters, or this matrix drift. |

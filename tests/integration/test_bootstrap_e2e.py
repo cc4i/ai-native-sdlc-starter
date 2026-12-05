@@ -377,12 +377,15 @@ class TestBootstrapE2E(unittest.TestCase):
                 ".sdlc/scripts/mypy_ratchet.py",
                 ".sdlc/scripts/check_affected_tests.py",
                 ".sdlc/scripts/check_boundaries.py",
+                ".sdlc/scripts/check_todos.py",
+                ".sdlc/scripts/sdlc_doctor.py",
                 ".sdlc/scripts/update-sdlc.sh",
                 ".sdlc/scripts/verify.sh",
                 ".sdlc/scripts/check-artifacts.sh",
                 ".sdlc/scripts/install-hooks.sh",
                 ".sdlc/scripts/new-intent.sh",
                 ".sdlc/scripts/check-control-bands.py",
+                ".editorconfig",
                 "docs/REVIEW.md",
                 "docs/FEATURE-MAP.md",
                 "docs/INDEX.md",
@@ -2009,6 +2012,110 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
             ver = _run(["make", "verify"], target)
             self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
+
+    def test_stack_native_scaffolds_empty_verify_clean_doctor_and_ci(self) -> None:
+        stack_expectations = {
+            "python": ("setup-uv@v7", "Python", ".pytest_cache"),
+            "typescript": ("setup-node@v7", "TypeScript", "*.tsbuildinfo"),
+            "go": ("setup-go@v7", "Go", "go clean -cache -testcache"),
+            "rust": ("dtolnay/rust-toolchain@stable", "Rust", "cargo clean"),
+            "generic": ("setup-python@v7", "Generic", ".cache"),
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for stack, (ci_action, banner_title, clean_marker) in stack_expectations.items():
+                with self.subTest(stack=stack):
+                    target = Path(tmpdir) / f"demo-{stack}"
+                    res = _run(
+                        ["bash", str(BOOTSTRAP_ROOT), str(target), f"--name=Demo{stack.title()}", f"--stack={stack}", "--yes"],
+                        Path(tmpdir),
+                    )
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+                    visible_root_files = sorted(
+                        p.name for p in target.iterdir() if p.is_file() and not p.name.startswith(".")
+                    )
+                    self.assertEqual(visible_root_files, ["AGENTS.md", "CLAUDE.md", "Makefile", "README.md"])
+                    self.assertTrue((target / ".editorconfig").is_file())
+
+                    manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+                    self.assertEqual(manifest.get("stack"), stack)
+                    self.assertEqual(manifest["files"][".editorconfig"]["ownership"], "user-owned")
+
+                    makefile_text = (target / "Makefile").read_text(encoding="utf-8")
+                    self.assertIn("clean:", makefile_text)
+                    self.assertIn("doctor:", makefile_text)
+                    self.assertIn(clean_marker, makefile_text)
+
+                    verify_text = (target / ".sdlc" / "scripts" / "verify.sh").read_text(encoding="utf-8")
+                    self.assertIn(f"[SDLC Verify - {banner_title}]", verify_text)
+                    self.assertIsNone(re.search(r"@[A-Z0-9_]+@", verify_text), f"Unexpanded token in {stack} verify.sh")
+
+                    ci_text = (target / ".github" / "workflows" / "sdlc-ci.yml").read_text(encoding="utf-8")
+                    self.assertNotIn("@SDLC_SCRIPTS_REL@", ci_text)
+                    self.assertIn(ci_action, ci_text)
+                    self.assertEqual(
+                        re.findall(r"(?m)^    name: (.+)$", ci_text),
+                        ["Docs & SDLC Gates (zero-dependency)", "Verify Review Policies & Harness"],
+                    )
+
+                    for cmd in (["make", "verify"], ["make", "doctor"], ["make", "clean"], ["make", "verify"]):
+                        r = _run(cmd, target)
+                        self.assertEqual(r.returncode, 0, f"{stack} {cmd} failed:\n{r.stdout}\n{r.stderr}")
+
+            # Verify populated Python scaffold runs diff TODO gate cleanly
+            py_target = Path(tmpdir) / "demo-python"
+            (py_target / "src").mkdir(exist_ok=True)
+            (py_target / "src" / "app.py").write_text("# TODO: unfinished\n", encoding="utf-8")
+            fail_todo = _run(["make", "verify"], py_target)
+            self.assertNotEqual(fail_todo.returncode, 0, fail_todo.stdout + fail_todo.stderr)
+            self.assertIn("TODO", fail_todo.stdout + fail_todo.stderr)
+
+            (py_target / "src" / "app.py").write_text("# TODO: tracked (sdlc:allow-todo)\n", encoding="utf-8")
+            pass_todo = _run(["make", "verify"], py_target)
+            self.assertEqual(pass_todo.returncode, 0, pass_todo.stdout + pass_todo.stderr)
+
+            # Verify populated Go module runs real go test when go is available
+            if shutil.which("go"):
+                go_target = Path(tmpdir) / "demo-go"
+                (go_target / "go.mod").write_text("module example.com/demogo\n\ngo 1.21\n", encoding="utf-8")
+                (go_target / "main.go").write_text("package main\n\nfunc Add(a, b int) int { return a + b }\n", encoding="utf-8")
+                (go_target / "main_test.go").write_text(
+                    'package main\n\nimport "testing"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal("bad")\n\t}\n}\n',
+                    encoding="utf-8",
+                )
+                go_ver = _run(["make", "verify"], go_target)
+                self.assertEqual(go_ver.returncode, 0, go_ver.stdout + go_ver.stderr)
+
+    def test_editorconfig_user_owned_preserved_on_update(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "editorconfig-update"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            ec = target / ".editorconfig"
+            custom = ec.read_text(encoding="utf-8") + "\n[*.sql]\nindent_size = 2\n"
+            ec.write_text(custom, encoding="utf-8")
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertIn("[SKIP (user-owned)] .editorconfig (user-owned)", upd.stdout)
+            self.assertEqual(ec.read_text(encoding="utf-8"), custom)
+
+    def test_update_from_legacy_release_migrates_stack_templates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old = self._old_release("10e955f", Path(tmpdir) / "old.sh")
+            target = Path(tmpdir) / "legacy-go-upgrade"
+            res = _run(["bash", str(old), str(target), "--name=LegacyGo", "--stack=go"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            (target / "go.mod").write_text("module example.com/legacygo\n\ngo 1.21\n", encoding="utf-8")
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest.get("stack"), "go")
+            self.assertIn("go clean -cache -testcache", (target / "Makefile").read_text(encoding="utf-8"))
+            self.assertIn("[SDLC Verify - Go]", (target / ".sdlc" / "scripts" / "verify.sh").read_text(encoding="utf-8"))
+            self.assertIn("setup-go@v7", (target / ".github" / "workflows" / "sdlc-ci.yml").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

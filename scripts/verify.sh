@@ -108,6 +108,29 @@ else
         python3 -m py_compile $PY_GIT
     fi
 fi
+
+if [ "$MODE" = "full" ] && [ -f "pyproject.toml" ] && [ -f "mypy-baseline.json" ]; then
+    MYPY_CMD=()
+    if [ "$USE_UV" = true ]; then
+        MYPY_CMD=(uv run mypy src scripts)
+    elif [ -x ".venv/bin/mypy" ]; then
+        MYPY_CMD=(.venv/bin/mypy src scripts)
+    elif command -v mypy >/dev/null 2>&1; then
+        MYPY_CMD=(mypy src scripts)
+    else
+        echo "  ❌ mypy missing; run uv sync --dev" >&2
+        exit 1
+    fi
+    if [ -f "${SDLC_SCRIPTS_DIR}/mypy_ratchet.py" ]; then
+        MYPY_RC=0
+        MYPY_OUT="$("${MYPY_CMD[@]}" 2>&1)" || MYPY_RC=$?
+        if [ "$MYPY_RC" -ge 2 ]; then
+            printf '%s\n' "$MYPY_OUT"
+            exit "$MYPY_RC"
+        fi
+        printf '%s\n' "$MYPY_OUT" | python3 "${SDLC_SCRIPTS_DIR}/mypy_ratchet.py" --baseline "${ROOT_DIR}/mypy-baseline.json"
+    fi
+fi
 echo "  ✓ Scripts and Python syntax valid."
 
 # 3. Automated Test Suite
@@ -131,14 +154,12 @@ echo "  ✓ Test suite passed cleanly."
 
 # 4. Anti-Shortcut Scan
 echo "🛡️  (4/4) Scanning for unapproved shortcuts (TODO / FIXME stubs)..."
-if [ -d "src" ]; then
-    TODOS=$(grep -rnE "(TODO|FIXME):" src/ || true)
-    if [ -n "$TODOS" ]; then
-        echo "  ⚠️  Warning: Active TODOs detected in src/:"
-        echo "$TODOS"
-    else
-        echo "  ✓ Zero unapproved TODO stubs in src/."
+if [ -f "${SDLC_SCRIPTS_DIR}/check_todos.py" ]; then
+    TODO_ARGS=(--repo "${ROOT_DIR}")
+    if [ "$MODE" = "fast" ] && [ -d ".git" ] && ! git diff --cached --quiet 2>/dev/null; then
+        TODO_ARGS+=(--staged)
     fi
+    python3 "${SDLC_SCRIPTS_DIR}/check_todos.py" "${TODO_ARGS[@]}"
 fi
 
 # 5. Codebase Growth & CodeGraph Intelligence Check

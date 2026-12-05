@@ -42,6 +42,23 @@ class TestProjectPackaging(unittest.TestCase):
         ruff_conf = data["tool"]["ruff"]
         self.assertEqual(ruff_conf.get("target-version"), "py314")
 
+    def test_pyproject_declares_mit_license_and_mypy_configuration(self):
+        """pyproject.toml must declare MIT license, mypy>=1.14.0 dev dep, and py3.14 mypy config."""
+        data = tomllib.loads(self.pyproject_path.read_text(encoding="utf-8"))
+        self.assertEqual(data.get("project", {}).get("license"), "MIT")
+        dev_deps = data.get("dependency-groups", {}).get("dev", [])
+        self.assertTrue(
+            any(isinstance(dep, str) and dep.startswith("mypy>=1.14.0") for dep in dev_deps),
+            f"Expected mypy>=1.14.0 in dev dependencies, got: {dev_deps}",
+        )
+        mypy_conf = data.get("tool", {}).get("mypy", {})
+        self.assertEqual(mypy_conf.get("python_version"), "3.14")
+        excludes = mypy_conf.get("exclude", [])
+        self.assertTrue(
+            any("scripts/bootstrap/templates/" in str(pat) for pat in excludes),
+            f"Expected scripts/bootstrap/templates/ in mypy exclude, got: {excludes}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
