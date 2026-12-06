@@ -1,0 +1,154 @@
+export UV_CACHE_DIR ?= $(CURDIR)/.uv_cache
+SDLC_SCRIPTS ?= @SDLC_SCRIPTS_REL@
+BOUNDARIES_CFG ?= @BOUNDARIES_CFG_REL@
+SURFACE_CFG ?= @SURFACE_CFG_REL@
+
+.PHONY: all help init install-hooks verify verify-fast test lint format eval new-intent audit check-bands doctor update-sdlc clean
+
+all: verify
+
+help:
+	@echo "AI-Native SDLC Commands (@STACK@):"
+	@echo "  make init          - Initialize project and install Git enforcement hooks"
+	@echo "  make install-hooks - Configure .githooks as git core.hooksPath"
+	@echo "  make verify        - Run full local verification loop (gates + lint + tests + TODO gate)"
+	@echo "  make verify-fast   - Run fast verification loop (staged/affected checks)"
+	@echo "  make test          - Run Python test suite (pytest / unittest)"
+	@echo "  make lint          - Run artifact, directive, Ruff, and mypy ratchet checks"
+	@echo "  make format        - Format Python codebase with Ruff"
+	@echo "  make eval          - Run continuous AI regression evaluations"
+	@echo "  make check-bands   - Check statistical control bands and telemetry thresholds"
+	@echo "  make doctor        - Run read-only workspace health diagnostics (supports ARGS='--json --strict')"
+	@echo "  make new-intent    - Scaffold new intent (make new-intent TITLE='...')"
+	@echo "  make audit         - Run docs chain, directives, boundaries, and feature-map checks"
+	@echo "  make update-sdlc   - Safely update managed SDLC files (supports ARGS='--dry-run')"
+	@echo "  make clean         - Remove Python caches and build artifacts (preserves .venv)"
+
+init: install-hooks
+	@echo "✅ AI-Native SDLC project initialized."
+
+install-hooks:
+	@bash ./$(SDLC_SCRIPTS)/install-hooks.sh
+
+verify:
+	@bash ./$(SDLC_SCRIPTS)/verify.sh
+
+verify-fast:
+	@bash ./$(SDLC_SCRIPTS)/verify.sh --fast
+
+test:
+	@echo "🧪 Running Python tests..."
+	@if [ ! -d "tests" ]; then \
+		echo "[skip] No tests/ directory yet"; \
+	elif command -v uv >/dev/null 2>&1 && { [ -f "pyproject.toml" ] || [ -d ".venv" ]; } && { [ -x ".venv/bin/pytest" ] || uv run --no-sync pytest --version >/dev/null 2>&1; }; then \
+		uv run --no-sync pytest; \
+	elif command -v pytest >/dev/null 2>&1; then \
+		pytest; \
+	elif command -v python3 >/dev/null 2>&1; then \
+		python3 -m unittest discover -s tests -v; \
+	else \
+		echo "❌ Error: python3 not found on PATH." >&2; \
+		exit 1; \
+	fi
+	@echo "✓ All tests green."
+
+lint:
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@if [ -f "pyproject.toml" ] || [ -f "ruff.toml" ] || [ -f ".ruff.toml" ]; then \
+		if [ -d ".sdlc" ]; then \
+			RUFF_EXCLUDE="--extend-exclude .sdlc,evals"; \
+		elif [ -f "scripts/agent_guard.py" ]; then \
+			RUFF_EXCLUDE="--extend-exclude scripts,evals"; \
+		else \
+			RUFF_EXCLUDE="--extend-exclude evals"; \
+		fi; \
+		if command -v uv >/dev/null 2>&1 && { [ -f "pyproject.toml" ] || [ -d ".venv" ]; } && { [ -x ".venv/bin/ruff" ] || uv run --no-sync ruff --version >/dev/null 2>&1; }; then \
+			uv run --no-sync ruff check $$RUFF_EXCLUDE .; \
+		elif command -v ruff >/dev/null 2>&1; then \
+			ruff check $$RUFF_EXCLUDE .; \
+		else \
+			echo "[skip] ruff not installed"; \
+		fi; \
+	else \
+		echo "[skip] No pyproject.toml or ruff config; skipping ruff"; \
+	fi
+	@if [ -f "mypy-baseline.json" ] && [ -f "./$(SDLC_SCRIPTS)/mypy_ratchet.py" ] && { [ -f "pyproject.toml" ] || [ -f "mypy.ini" ] || [ -f ".mypy.ini" ] || [ -f "setup.cfg" ]; }; then \
+		MYPY_CMD=""; \
+		if command -v uv >/dev/null 2>&1 && { [ -f "pyproject.toml" ] || [ -d ".venv" ]; } && { [ -x ".venv/bin/mypy" ] || uv run --no-sync mypy --version >/dev/null 2>&1; }; then \
+			MYPY_CMD="uv run --no-sync mypy"; \
+		elif command -v mypy >/dev/null 2>&1; then \
+			MYPY_CMD="mypy"; \
+		else \
+			echo "❌ Error: mypy-baseline.json exists but mypy is not installed." >&2; \
+			exit 1; \
+		fi; \
+		if [ -d ".sdlc" ]; then \
+			MYPY_EXCLUDE='(^|/)(\.sdlc|evals|\.venv|\.uv_cache)(/|$$)'; \
+		elif [ -f "scripts/agent_guard.py" ]; then \
+			MYPY_EXCLUDE='(^|/)(scripts|evals|\.venv|\.uv_cache)(/|$$)'; \
+		else \
+			MYPY_EXCLUDE='(^|/)(evals|\.venv|\.uv_cache)(/|$$)'; \
+		fi; \
+		TARGETS=""; \
+		for d in src app lib; do \
+			[ -d "$$d" ] && TARGETS="$$TARGETS $$d"; \
+		done; \
+		[ -n "$$TARGETS" ] || TARGETS="."; \
+		MYPY_RC=0; \
+		MYPY_OUT="$$($$MYPY_CMD --exclude "$$MYPY_EXCLUDE" $$TARGETS 2>&1)" || MYPY_RC=$$?; \
+		if [ "$$MYPY_RC" -ge 2 ]; then \
+			printf '%s\n' "$$MYPY_OUT"; \
+			exit "$$MYPY_RC"; \
+		fi; \
+		printf '%s\n' "$$MYPY_OUT" | python3 ./$(SDLC_SCRIPTS)/mypy_ratchet.py --baseline mypy-baseline.json; \
+	fi
+
+format:
+	@echo "✨ Formatting Python codebase..."
+	@if [ -f "pyproject.toml" ] || [ -f "ruff.toml" ] || [ -f ".ruff.toml" ]; then \
+		if [ -d ".sdlc" ]; then \
+			RUFF_EXCLUDE="--extend-exclude .sdlc,evals"; \
+		elif [ -f "scripts/agent_guard.py" ]; then \
+			RUFF_EXCLUDE="--extend-exclude scripts,evals"; \
+		else \
+			RUFF_EXCLUDE="--extend-exclude evals"; \
+		fi; \
+		if command -v uv >/dev/null 2>&1 && { [ -f "pyproject.toml" ] || [ -d ".venv" ]; } && { [ -x ".venv/bin/ruff" ] || uv run --no-sync ruff --version >/dev/null 2>&1; }; then \
+			uv run --no-sync ruff format $$RUFF_EXCLUDE .; \
+		elif command -v ruff >/dev/null 2>&1; then \
+			ruff format $$RUFF_EXCLUDE .; \
+		else \
+			echo "[skip] ruff not installed; skipping format."; \
+		fi; \
+	else \
+		echo "[skip] No pyproject.toml or ruff config; skipping format."; \
+	fi
+
+eval:
+	@python3 ./evals/run_evals.py
+
+check-bands:
+	@python3 ./$(SDLC_SCRIPTS)/check-control-bands.py
+
+doctor:
+	@python3 ./$(SDLC_SCRIPTS)/sdlc_doctor.py $(ARGS)
+
+new-intent:
+	@if [ -z "$(TITLE)" ]; then echo "Usage: make new-intent TITLE='Feature Name'"; exit 1; fi
+	@bash ./$(SDLC_SCRIPTS)/new-intent.sh "$(TITLE)"
+
+audit:
+	@bash ./$(SDLC_SCRIPTS)/check-artifacts.sh
+	@python3 ./$(SDLC_SCRIPTS)/check_agents_md.py
+	@if [ -f ./$(SDLC_SCRIPTS)/check_boundaries.py ] && [ -f ./$(BOUNDARIES_CFG) ]; then python3 ./$(SDLC_SCRIPTS)/check_boundaries.py --check; fi
+	@if [ -f ./$(SDLC_SCRIPTS)/check_feature_map.py ] && [ -f ./$(SURFACE_CFG) ] && [ -f ./docs/FEATURE-MAP.md ]; then python3 ./$(SDLC_SCRIPTS)/check_feature_map.py; fi
+
+update-sdlc:
+	@bash ./$(SDLC_SCRIPTS)/update-sdlc.sh $(ARGS)
+
+clean:
+	@echo "🧹 Cleaning Python caches and build artifacts (preserving .venv)..."
+	@rm -rf .pytest_cache .mypy_cache .ruff_cache .uv_cache .coverage htmlcov .eggs *.egg-info build dist
+	@find . -path './.venv' -prune -o -path './.git' -prune -o -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
+	@find . -path './.venv' -prune -o -path './.git' -prune -o -type f \( -name '*.pyc' -o -name '*.pyo' -o -name '*.pyd' \) -delete 2>/dev/null || true

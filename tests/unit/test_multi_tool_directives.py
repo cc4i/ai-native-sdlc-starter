@@ -5,10 +5,11 @@ and DSH, generated Codex/Copilot adapters, and zero retired Gemini CLI / per-too
 """
 
 import os
+import re
 import unittest
 from pathlib import Path
 
-from scripts.agent_surfaces import check, parse_matrix
+from scripts.agent_surfaces import check, parse_front_matter, parse_matrix
 
 SKILLS = (
     "intent-capture",
@@ -20,6 +21,7 @@ SKILLS = (
     "verifier-loop",
     "pr-review",
     "drift-report",
+    "bug-fix",
 )
 AGENTS = ("product-owner", "architect", "engineer", "verifier")
 LEGACY = (
@@ -101,7 +103,7 @@ class TestMultiToolDirectives(unittest.TestCase):
             self.assertIn(tool, agents_md)
 
     def test_skill_catalog(self):
-        """Exactly the 9 catalog skills exist, each with matching front matter."""
+        """Exactly the 10 catalog skills exist, each with matching front matter."""
         skills_dir = self.root_dir / ".agents" / "skills"
         self.assertTrue(skills_dir.is_dir() and not skills_dir.is_symlink())
         on_disk = sorted(p.name for p in skills_dir.iterdir() if p.is_dir())
@@ -300,6 +302,168 @@ class TestMultiToolDirectives(unittest.TestCase):
         overlay = self._read("AGENTS.md")
         for name in ("`superpowers`", "`modern-web-guidance`", "`chrome-devtools`", "`egm`"):
             self.assertIn(name, overlay)
+
+    def test_rule2_human_instructed_approval_text(self):
+        """AGENTS.md rule 2 requires explicit human approval and an approval stamp."""
+        agents_md = self._read("AGENTS.md")
+        self.assertIn("approved_by: <human name>", agents_md)
+        self.assertIn("approved_on: <YYYY-MM-DD>", agents_md)
+        self.assertIn('"ok", "looks good", "continue", and silence are not approval', agents_md)
+
+    def test_engineer_never_stamps_shipped(self):
+        """Engineer leaves Ship unticked and hands off to pr-review; never stamps shipped."""
+        engineer = self._read(".agents/agents/engineer.md")
+        self.assertNotIn("set the plan to `status: shipped`", engineer)
+        self.assertIn("never set `status: shipped`", engineer)
+        self.assertIn("Leave the plan's Ship (Stage 5) box unticked", engineer)
+        self.assertIn("hand off to `pr-review`", engineer)
+
+    def test_plan_template_has_ship_group_and_stamp_comments(self):
+        """plan.template.md ends Section 3 with a single-box Ship group and has stamp comments."""
+        tpl = self._read("docs/templates/plan.template.md")
+        self.assertIn(
+            "# approved_by: <human name>  (set with status: approved, only on explicit human instruction)",
+            tpl,
+        )
+        self.assertIn("# approved_on: YYYY-MM-DD", tpl)
+        heading = "### Execution Group 4: Ship (Stage 5, `pr-review` only)"
+        self.assertIn(heading, tpl)
+        sec3_tail = tpl.split(heading, 1)[1].split("\n## 4.", 1)[0]
+        boxes = [line for line in sec3_tail.splitlines() if line.strip().startswith("- [")]
+        self.assertEqual(len(boxes), 1, f"Expected 1 box under Ship group, got {boxes!r}")
+        self.assertTrue(boxes[0].startswith("- [ ] "))
+
+    def test_spec_template_sign_off_mirrors_front_matter(self):
+        """spec.template.md has stamp comments and matching §7 sign-off line."""
+        tpl = self._read("docs/templates/spec.template.md")
+        self.assertIn(
+            "# approved_by: <human name>  (set with status: approved, only on explicit human instruction)",
+            tpl,
+        )
+        self.assertIn("# approved_on: YYYY-MM-DD", tpl)
+        self.assertIn(
+            "- **Sign-off**: [ ] Approved by <approved_by> on <approved_on> (mirrors front matter)",
+            tpl,
+        )
+
+    def test_pr_review_stamps_shipped_with_ship_box(self):
+        """pr-review step 5 ticks the Ship box and stamps shipped in the same edit."""
+        pr = self._read(".agents/skills/pr-review/SKILL.md")
+        self.assertIn("tick the plan's Ship box", pr)
+        self.assertIn("in the same edit", pr)
+        self.assertIn("status: shipped", pr)
+
+    def test_every_skill_has_guardrail_sections(self):
+        """Every catalog skill has Do NOT use when + Output checklist and fits budgets."""
+        for name in SKILLS:
+            text = self._read(f".agents/skills/{name}/SKILL.md")
+            words = len(text.split())
+            self.assertLessEqual(words, 600, f"{name}/SKILL.md has {words} words (cap 600)")
+            fields, _ = parse_front_matter(text)
+            self.assertIsNotNone(fields, f"{name}/SKILL.md missing front matter")
+            assert fields is not None
+            desc = fields.get("description", "")
+            self.assertTrue(desc, f"{name}/SKILL.md missing description")
+            self.assertLessEqual(
+                len(desc), 1024, f"{name}/SKILL.md description is {len(desc)} chars (cap 1024)"
+            )
+            for heading in ("## Do NOT use when", "## Output checklist"):
+                self.assertIn(heading, text, f"{name}/SKILL.md missing {heading!r}")
+                section = text.split(heading, 1)[1].split("\n## ", 1)[0]
+                bullets = [ln for ln in section.splitlines() if ln.startswith("- ")]
+                self.assertTrue(
+                    bullets, f"{name}/SKILL.md {heading!r} must contain at least one '- ' item"
+                )
+        for name in AGENTS:
+            text = self._read(f".agents/agents/{name}.md")
+            words = len(text.split())
+            self.assertLessEqual(words, 600, f"{name}.md has {words} words (cap 600)")
+            fields, _ = parse_front_matter(text)
+            self.assertIsNotNone(fields)
+            assert fields is not None
+            self.assertLessEqual(len(fields.get("description", "")), 1024)
+
+    def test_secure_api_checklist_ids_and_owasp_coverage(self):
+        """secure-api-design links checklist.md with SEC-01..SEC-24 and OWASP API1..API10."""
+        skill_text = self._read(".agents/skills/secure-api-design/SKILL.md")
+        self.assertIn("[checklist.md](checklist.md)", skill_text)
+        self.assertLessEqual(len(skill_text.split()), 600)
+
+        checklist_path = self.root_dir / ".agents/skills/secure-api-design/checklist.md"
+        self.assertTrue(checklist_path.is_file(), "Missing secure-api-design/checklist.md")
+        checklist = checklist_path.read_text(encoding="utf-8")
+        self.assertLessEqual(len(checklist.split()), 1200)
+
+        pattern = re.compile(r"^- \[ \] \*\*SEC-(\d{2})\*\* \(([^)]+)\) .+$")
+        matches = [pattern.match(line) for line in checklist.splitlines()]
+        items = [m for m in matches if m is not None]
+        self.assertEqual(
+            [m.group(1) for m in items],
+            [f"{i:02d}" for i in range(1, 25)],
+            "checklist.md must list SEC-01 through SEC-24 in order",
+        )
+        owasp_tags = {m.group(2).strip() for m in items}
+        for num in range(1, 11):
+            self.assertIn(f"API{num}", owasp_tags, f"checklist.md missing OWASP API{num}")
+
+    def test_bug_fix_skill_contract(self):
+        """bug-fix skill exists with 7 process steps, restorative parent: none, and tokens."""
+        path = self.root_dir / ".agents/skills/bug-fix/SKILL.md"
+        self.assertTrue(path.is_file(), "Missing .agents/skills/bug-fix/SKILL.md")
+        text = path.read_text(encoding="utf-8")
+        self.assertLessEqual(len(text.split()), 600)
+        fields, _ = parse_front_matter(text)
+        self.assertIsNotNone(fields)
+        assert fields is not None
+        self.assertEqual(fields.get("name"), "bug-fix")
+        self.assertTrue(fields.get("description"))
+        self.assertIn("## Process", text)
+        for idx, label in enumerate(
+            ("Reproduce", "Intent", "Classify", "Plan", "Build", "Verify", "Lessons"), 1
+        ):
+            self.assertIn(f"{idx}. **{label}**", text)
+        for token in (
+            "parent: none",
+            "`bands.yaml`",
+            "python3 scripts/generate_docs_index.py",
+            "## Do NOT use when",
+            "## Output checklist",
+            "## Boundaries",
+        ):
+            self.assertIn(token, text)
+
+    def test_tdd_description_no_longer_claims_bug_entry(self):
+        """tdd front matter drops 'fixing bugs' and Do NOT use when points to bug-fix."""
+        text = self._read(".agents/skills/tdd/SKILL.md")
+        fields, _ = parse_front_matter(text)
+        self.assertIsNotNone(fields)
+        assert fields is not None
+        self.assertNotIn("fixing bugs", fields.get("description", "").lower())
+        do_not = text.split("## Do NOT use when", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("`bug-fix`", do_not)
+
+    def test_layout_token_sources_present(self):
+        """Tokenized skills carry exact source tokens; verbatim embeds avoid layout paths."""
+        self.assertIn("`bands.yaml`", self._read(".agents/skills/intent-capture/SKILL.md"))
+        self.assertIn("`bands.yaml`", self._read(".agents/skills/bug-fix/SKILL.md"))
+        drift = self._read(".agents/skills/drift-report/SKILL.md")
+        self.assertIn("`sdlc-guard.json`", drift)
+        self.assertNotIn("src/", drift)
+        self.assertNotIn("scripts/", drift)
+
+        verbatim_paths = (
+            ".agents/skills/adversarial-review/SKILL.md",
+            ".agents/skills/secure-api-design/SKILL.md",
+            ".agents/skills/secure-api-design/checklist.md",
+            ".agents/skills/tdd/SKILL.md",
+            ".agents/agents/engineer.md",
+            ".agents/agents/product-owner.md",
+        )
+        forbidden = ("`REVIEW.md`", "`sdlc-guard.json`", "`bands.yaml`", "scripts/")
+        for rel in verbatim_paths:
+            content = self._read(rel)
+            for token in forbidden:
+                self.assertNotIn(token, content, f"Verbatim embed {rel} must not contain {token!r}")
 
 
 if __name__ == "__main__":

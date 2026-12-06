@@ -1,8 +1,13 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
 [project]
 name = "ai-native-sdlc"
 version = "1.1.0"
 description = "Enterprise-grade starter template and CLI for the AI-Native Software Development Life Cycle"
 readme = "README.md"
+license = "MIT"
 authors = [
     { name = "Antigravity Team", email = "sdlc@antigravity.ai" }
 ]
@@ -12,17 +17,23 @@ dependencies = [
 ]
 
 [project.scripts]
-ai-sdlc = "src.cli:main"
+ai-sdlc = "ai_sdlc.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_sdlc"]
 
 [dependency-groups]
 dev = [
+    "mypy>=1.14.0",
     "pytest>=8.0.0",
+    "pytest-xdist>=3.6.0",
     "ruff>=0.5.0",
 ]
 
 [tool.ruff]
 line-length = 100
 target-version = "py314"
+per-file-target-version = { "scripts/**/*.py" = "py39" }
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]
@@ -33,6 +44,21 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
+
+[tool.mypy]
+python_version = "3.14"
+mypy_path = ["src", "."]
+explicit_package_bases = true
+warn_unused_configs = true
+exclude = [
+  "^scripts/bootstrap/templates/",
+  "^\\.venv/",
+  "^build/",
+]
+
+[[tool.mypy.overrides]]
+module = ["yaml", "yaml.*", "pytest", "pytest.*", "ruff", "ruff.*"]
+ignore_missing_imports = true
 
 [[tool.uv.index]]
 url = "https://pypi.org/simple"

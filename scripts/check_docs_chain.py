@@ -29,6 +29,10 @@ Checks:
    architecture diagram (`flowchart`, `graph`, `architecture-beta`, `block-beta`,
    or C4) and either a Mermaid `sequenceDiagram` block or explicit `N/A` in the
    Sequence Diagram section.
+8. Approval stamps (`require_approval_stamp`, `approval_stamp_since`): validates
+   `approved_by`, `approved_on`, and `approval_ref` on specs and plans; enforces
+   stamp presence from cutoff, blocks stamped drafts, and ensures plan
+   `approved_on` does not predate its parent spec approval.
 
 Exit codes: 0 clean, 1 violations found.
 """
@@ -37,6 +41,8 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import datetime
+import fnmatch
 import json
 import pathlib
 import re
@@ -122,6 +128,65 @@ _CITATION_SKIP = re.compile(
     r"|\.(?:test|spec)\.(?:ts|tsx|js|jsx|mts|cts)$"
     r"|^docs/reviews/"
 )
+_FILE_MAP_SECTION = re.compile(
+    r"^#{2,4}\s+(?:\d+\.\s+)?file\s+change\s+map\b[^\n]*(?:\n(.*?))?(?=^#{1,4}\s|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+_BACKTICK_TOKEN = re.compile(r"`([^`]+)`")
+
+
+def _strip_dot_slash(path_text: str) -> str:
+    s = path_text.replace("\\", "/")
+    while s.startswith("./"):
+        s = s[2:]
+    return s
+
+
+def _matches_path_rule(rel: str, rule: str) -> bool:
+    norm_rule = _strip_dot_slash(rule)
+    norm_rel = _strip_dot_slash(rel)
+    if not norm_rule:
+        return False
+    if norm_rule.endswith("/"):
+        return norm_rel.startswith(norm_rule) or norm_rel == norm_rule.rstrip("/")
+    return norm_rel == norm_rule or norm_rel.startswith(norm_rule + "/")
+
+
+def _extract_file_change_map_patterns(plan_text: str) -> list[str]:
+    patterns: list[str] = []
+    for match in _FILE_MAP_SECTION.finditer(plan_text):
+        body = match.group(1) or ""
+        for raw_line in body.splitlines():
+            stripped = raw_line.strip()
+            if not stripped.startswith("|"):
+                continue
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if not cells:
+                continue
+            first = cells[0]
+            if not first or all(ch in "-: " for ch in first):
+                continue
+            if first.lower() in {"path", "file", "files", "target", "target path"}:
+                continue
+            bt = _BACKTICK_TOKEN.search(first)
+            token = (bt.group(1) if bt else first).strip()
+            token = _strip_dot_slash(token)
+            if not token or token.startswith("["):
+                continue
+            patterns.append(token)
+    return patterns
+
+
+def _path_matches_boundary(rel: str, patterns: list[str]) -> bool:
+    norm_rel = _strip_dot_slash(rel)
+    for pat in patterns:
+        if pat.endswith("/") and norm_rel.startswith(pat):
+            return True
+        if norm_rel == pat or fnmatch.fnmatch(norm_rel, pat):
+            return True
+        if "/**/" in pat and fnmatch.fnmatch(norm_rel, pat.replace("/**/", "/")):
+            return True
+    return False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -133,6 +198,9 @@ class Artifact:
     status: str | None
     parent: str | None
     shipped: str | None
+    approved_by: str | None = None
+    approved_on: str | None = None
+    approval_ref: str | None = None
 
 
 def _load_guard_config(repo: pathlib.Path) -> dict[str, Any]:
@@ -148,20 +216,172 @@ def _load_guard_config(repo: pathlib.Path) -> dict[str, Any]:
         return {}
 
 
+def _front_matter_value(rest: str) -> str:
+    """Decode one flat YAML scalar: quoted (single or double) or plain with ` #` comments."""
+    if rest[:1] in ("'", '"'):
+        quote = rest[0]
+        out: list[str] = []
+        i = 1
+        while i < len(rest):
+            ch = rest[i]
+            if quote == '"' and ch == "\\" and i + 1 < len(rest):
+                out.append(rest[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and rest[i + 1 : i + 2] == "'":
+                    out.append("'")
+                    i += 2
+                    continue
+                tail = rest[i + 1 :].strip()
+                if not tail or tail.startswith("#"):
+                    return "".join(out)
+                return rest
+            out.append(ch)
+            i += 1
+        return rest
+    for i, ch in enumerate(rest):
+        if ch == "#" and (i == 0 or rest[i - 1] in " \t"):
+            return rest[:i].rstrip()
+    return rest
+
+
+def _split_front_matter(text: str) -> tuple[dict[str, str] | None, str]:
+    """Parse a leading flat YAML front matter block (stdlib only).
+
+    CRLF/CR/BOM-safe and quote-aware. Kept byte-identical in agent_guard.py,
+    check_docs_chain.py, generate_docs_index.py, and agent_surfaces.py
+    (tests/unit/test_front_matter_parity.py). Returns (fields, body); fields is
+    None when the text has no closed `---` block, and body is then the input text.
+    """
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm.startswith("\ufeff"):
+        norm = norm[1:]
+    lines = norm.split("\n")
+    if lines[0].rstrip() != "---":
+        return None, text
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        return None, text
+    fields: dict[str, str] = {}
+    for raw in lines[1:end]:
+        if not raw.strip() or raw[0] in " \t" or raw.startswith("#"):
+            continue
+        key, sep, rest = raw.partition(":")
+        key = key.strip()
+        if (
+            not sep
+            or not key
+            or not (key[0].isalpha() or key[0] == "_")
+            or not all(c.isalnum() or c in "_-" for c in key)
+        ):
+            continue
+        fields[key] = _front_matter_value(rest.strip())
+    return fields, "\n".join(lines[end + 1 :])
+
+
 def read_front_matter(path: pathlib.Path) -> dict[str, str] | None:
     """Parse leading flat YAML `---` front matter without external dependencies."""
     text = path.read_text(encoding="utf-8", errors="ignore")
-    if not text.startswith("---\n"):
-        return None
-    end = text.find("\n---\n", 4)
-    if end == -1:
-        return None
-    fields: dict[str, str] = {}
-    for line in text[4:end].split("\n"):
-        if ":" in line:
-            key, _, value = line.partition(":")
-            fields[key.strip()] = value.split("#")[0].strip()
-    return fields
+    return _split_front_matter(text)[0]
+
+
+def _approval_stamp_problems(
+    fields: dict[str, str], file_date: str | None, today: datetime.date
+) -> list[str]:
+    """Validate optional/required approval stamp fields (`approved_by`, `approved_on`, `approval_ref`).
+
+    Kept byte-identical in agent_guard.py and check_docs_chain.py
+    (tests/unit/test_front_matter_parity.py).
+    """
+    raw_by = fields.get("approved_by") or ""
+    raw_on = fields.get("approved_on") or ""
+    raw_ref = fields.get("approval_ref") or ""
+    approved_by = raw_by.strip()
+    approved_on = raw_on.strip()
+    approval_ref = raw_ref.strip()
+
+    problems: list[str] = []
+    has_by = bool(approved_by)
+    has_on = bool(approved_on)
+
+    if has_by != has_on:
+        problems.append("approved_by and approved_on must both be set")
+
+    if has_by:
+        denylisted_agents = {
+            "agent",
+            "ai",
+            "assistant",
+            "bot",
+            "llm",
+            "model",
+            "architect",
+            "engineer",
+            "verifier",
+            "product-owner",
+            "coordinator",
+            "claude",
+            "claude code",
+            "codex",
+            "gemini",
+            "copilot",
+            "cursor",
+            "antigravity",
+            "jetski",
+            "dsh",
+            "deepseek",
+        }
+        placeholders = {"tbd", "todo", "n/a", "none", "unknown", "-"}
+        if "\n" in approved_by or "\r" in approved_by or len(approved_by) > 100:
+            problems.append(
+                f"approved_by `{approved_by}` must name the approving human (single line of 1-100 characters)"
+            )
+        elif any(ch in approved_by for ch in "<>[]"):
+            problems.append(
+                f"approved_by `{approved_by}` must name the approving human (placeholder brackets are not allowed)"
+            )
+        else:
+            norm = approved_by.lower()
+            if norm.startswith("@"):
+                norm = norm[1:]
+            if norm in denylisted_agents:
+                problems.append(
+                    f"approved_by `{approved_by}` must name the approving human (cannot be an agent or role name)"
+                )
+            elif norm in placeholders:
+                problems.append(
+                    f"approved_by `{approved_by}` must name the approving human (placeholder value)"
+                )
+
+    if has_on:
+        parsed_on: datetime.date | None = None
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", approved_on):
+            try:
+                parsed_on = datetime.date.fromisoformat(approved_on)
+            except ValueError:
+                parsed_on = None
+        if parsed_on is None:
+            problems.append(f"approved_on `{approved_on}` must be a real YYYY-MM-DD date")
+        else:
+            if file_date:
+                try:
+                    file_dt = datetime.date.fromisoformat(file_date)
+                except ValueError:
+                    file_dt = None
+                if file_dt is not None and parsed_on < file_dt:
+                    problems.append(
+                        f"approved_on {approved_on} is earlier than the artifact date {file_date}"
+                    )
+            if parsed_on > today + datetime.timedelta(days=1):
+                problems.append(f"approved_on {approved_on} is in the future")
+
+    if approval_ref and (
+        "\n" in approval_ref or "\r" in approval_ref or len(approval_ref) > 200
+    ):
+        problems.append("approval_ref must be a single line of at most 200 characters")
+
+    return problems
 
 
 def read_artifacts(
@@ -221,6 +441,9 @@ def read_artifacts(
                     status=status or None,
                     parent=parent or None,
                     shipped=fields.get("shipped") or None,
+                    approved_by=(fields.get("approved_by") or "").strip() or None,
+                    approved_on=(fields.get("approved_on") or "").strip() or None,
+                    approval_ref=(fields.get("approval_ref") or "").strip() or None,
                 )
             )
     return artifacts
@@ -315,7 +538,7 @@ def _branch_context(
         merge_base = _git(repo, "merge-base", resolved_base, "HEAD").stdout.strip()
         head = _git(repo, "rev-parse", "HEAD").stdout.strip()
         if merge_base and merge_base != head:
-            diff_out = _git(repo, "diff", "--name-only", f"{merge_base}..HEAD").stdout
+            diff_out = _git(repo, "diff", "--name-only", "--no-renames", f"{merge_base}..HEAD").stdout
             changed.update(line.strip() for line in diff_out.splitlines() if line.strip())
 
     status_out = _git(repo, "status", "--porcelain").stdout
@@ -323,9 +546,17 @@ def _branch_context(
         if len(line) >= 4:
             path = line[3:].strip()
             if " -> " in path:
-                path = path.split(" -> ", 1)[1].strip()
-            if path:
-                changed.add(path)
+                old_path, new_path = path.split(" -> ", 1)
+                old_clean = old_path.strip().strip('"')
+                new_clean = new_path.strip().strip('"')
+                if old_clean:
+                    changed.add(old_clean)
+                if new_clean:
+                    changed.add(new_clean)
+            else:
+                cleaned = path.strip('"')
+                if cleaned:
+                    changed.add(cleaned)
     return changed, (merge_base or None), branch
 
 
@@ -335,7 +566,9 @@ def _changed_files(
     if _git(repo, "rev-parse", "--git-dir").returncode != 0:
         return set(), None
     if staged:
-        out = _git(repo, "diff", "--cached", "--name-only", "--diff-filter=ACMR").stdout
+        out = _git(
+            repo, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=ACMRD"
+        ).stdout
         return {line.strip() for line in out.splitlines() if line.strip()}, None
 
     changed, merge_base, _ = _branch_context(repo, base)
@@ -350,10 +583,22 @@ def check_code_changes_have_plan(
     staged: bool,
     base: str | None,
     problems: list[str],
+    protected_paths: tuple[str, ...] = (),
+    enforce_plan_file_boundary: bool = False,
 ) -> int:
     changed, merge_base = _changed_files(repo, staged=staged, base=base)
+    scope_label = "staged diff" if staged else "branch diff"
+
+    if protected_paths:
+        for path in sorted(changed):
+            if any(_matches_path_rule(path, p) for p in protected_paths):
+                problems.append(
+                    f"{scope_label} modifies `{path}`, which matches `protected_paths` "
+                    "in guard config."
+                )
+
     changed_code = sorted(
-        path for path in changed if any(path == p or path.startswith(p) for p in code_prefixes)
+        path for path in changed if any(_matches_path_rule(path, p) for p in code_prefixes)
     )
     if not changed_code:
         return 0
@@ -366,41 +611,63 @@ def check_code_changes_have_plan(
         )
         return len(changed_code)
 
-    active_plans = [a for a in artifacts if a.kind == "plan" and a.status in ACTIVE_PLAN]
-    if active_plans:
+    authorizing_plans = [a for a in artifacts if a.kind == "plan" and a.status in ACTIVE_PLAN]
+
+    if not authorizing_plans:
+        # Allow a branch PR (both branch diff and staged follow-up commits) whose plan was
+        # stamped `shipped` ON THIS BRANCH (not inherited from main).
+        branch_changed, branch_merge_base, current_branch = _branch_context(repo, base)
+        eff_merge_base = merge_base or branch_merge_base
+        if current_branch not in ("main", "master") and eff_merge_base:
+            has_head = _git(repo, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
+            for art in artifacts:
+                if art.kind != "plan" or art.status != "shipped" or art.rel not in branch_changed:
+                    continue
+                if not art.shipped or not _SHA.fullmatch(art.shipped):
+                    continue
+                if (
+                    not has_head
+                    or _git(repo, "cat-file", "-e", f"{art.shipped}^{{commit}}").returncode != 0
+                ):
+                    continue
+                if _git(repo, "merge-base", "--is-ancestor", art.shipped, "HEAD").returncode != 0:
+                    continue
+                if (
+                    _git(repo, "merge-base", "--is-ancestor", art.shipped, eff_merge_base).returncode
+                    == 0
+                ):
+                    continue
+                authorizing_plans.append(art)
+
+    if not authorizing_plans:
+        sample = ", ".join(changed_code[:5])
+        if len(changed_code) > 5:
+            sample += f" (+{len(changed_code) - 5} more)"
+        problems.append(
+            f"{scope_label} modifies code ({sample}) without an active (`approved` or `in-progress`) "
+            "or newly branch-shipped YAML plan in `docs/plans/`. Historical `shipped` plans and "
+            "legacy artifacts do not authorize new code changes."
+        )
         return len(changed_code)
 
-    # Allow a branch PR (both branch diff and staged follow-up commits) whose plan was
-    # stamped `shipped` ON THIS BRANCH (not inherited from main).
-    branch_changed, branch_merge_base, current_branch = _branch_context(repo, base)
-    eff_merge_base = merge_base or branch_merge_base
-    if current_branch not in ("main", "master") and eff_merge_base:
-        has_head = _git(repo, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
-        branch_shipped: list[Artifact] = []
-        for art in artifacts:
-            if art.kind != "plan" or art.status != "shipped" or art.rel not in branch_changed:
-                continue
-            if not art.shipped or not _SHA.fullmatch(art.shipped):
-                continue
-            if not has_head or _git(repo, "cat-file", "-e", f"{art.shipped}^{{commit}}").returncode != 0:
-                continue
-            if _git(repo, "merge-base", "--is-ancestor", art.shipped, "HEAD").returncode != 0:
-                continue
-            if _git(repo, "merge-base", "--is-ancestor", art.shipped, eff_merge_base).returncode == 0:
-                continue
-            branch_shipped.append(art)
-        if branch_shipped:
-            return len(changed_code)
+    if enforce_plan_file_boundary:
+        patterns: list[str] = []
+        for plan in authorizing_plans:
+            text = (repo / plan.rel).read_text(encoding="utf-8", errors="ignore")
+            patterns.extend(_extract_file_change_map_patterns(text))
+        if not patterns:
+            problems.append(
+                f"{scope_label} modifies code while `enforce_plan_file_boundary` is enabled, "
+                "but no target paths are declared in the active plan's `## 2. File Change Map`."
+            )
+        else:
+            for path in changed_code:
+                if not _path_matches_boundary(path, patterns):
+                    problems.append(
+                        f"{scope_label} modifies `{path}`, which is outside the active plan's "
+                        "`## 2. File Change Map` boundary (`enforce_plan_file_boundary: true`)."
+                    )
 
-    scope_label = "staged diff" if staged else "branch diff"
-    sample = ", ".join(changed_code[:5])
-    if len(changed_code) > 5:
-        sample += f" (+{len(changed_code) - 5} more)"
-    problems.append(
-        f"{scope_label} modifies code ({sample}) without an active (`approved` or `in-progress`) "
-        "or newly branch-shipped YAML plan in `docs/plans/`. Historical `shipped` plans and "
-        "legacy artifacts do not authorize new code changes."
-    )
     return len(changed_code)
 
 
@@ -602,6 +869,98 @@ def check_spec_alternatives(
     return checked
 
 
+def check_approval_stamps(
+    artifacts: list[Artifact],
+    problems: list[str],
+    *,
+    require_approval_stamp: bool = False,
+    approval_stamp_since: str = "",
+) -> int:
+    """Validate R1-R4 approval stamp rules on specs and plans."""
+    today = datetime.date.today()
+    checked = 0
+    valid_spec_dates: dict[str, tuple[str, datetime.date]] = {}
+
+    for art in artifacts:
+        if art.kind not in ("spec", "plan"):
+            continue
+        has_by = bool(art.approved_by)
+        has_on = bool(art.approved_on)
+        has_ref = bool(art.approval_ref)
+        has_stamp = has_by or has_on or has_ref
+
+        if art.status == "draft":
+            if has_stamp:
+                problems.append(
+                    f"{art.rel}: draft artifact carries an approval stamp; remove it or promote the artifact"
+                )
+            continue
+
+        needs_stamp = False
+        if require_approval_stamp and not _LEGACY_NUMBERED.match(art.name):
+            if (art.kind == "spec" and art.status == "approved") or (
+                art.kind == "plan" and art.status in ("approved", "in-progress", "shipped")
+            ):
+                if not approval_stamp_since:
+                    needs_stamp = True
+                else:
+                    date_match = _DATED_PREFIX.match(art.name)
+                    if date_match and date_match.group(1) >= approval_stamp_since:
+                        needs_stamp = True
+        if needs_stamp and not (has_by and has_on):
+            problems.append(
+                f"{art.rel}: status `{art.status}` requires `approved_by:` and `approved_on:` "
+                "front matter (AGENTS.md rule 2)"
+            )
+
+        if has_stamp:
+            checked += 1
+            date_match = _DATED_PREFIX.match(art.name)
+            file_date = date_match.group(1) if date_match else None
+            stamp_fields: dict[str, str] = {}
+            if art.approved_by:
+                stamp_fields["approved_by"] = art.approved_by
+            if art.approved_on:
+                stamp_fields["approved_on"] = art.approved_on
+            if art.approval_ref:
+                stamp_fields["approval_ref"] = art.approval_ref
+            stamp_errs = _approval_stamp_problems(stamp_fields, file_date, today)
+            for err in stamp_errs:
+                problems.append(f"{art.rel}: {err}")
+            if (
+                art.kind == "spec"
+                and art.approved_on
+                and not any(e.startswith("approved_on ") for e in stamp_errs)
+                and re.fullmatch(r"\d{4}-\d{2}-\d{2}", art.approved_on)
+            ):
+                spec_dt: datetime.date | None = None
+                try:
+                    spec_dt = datetime.date.fromisoformat(art.approved_on)
+                except ValueError:
+                    spec_dt = None
+                if spec_dt is not None:
+                    valid_spec_dates[art.rel] = (art.approved_on, spec_dt)
+
+    for art in artifacts:
+        if art.kind != "plan" or art.status == "draft" or art.parent in (None, "none"):
+            continue
+        if not art.approved_on or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", art.approved_on):
+            continue
+        try:
+            plan_dt = datetime.date.fromisoformat(art.approved_on)
+        except ValueError:
+            continue
+        parent_info = valid_spec_dates.get(str(art.parent))
+        if parent_info is not None:
+            spec_on_str, spec_dt = parent_info
+            if plan_dt < spec_dt:
+                problems.append(
+                    f"{art.rel}: approved_on {art.approved_on} is earlier than parent spec approval {spec_on_str}"
+                )
+
+    return checked
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify SDLC docs chain integrity.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
@@ -648,7 +1007,26 @@ def main(argv: list[str] | None = None) -> int:
         else DEFAULT_SPEC_ALTERNATIVES_SINCE
     )
     code_prefixes = tuple(str(p) for p in (guard_cfg.get("code_prefixes") or DEFAULT_CODE_PREFIXES))
+    protected_paths = tuple(str(p) for p in (guard_cfg.get("protected_paths") or ()))
+    enforce_plan_file_boundary = bool(guard_cfg.get("enforce_plan_file_boundary", False))
+    require_approval_stamp = bool(guard_cfg.get("require_approval_stamp", False))
+    guard_cfg_rel = ".sdlc/guard.json" if (repo / ".sdlc" / "guard.json").is_file() else "sdlc-guard.json"
+    since_raw = guard_cfg.get("approval_stamp_since", "")
+    approval_stamp_since = ""
     problems: list[str] = []
+    if since_raw not in (None, ""):
+        since_candidate = since_raw if isinstance(since_raw, str) else ""
+        since_valid = False
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since_candidate):
+            try:
+                datetime.date.fromisoformat(since_candidate)
+                since_valid = True
+            except ValueError:
+                since_valid = False
+        if since_valid:
+            approval_stamp_since = since_candidate
+        else:
+            problems.append(f"{guard_cfg_rel}: approval_stamp_since must be YYYY-MM-DD or empty")
 
     artifacts = read_artifacts(docs, repo, problems, legacy_max_number=legacy_max_number)
     rules = check_slug_consistency(artifacts, repo, problems)
@@ -671,6 +1049,12 @@ def main(argv: list[str] | None = None) -> int:
         require_spec_alternatives=require_spec_alternatives,
         spec_alternatives_since=spec_alternatives_since,
     )
+    stamps = check_approval_stamps(
+        artifacts,
+        problems,
+        require_approval_stamp=require_approval_stamp,
+        approval_stamp_since=approval_stamp_since,
+    )
     code_checked = 0
     if args.require_plan_for_code:
         code_checked = check_code_changes_have_plan(
@@ -680,6 +1064,8 @@ def main(argv: list[str] | None = None) -> int:
             staged=args.staged,
             base=args.base,
             problems=problems,
+            protected_paths=protected_paths,
+            enforce_plan_file_boundary=enforce_plan_file_boundary,
         )
 
     if problems:
@@ -693,7 +1079,7 @@ def main(argv: list[str] | None = None) -> int:
         f"docs-chain: {len(artifacts)} YAML artifacts, {citations} citations, "
         f"{commits} shipped commits, {boxes} shipped plans, {mapped} feature-map checks, "
         f"{spec_diagrams} spec diagram check(s), {spec_alternatives} spec alternatives check(s), "
-        f"{rules} cross-artifact rules{extra}, all consistent"
+        f"{stamps} approval stamps, {rules} cross-artifact rules{extra}, all consistent"
     )
     return 0
 

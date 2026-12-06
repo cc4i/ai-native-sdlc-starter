@@ -7,6 +7,14 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 
 ---
 
+## bootstrap-packer-and-fast-ci
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-04-bootstrap-packer-and-fast-ci-intent.md](intent/2026-12-04-bootstrap-packer-and-fast-ci-intent.md) | intent | accepted | - |
+| [2026-12-04-bootstrap-packer-and-fast-ci-design.md](specs/2026-12-04-bootstrap-packer-and-fast-ci-design.md) | spec | approved | - |
+| [2026-12-04-bootstrap-packer-and-fast-ci-plan.md](plans/2026-12-04-bootstrap-packer-and-fast-ci-plan.md) | plan | shipped | 748d0d2 |
+
 ## bounded-validation-loops
 
 | Artifact | Kind | Status | Shipped |
@@ -14,6 +22,14 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 | [2026-12-03-bounded-validation-loops-intent.md](intent/2026-12-03-bounded-validation-loops-intent.md) | intent | accepted | - |
 | [2026-12-03-bounded-validation-loops-design.md](specs/2026-12-03-bounded-validation-loops-design.md) | spec | approved | - |
 | [2026-12-03-bounded-validation-loops-plan.md](plans/2026-12-03-bounded-validation-loops-plan.md) | plan | shipped | d444c40 |
+
+## closed-loop-stage6-and-evals
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-06-closed-loop-stage6-and-evals-intent.md](intent/2026-12-06-closed-loop-stage6-and-evals-intent.md) | intent | accepted | - |
+| [2026-12-06-closed-loop-stage6-and-evals-design.md](specs/2026-12-06-closed-loop-stage6-and-evals-design.md) | spec | approved | - |
+| [2026-12-06-closed-loop-stage6-and-evals-plan.md](plans/2026-12-06-closed-loop-stage6-and-evals-plan.md) | plan | shipped | ceb0921 |
 
 ## concise-readme
 
@@ -40,6 +56,22 @@ No design spec (`parent: none`).
 | [2026-12-02-egm-sdlc-integration-design.md](specs/2026-12-02-egm-sdlc-integration-design.md) | spec | approved | - |
 | [2026-12-03-egm-sdlc-integration-plan.md](plans/2026-12-03-egm-sdlc-integration-plan.md) | plan | shipped | 835c75b |
 
+## installable-review-engine
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-05-installable-review-engine-intent.md](intent/2026-12-05-installable-review-engine-intent.md) | intent | accepted | - |
+| [2026-12-05-installable-review-engine-design.md](specs/2026-12-05-installable-review-engine-design.md) | spec | approved | - |
+| [2026-12-05-installable-review-engine-plan.md](plans/2026-12-05-installable-review-engine-plan.md) | plan | shipped | baabd3a |
+
+## p0-guard-and-review-hardening
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-04-p0-guard-and-review-hardening-intent.md](intent/2026-12-04-p0-guard-and-review-hardening-intent.md) | intent | accepted | - |
+| [2026-12-04-p0-guard-and-review-hardening-design.md](specs/2026-12-04-p0-guard-and-review-hardening-design.md) | spec | approved | - |
+| [2026-12-04-p0-guard-and-review-hardening-plan.md](plans/2026-12-04-p0-guard-and-review-hardening-plan.md) | plan | shipped | 9ad27d2 |
+
 ## sdlc-codahive-graduation
 
 | Artifact | Kind | Status | Shipped |
@@ -50,6 +82,14 @@ No design spec (`parent: none`).
 | [2026-11-30-sdlc-codahive-graduation-phase-2.md](plans/2026-11-30-sdlc-codahive-graduation-phase-2.md) | plan | shipped | ece1225 |
 | [2026-11-30-sdlc-codahive-graduation-phase-3.md](plans/2026-11-30-sdlc-codahive-graduation-phase-3.md) | plan | shipped | a8f3d74 |
 | [2026-12-01-sdlc-codahive-graduation-phase-4.md](plans/2026-12-01-sdlc-codahive-graduation-phase-4.md) | plan | shipped | c3b471d |
+
+## skills-agents-and-taxonomy-v2
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-04-skills-agents-and-taxonomy-v2-intent.md](intent/2026-12-04-skills-agents-and-taxonomy-v2-intent.md) | intent | accepted | - |
+| [2026-12-04-skills-agents-and-taxonomy-v2-design.md](specs/2026-12-04-skills-agents-and-taxonomy-v2-design.md) | spec | approved | - |
+| [2026-12-04-skills-agents-and-taxonomy-v2-plan.md](plans/2026-12-04-skills-agents-and-taxonomy-v2-plan.md) | plan | shipped | 4a68fc7 |
 
 ## smooth-bootstrap-update
 
@@ -66,6 +106,14 @@ No design spec (`parent: none`).
 | [2026-12-02-spec-template-mermaid-diagrams-intent.md](intent/2026-12-02-spec-template-mermaid-diagrams-intent.md) | intent | accepted | - |
 | [2026-12-02-spec-template-mermaid-diagrams-design.md](specs/2026-12-02-spec-template-mermaid-diagrams-design.md) | spec | approved | - |
 | [2026-12-02-spec-template-mermaid-diagrams-plan.md](plans/2026-12-02-spec-template-mermaid-diagrams-plan.md) | plan | shipped | 10e955f |
+
+## stack-native-scaffolds-and-dx
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-04-stack-native-scaffolds-and-dx-intent.md](intent/2026-12-04-stack-native-scaffolds-and-dx-intent.md) | intent | accepted | - |
+| [2026-12-04-stack-native-scaffolds-and-dx-design.md](specs/2026-12-04-stack-native-scaffolds-and-dx-design.md) | spec | approved | - |
+| [2026-12-04-stack-native-scaffolds-and-dx-plan.md](plans/2026-12-04-stack-native-scaffolds-and-dx-plan.md) | plan | shipped | 326761d |
 
 ## tidy-sdlc-layout-and-updater
 

@@ -59,6 +59,26 @@ class TestMypyRatchet(unittest.TestCase):
         self.assertEqual(ok_shrunk.returncode, 0)
         self.assertIn("--update", ok_shrunk.stdout)
 
+    def test_empty_stdin_baseline_and_check(self):
+        upd = self._run("", "--update")
+        self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+        self.assertEqual(json.loads(self.baseline.read_text(encoding="utf-8")), {})
+        ok = self._run("")
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        fail = self._run("src/cli.py:3: error: Incompatible return  [return-value]\n")
+        self.assertEqual(fail.returncode, 1)
+
+    def test_windows_backslash_path_normalization(self):
+        win_err = "scripts\\mypy_ratchet.py:10: error: Missing return  [return]\n"
+        upd = self._run(win_err, "--update")
+        self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+        saved = json.loads(self.baseline.read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"scripts/mypy_ratchet.py\treturn": 1})
+
+        posix_err = "scripts/mypy_ratchet.py:42: error: Missing return  [return]\n"
+        self.assertEqual(self._run(posix_err).returncode, 0)
+        self.assertEqual(self._run(win_err).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

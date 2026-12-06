@@ -133,13 +133,13 @@ make init && make verify && make eval
 ### 3.4 Reviewers & QA Gatekeepers
 * **Your Goal**: Ensure all pull requests satisfy acceptance criteria, pass security policies, and contain zero anti-shortcuts.
 * **Workflow**:
-  1. **Local Review**: Run `make review-pr` (deterministic secret and AST scan; add `--spec <spec>` via `python3 -m src.cli review-pr` for spec compliance), run the `pr-review` skill, or invoke the `verifier` subagent:
+  1. **Local Review**: Run `make review-pr` (deterministic hunk-scoped secret and AST scan across changed repository files; add `--spec auto` or `--spec <spec>` via `ai-sdlc review-pr` / `python3 -m ai_sdlc.cli review-pr` for diff-wide spec compliance, and `--semantic` or `--provider <gemini|claude|openai|ollama|auto>` for an LLM review), run the `pr-review` skill, or invoke the `verifier` subagent:
      > *"Review this branch against `docs/specs/YYYY-MM-DD-<slug>-design.md` and `REVIEW.md`. Classify findings into Blocker, Important, Nit."*
-  2. **PR Comment & Inline Diff Review Automation**: When a PR is opened or updated, `.github/workflows/ai-pr-review.yml` runs `ReviewAgent` automatically:
-     - **Tier 1 (Fast Deterministic)**: AST security analyzer and secret scanner execute in `<0.2s`.
-     - **Tier 2 (Gemini, only when the `GEMINI_API_KEY` secret is set)**: Semantic 3-pass review (`Correctness`, `Security`, `Plan Compliance`).
-     - **Inline Diff Comments**: Findings inside active diff hunks are published as native GitHub line comments with 1-click ` ```suggestion ` replacement blocks.
-     - **Tally & 5-Nit Cap**: Outputs standardized `Important: n, Consider: n, Nit: n` and caps low-severity nits at 5.
+  2. **PR Comment & Inline Diff Review Automation**: When a PR is opened or updated, the `ai-review` job in `.github/workflows/ci.yml` runs `ai-sdlc review-pr` (`ReviewAgent`) automatically:
+     - **Tier 1 (Fast Deterministic)**: Hunk-scoped AST security analyzer (`AST-000`–`AST-008`), secret scanner (`SEC-001`–`SEC-011`), and diff-wide spec compliance (`--spec auto`) execute in `<0.2s`.
+     - **Tier 2 (Optional Semantic Review, when `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `OLLAMA_HOST`/`OLLAMA_MODEL` is set)**: Multi-provider semantic review (`--provider auto`) with hunk-safe diff chunking (`Correctness`, `Security`, `Plan Compliance`).
+     - **Inline Diff Comments & Stale Cleanup**: Findings inside active diff hunks are published on the PR head commit (`--commit-id`) as native GitHub line comments with 1-click ` ```suggestion ` replacement blocks, while superseded bot reviews (`<!-- ai-sdlc-review -->`) are dismissed or marked outdated.
+     - **Tally & 5-Nit Cap**: Outputs standardized `Blocker: n, Important: n, Nit: n` and caps low-severity nits at 5.
   3. **Fix Loop**: The author or a coding agent fixes findings on the same branch and re-runs the review (at most 2 passes). No bot applies fixes automatically.
   4. **Human Approval**: The designated Code Owner reviews findings, verifies `make verify` and `make eval` are green and the plan is stamped `status: shipped` on the branch, and merges with `gh pr merge --merge`.
 
@@ -149,8 +149,10 @@ To enable the autonomous review engine and enforce merge gates on your repositor
 
 ##### Option A: Using GitHub CLI (`gh`) (Fastest)
 ```bash
-# Step 1: Add Gemini API key for deep semantic reviews (from https://aistudio.google.com/apikey)
+# Step 1: Add at least one semantic review provider API key (optional; Gemini, Anthropic, or OpenAI)
 gh secret set GEMINI_API_KEY --body "YOUR_GEMINI_API_KEY"
+# Or: gh secret set ANTHROPIC_API_KEY --body "YOUR_ANTHROPIC_API_KEY"
+# Or: gh secret set OPENAI_API_KEY --body "YOUR_OPENAI_API_KEY"
 
 # Step 2: Grant workflow write access to publish PR review comments
 gh api --method PUT /repos/:owner/:repo/actions/permissions/workflow \
@@ -176,7 +178,7 @@ EOF
 ```
 
 ##### Option B: Using GitHub Web UI
-1. **API Key Secret**: Go to **Settings** ➔ **Secrets and variables** ➔ **Actions** ➔ **New repository secret** ➔ Name: `GEMINI_API_KEY`, Value: `<your-key>`.
+1. **API Key Secret**: Go to **Settings** ➔ **Secrets and variables** ➔ **Actions** ➔ **New repository secret** ➔ Add one of `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` (or configure `OLLAMA_HOST` / `OLLAMA_MODEL`), Value: `<your-key>`.
 2. **Workflow Permissions**: Go to **Settings** ➔ **Actions** ➔ **General** ➔ Under **Workflow permissions**, select **Read and write permissions** and check **"Allow GitHub Actions to create and approve pull requests"**.
 3. **Branch Protection**: Go to **Settings** ➔ **Branches** ➔ Edit rule for `main` ➔ Check **"Require status checks to pass before merging"** ➔ Select `Autonomous AI Code Review & Policy Gate` and `Verify Unbroken Artifact Chain & Quality Gates`.
 
@@ -509,7 +511,7 @@ Keep `AGENTS.md` under its word ceiling so that it acts as high-signal working m
 | [`sdlc-guard.json`](sdlc-guard.json) | Enforcement | Config for the Claude Code and Antigravity safety guard (`scripts/agent_guard.py`), including `code_prefixes` | Hook Policy Config |
 | [`sdlc-surface.json`](sdlc-surface.json) | Enforcement | Feature-surface trigger config for `scripts/check_feature_map.py` | Surface Trigger Config |
 | [`boundaries.json`](boundaries.json) | Enforcement | Python AST layer boundary rules for `scripts/check_boundaries.py` | Layer Boundary Config |
-| [`src/`](src) | Stage 3: Build | Core application source code & review agent | Production Implementation |
+| [`src/ai_sdlc/`](src/ai_sdlc) | Stage 3: Build | Installable `ai_sdlc` package & autonomous review engine | Production Implementation |
 | [`tests/`](tests) | Stage 4: Test | Automated unit, integration, and contract tests | Behavioral Verification |
 | [`evals/`](evals) | Stage 4: Test | Continuous AI evaluation suite + `manifest.json` SHA-256 lock & grader mutants | Agent Instruction Testing |
 | [`scripts/`](scripts) | Developer Tooling | `verify.sh`, `agent_guard.py`, `check_docs_chain.py`, `generate_docs_index.py`, `check_agents_md.py`, `check_feature_map.py`, `mypy_ratchet.py`, `check_affected_tests.py`, `check_boundaries.py`, plus opt-in Tier 3 gates | Local Toolchain |

@@ -30,19 +30,73 @@ ORDER = {"intent": 0, "spec": 1, "plan": 2, "report": 3}
 _SKIP_FILES = frozenset({"README.md", "00-ROADMAP.md"})
 
 
+def _front_matter_value(rest: str) -> str:
+    """Decode one flat YAML scalar: quoted (single or double) or plain with ` #` comments."""
+    if rest[:1] in ("'", '"'):
+        quote = rest[0]
+        out: list[str] = []
+        i = 1
+        while i < len(rest):
+            ch = rest[i]
+            if quote == '"' and ch == "\\" and i + 1 < len(rest):
+                out.append(rest[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and rest[i + 1 : i + 2] == "'":
+                    out.append("'")
+                    i += 2
+                    continue
+                tail = rest[i + 1 :].strip()
+                if not tail or tail.startswith("#"):
+                    return "".join(out)
+                return rest
+            out.append(ch)
+            i += 1
+        return rest
+    for i, ch in enumerate(rest):
+        if ch == "#" and (i == 0 or rest[i - 1] in " \t"):
+            return rest[:i].rstrip()
+    return rest
+
+
+def _split_front_matter(text: str) -> tuple[dict[str, str] | None, str]:
+    """Parse a leading flat YAML front matter block (stdlib only).
+
+    CRLF/CR/BOM-safe and quote-aware. Kept byte-identical in agent_guard.py,
+    check_docs_chain.py, generate_docs_index.py, and agent_surfaces.py
+    (tests/unit/test_front_matter_parity.py). Returns (fields, body); fields is
+    None when the text has no closed `---` block, and body is then the input text.
+    """
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm.startswith("\ufeff"):
+        norm = norm[1:]
+    lines = norm.split("\n")
+    if lines[0].rstrip() != "---":
+        return None, text
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if end is None:
+        return None, text
+    fields: dict[str, str] = {}
+    for raw in lines[1:end]:
+        if not raw.strip() or raw[0] in " \t" or raw.startswith("#"):
+            continue
+        key, sep, rest = raw.partition(":")
+        key = key.strip()
+        if (
+            not sep
+            or not key
+            or not (key[0].isalpha() or key[0] == "_")
+            or not all(c.isalnum() or c in "_-" for c in key)
+        ):
+            continue
+        fields[key] = _front_matter_value(rest.strip())
+    return fields, "\n".join(lines[end + 1 :])
+
+
 def front_matter(path: pathlib.Path) -> dict[str, str]:
     text = path.read_text(encoding="utf-8", errors="ignore")
-    if not text.startswith("---\n"):
-        return {}
-    end = text.find("\n---\n", 4)
-    if end == -1:
-        return {}
-    out: dict[str, str] = {}
-    for line in text[4:end].split("\n"):
-        if ":" in line:
-            key, _, val = line.partition(":")
-            out[key.strip()] = val.split("#")[0].strip()
-    return out
+    return _split_front_matter(text)[0] or {}
 
 
 def collect(docs: pathlib.Path) -> dict[str, list[tuple[pathlib.Path, dict[str, str]]]]:

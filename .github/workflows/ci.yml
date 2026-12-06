@@ -1,0 +1,165 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 2 * * *'
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    name: Docs & SDLC Gates (zero-dependency)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code with full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Verify YAML Docs Chain & Shipped SHAs
+        run: python3 scripts/check_docs_chain.py
+      - name: Verify Source Traceability on PR
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_docs_chain.py --require-plan-for-code --base "origin/${{ github.base_ref }}"
+      - name: Verify Generated Artifact Index
+        run: python3 scripts/generate_docs_index.py --check
+      - name: Verify Directives & README Claims
+        run: python3 scripts/check_agents_md.py
+      - name: Verify Feature Surface Map
+        run: python3 scripts/check_feature_map.py
+      - name: Verify Python Architectural Boundaries
+        run: python3 scripts/check_boundaries.py --check
+      - name: Verify Packed bootstrap.sh Is In Sync
+        run: python3 scripts/build_bootstrap.py --check
+      - name: Check Personal Agent Config & Home-Path Leaks
+        run: |
+          set -euo pipefail
+          if git ls-files --error-unmatch .claude/settings.local.json 2>/dev/null; then
+            echo "::error::.claude/settings.local.json is tracked. Run: git rm --cached .claude/settings.local.json"
+            exit 1
+          fi
+          if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- .claude .agents .codex .github/agents docs; then
+            echo "::error::A tracked agent config or docs file contains an absolute workstation home path."
+            exit 1
+          fi
+          echo "Tracked agent config and docs files clean."
+
+  verify:
+    name: Verify Unbroken Artifact Chain & Quality Gates
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code with full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Verify Single-Command Harness (make verify)
+        run: make verify
+      - name: Run Continuous AI Evals (make eval)
+        run: make eval
+
+  compat-py39:
+    name: Python 3.9 Bootstrap Compatibility
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    env:
+      GIT_AUTHOR_NAME: SDLC CI
+      GIT_AUTHOR_EMAIL: sdlc-ci@example.com
+      GIT_COMMITTER_NAME: SDLC CI
+      GIT_COMMITTER_EMAIL: sdlc-ci@example.com
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+      - name: Setup Python 3.9
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.9'
+      - name: Bootstrap, verify, and update a project on Python 3.9
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 scripts/check_agents_md.py
+          target="$RUNNER_TEMP/py39-demo"
+          bash bootstrap.sh "$target" --name=Py39Demo --stack=python --with-live-gate --with-eval-integrity --yes
+          make -C "$target" verify
+          make -C "$target" eval
+          make -C "$target" check-bands
+          (cd "$target" && python3 .sdlc/scripts/verify_live_receipt.py --mint)
+          bash bootstrap.sh "$target" --update --dry-run --yes
+
+  ai-review:
+    name: Autonomous AI Code Review & Policy Gate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Execute Autonomous ReviewAgent on PR Diff
+        id: run_review
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OLLAMA_HOST: ${{ secrets.OLLAMA_HOST }}
+          OLLAMA_MODEL: ${{ secrets.OLLAMA_MODEL }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # Pass 2 "Important" findings publish as non-blocking advisory feedback by default; pass --strict-semantic-important to fail CI on them.
+          PYTHONPATH=src python3 -m ai_sdlc.cli review-pr \
+            --base "origin/${{ github.event.pull_request.base.ref }}" \
+            --provider auto \
+            --spec auto \
+            --commit-id "${{ github.event.pull_request.head.sha }}" \
+            --publish || echo "REVIEW_FAILED=true" >> $GITHUB_ENV
+
+      - name: Enforce PR Review Verdict
+        run: |
+          if [ "${{ env.REVIEW_FAILED }}" = "true" ]; then
+            echo "❌ PR Review BLOCKED or CHANGES_REQUESTED. Please fix identified findings before merging."
+            exit 1
+          else
+            echo "✅ PR Review PASSED cleanly."
+          fi
+
+  nightly-evals:
+    name: Run AI Instruction Evals
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Run Continuous Evals
+        run: python3 evals/run_evals.py

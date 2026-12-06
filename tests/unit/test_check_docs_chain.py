@@ -2,6 +2,7 @@
 Bidirectional unit tests for YAML front-matter docs chain verifier (scripts/check_docs_chain.py).
 """
 
+import datetime
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,8 @@ class TestCheckDocsChain(unittest.TestCase):
         self._tmp.cleanup()
 
     def _write_valid_chain(self, plan_status: str = "shipped", boxes: str = "- [x] Done\n") -> None:
+        for sub in ("intent", "specs", "plans", "reports"):
+            (self.repo / "docs" / sub).mkdir(parents=True, exist_ok=True)
         (self.repo / "docs" / "intent" / "2026-11-30-alpha-intent.md").write_text(
             "---\nslug: alpha\nkind: intent\nstatus: accepted\n---\n# Alpha\n",
             encoding="utf-8",
@@ -598,6 +601,518 @@ class TestCheckDocsChain(unittest.TestCase):
         _git(self.repo, "add", "--", "src/main_edit.py")
         res_main_detached = _run_check(self.repo, "--require-plan-for-code", "--staged")
         self.assertEqual(res_main_detached.returncode, 1)
+
+    def test_require_plan_for_code_enforces_protected_paths_for_modify_delete_and_rename(self):
+        # Seed main with protected files (outside code_prefixes) and guard config
+        (self.repo / "tests").mkdir(exist_ok=True)
+        (self.repo / "tests" / "conftest.py").write_text("# conftest\n", encoding="utf-8")
+        (self.repo / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+        (self.repo / ".github" / "workflows" / "ci.yml").write_text("name: CI\n", encoding="utf-8")
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"protected_paths": ["tests/conftest.py", ".github/workflows/"]}\n',
+            encoding="utf-8",
+        )
+        _git(self.repo, "add", "--", "tests/conftest.py", ".github/workflows/ci.yml", "sdlc-guard.json")
+        _git(self.repo, "commit", "-m", "seed protected files")
+
+        # Branch off with an active in-progress plan
+        _git(self.repo, "checkout", "-b", "feat/prot-modify")
+        self._write_valid_chain(plan_status="in-progress", boxes="- [ ] Task\n")
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "add active plan")
+
+        # 1. Modifying protected_paths outside code_prefixes MUST fail both --staged and --base main
+        (self.repo / "tests" / "conftest.py").write_text("# modified\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "tests/conftest.py")
+        res_mod_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_mod_staged.returncode, 1)
+        self.assertIn("protected_paths", res_mod_staged.stdout)
+        self.assertIn("tests/conftest.py", res_mod_staged.stdout)
+
+        _git(self.repo, "commit", "-m", "modify protected")
+        res_mod_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_mod_base.returncode, 1)
+        self.assertIn("protected_paths", res_mod_base.stdout)
+        self.assertIn("tests/conftest.py", res_mod_base.stdout)
+
+        # 2. Staged deletion (git rm) of protected_paths MUST fail both --staged and --base main
+        _git(self.repo, "checkout", "main")
+        _git(self.repo, "checkout", "-b", "feat/prot-delete")
+        self._write_valid_chain(plan_status="in-progress", boxes="- [ ] Task\n")
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "add active plan")
+        _git(self.repo, "rm", "--", "tests/conftest.py")
+        res_del_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_del_staged.returncode, 1)
+        self.assertIn("protected_paths", res_del_staged.stdout)
+        self.assertIn("tests/conftest.py", res_del_staged.stdout)
+
+        _git(self.repo, "commit", "-m", "delete protected")
+        res_del_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_del_base.returncode, 1)
+        self.assertIn("protected_paths", res_del_base.stdout)
+        self.assertIn("tests/conftest.py", res_del_base.stdout)
+
+        # 3. Rename (git mv) of protected_paths MUST fail both --staged, dirty --base, and committed --base
+        _git(self.repo, "checkout", "main")
+        _git(self.repo, "checkout", "-b", "feat/prot-rename")
+        self._write_valid_chain(plan_status="in-progress", boxes="- [ ] Task\n")
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "add active plan")
+        _git(self.repo, "mv", "tests/conftest.py", "tests/moved.py")
+        res_mv_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_mv_staged.returncode, 1)
+        self.assertIn("protected_paths", res_mv_staged.stdout)
+        self.assertIn("tests/conftest.py", res_mv_staged.stdout)
+
+        res_mv_dirty_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_mv_dirty_base.returncode, 1)
+        self.assertIn("protected_paths", res_mv_dirty_base.stdout)
+        self.assertIn("tests/conftest.py", res_mv_dirty_base.stdout)
+
+        _git(self.repo, "commit", "-m", "rename protected")
+        res_mv_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_mv_base.returncode, 1)
+        self.assertIn("protected_paths", res_mv_base.stdout)
+        self.assertIn("tests/conftest.py", res_mv_base.stdout)
+
+        # 4. Directory protected_paths rule (.github/workflows/) also enforced
+        _git(self.repo, "checkout", "main")
+        _git(self.repo, "checkout", "-b", "feat/prot-dir")
+        self._write_valid_chain(plan_status="in-progress", boxes="- [ ] Task\n")
+        (self.repo / ".github" / "workflows" / "ci.yml").write_text("name: Evil\n", encoding="utf-8")
+        _git(self.repo, "add", "--", ".github/workflows/ci.yml")
+        res_dir = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_dir.returncode, 1)
+        self.assertIn("protected_paths", res_dir.stdout)
+        self.assertIn(".github/workflows/ci.yml", res_dir.stdout)
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "modify protected dir")
+
+        # 5. Modifying non-protected code with active plan while protected files stay untouched -> PASS
+        _git(self.repo, "checkout", "main")
+        _git(self.repo, "checkout", "-b", "feat/prot-clean")
+        self._write_valid_chain(plan_status="in-progress", boxes="- [ ] Task\n")
+        (self.repo / "src").mkdir(exist_ok=True)
+        (self.repo / "src" / "clean.py").write_text("ok = True\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "docs", "src/clean.py")
+        res_clean_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(
+            res_clean_staged.returncode, 0, res_clean_staged.stdout + res_clean_staged.stderr
+        )
+        _git(self.repo, "commit", "-m", "clean change")
+        res_clean_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_clean_base.returncode, 0, res_clean_base.stdout + res_clean_base.stderr)
+
+    def test_require_plan_for_code_enforces_plan_file_boundary_active_shipped_and_empty(self):
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"protected_paths": ["tests/conftest.py"], "enforce_plan_file_boundary": true}\n',
+            encoding="utf-8",
+        )
+        _git(self.repo, "add", "--", "sdlc-guard.json")
+        _git(self.repo, "commit", "-m", "enable boundary")
+
+        _git(self.repo, "checkout", "-b", "feat/boundary")
+        (self.repo / "docs" / "intent" / "2026-11-30-alpha-intent.md").write_text(
+            "---\nslug: alpha\nkind: intent\nstatus: accepted\n---\n# Alpha\n",
+            encoding="utf-8",
+        )
+        (self.repo / "docs" / "specs" / "2026-11-30-alpha-design.md").write_text(
+            "---\nslug: alpha\nkind: spec\nstatus: approved\n---\n# Alpha Spec\n",
+            encoding="utf-8",
+        )
+        spec_rel = "docs/specs/" + "2026-11-30-alpha-design.md"
+        plan_path = self.repo / "docs" / "plans" / "2026-11-30-alpha-phase-1.md"
+        plan_body = (
+            "# Alpha Plan\n\n"
+            "## 2. File Change Map\n\n"
+            "| Path | Change Type | Purpose |\n"
+            "| :--- | :--- | :--- |\n"
+            "| `src/billing/invoice.py` | Create | Invoice core |\n"
+            "| `src/api/*.py` | Modify | API routes |\n"
+            "| `app/routes/` | Create | Router |\n\n"
+        )
+        plan_path.write_text(
+            f"---\nslug: alpha\nkind: plan\nstatus: in-progress\nparent: {spec_rel}\n---\n"
+            f"{plan_body}- [ ] Task\n",
+            encoding="utf-8",
+        )
+
+        # 1. Listed exact, glob, and directory targets -> PASS (--staged and --base main)
+        (self.repo / "src" / "billing").mkdir(parents=True, exist_ok=True)
+        (self.repo / "src" / "api").mkdir(parents=True, exist_ok=True)
+        (self.repo / "app" / "routes").mkdir(parents=True, exist_ok=True)
+        (self.repo / "src" / "billing" / "invoice.py").write_text("x = 1\n", encoding="utf-8")
+        (self.repo / "src" / "api" / "v1.py").write_text("y = 2\n", encoding="utf-8")
+        (self.repo / "app" / "routes" / "health.py").write_text("z = 3\n", encoding="utf-8")
+        _git(
+            self.repo,
+            "add",
+            "--",
+            "docs",
+            "src/billing/invoice.py",
+            "src/api/v1.py",
+            "app/routes/health.py",
+        )
+        res_ok_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_ok_staged.returncode, 0, res_ok_staged.stdout + res_ok_staged.stderr)
+        _git(self.repo, "commit", "-m", "implement allowed files")
+        res_ok_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_ok_base.returncode, 0, res_ok_base.stdout + res_ok_base.stderr)
+
+        # 2. Unlisted code path -> FAIL (--staged and --base main)
+        (self.repo / "src" / "other").mkdir(parents=True, exist_ok=True)
+        (self.repo / "src" / "other" / "unrelated.py").write_text("bad = 1\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "src/other/unrelated.py")
+        res_bad_staged = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_bad_staged.returncode, 1)
+        self.assertIn("File Change Map", res_bad_staged.stdout)
+        self.assertIn("src/other/unrelated.py", res_bad_staged.stdout)
+        res_bad_base = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_bad_base.returncode, 1)
+        self.assertIn("File Change Map", res_bad_base.stdout)
+        self.assertIn("src/other/unrelated.py", res_bad_base.stdout)
+
+        # Clean up unlisted file
+        _git(self.repo, "reset", "HEAD", "--", "src/other/unrelated.py")
+        (self.repo / "src" / "other" / "unrelated.py").unlink()
+
+        # 3. Active plan with empty File Change Map -> FAIL citing missing File Change Map target paths
+        plan_path.write_text(
+            f"---\nslug: alpha\nkind: plan\nstatus: in-progress\nparent: {spec_rel}\n---\n"
+            "# Alpha Plan\n\n## 2. File Change Map\n\n| Path | Change Type |\n| :--- | :--- |\n\n- [ ] Task\n",
+            encoding="utf-8",
+        )
+        res_empty = _run_check(self.repo, "--require-plan-for-code", "--base", "main")
+        self.assertEqual(res_empty.returncode, 1)
+        self.assertIn("File Change Map", res_empty.stdout)
+
+        # 4. Branch-shipped plan with File Change Map: listed follow-up passes, unlisted fails
+        impl_sha = _git(self.repo, "rev-parse", "--short", "HEAD").stdout.strip()
+        plan_path.write_text(
+            f"---\nslug: alpha\nkind: plan\nstatus: shipped\nparent: {spec_rel}\n"
+            f"shipped: {impl_sha}\n---\n{plan_body}- [x] Task\n",
+            encoding="utf-8",
+        )
+        _git(self.repo, "add", "--", "docs")
+        _git(self.repo, "commit", "-m", "stamp shipped")
+
+        (self.repo / "src" / "billing" / "invoice.py").write_text("x = 2\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "src/billing/invoice.py")
+        res_shipped_ok = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_shipped_ok.returncode, 0, res_shipped_ok.stdout + res_shipped_ok.stderr)
+
+        (self.repo / "src" / "other" / "unrelated.py").write_text("bad = 2\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "src/other/unrelated.py")
+        res_shipped_bad = _run_check(self.repo, "--require-plan-for-code", "--staged")
+        self.assertEqual(res_shipped_bad.returncode, 1)
+        self.assertIn("File Change Map", res_shipped_bad.stdout)
+        self.assertIn("src/other/unrelated.py", res_shipped_bad.stdout)
+
+    def test_crlf_front_matter_is_parsed(self):
+        for sub in ("intent", "specs", "plans", "reports"):
+            (self.repo / "docs" / sub).mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "intent" / "2026-11-30-crlf-intent.md").write_bytes(
+            b"---\r\nslug: crlf\r\nkind: intent\r\nstatus: accepted\r\n---\r\n# CRLF Intent\r\n"
+        )
+        (self.repo / "docs" / "specs" / "2026-11-30-crlf-design.md").write_bytes(
+            b'---\r\nslug: "crlf"\r\nkind: spec\r\nstatus: \'approved\' # note\r\n---\r\n# CRLF Spec\r\n'
+        )
+        spec_rel = "docs/specs/" + "2026-11-30-crlf-design.md"
+        (self.repo / "docs" / "plans" / "2026-11-30-crlf-plan.md").write_bytes(
+            f"---\r\nslug: crlf\r\nkind: plan\r\nstatus: shipped\r\nparent: {spec_rel}\r\n"
+            f"shipped: {self.sha}\r\n---\r\n- [x] Done\r\n".encode("utf-8")
+        )
+        res = _run_check(self.repo)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("no YAML front matter block", res.stdout)
+
+    def test_malformed_front_matter_reports(self):
+        (self.repo / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+        spec_path = self.repo / "docs" / "specs" / "2026-11-30-malformed-design.md"
+
+        spec_path.write_text(
+            "---\nslug: malformed\nkind: spec\nstatus: draft\n# unclosed\n",
+            encoding="utf-8",
+        )
+        res_unclosed_block = _run_check(self.repo)
+        self.assertEqual(res_unclosed_block.returncode, 1)
+        self.assertIn("no YAML front matter block", res_unclosed_block.stdout)
+
+        spec_path.write_text(
+            '---\nslug: malformed\nkind: spec\nstatus: "draft\n---\n# Body\n',
+            encoding="utf-8",
+        )
+        res_unclosed_quote = _run_check(self.repo)
+        self.assertEqual(res_unclosed_quote.returncode, 1)
+        self.assertIn('status `"draft` is not one of: approved, draft, superseded', res_unclosed_quote.stdout)
+
+    def _write_dated_spec_and_plan(
+        self,
+        *,
+        file_date: str,
+        slug: str = "stamp",
+        spec_status: str = "approved",
+        spec_extra: str = "",
+        plan_status: str = "approved",
+        plan_parent: str | None = None,
+        plan_extra: str = "",
+        boxes: str = "- [ ] Task\n",
+    ) -> tuple[Path, Path]:
+        for sub in ("intent", "specs", "plans"):
+            (self.repo / "docs" / sub).mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "intent" / f"{file_date}-{slug}-intent.md").write_text(
+            f"---\nslug: {slug}\nkind: intent\nstatus: accepted\n---\n# {slug}\n",
+            encoding="utf-8",
+        )
+        spec_path = self.repo / "docs" / "specs" / f"{file_date}-{slug}-design.md"
+        spec_path.write_text(
+            f"---\nslug: {slug}\nkind: spec\nstatus: {spec_status}\n{spec_extra}---\n"
+            f"# {slug} Spec\n\n"
+            "### 3.1 System Architecture Diagram (Mermaid)\n"
+            "```mermaid\nflowchart LR\n    A --> B\n```\n"
+            "### 3.2 Sequence Diagram for Complex Flows (Mermaid)\n"
+            "N/A: single-hop check.\n"
+            "## 4. Alternatives Considered & Trade-Offs\n"
+            "1. Option A: declined for simplicity.\n",
+            encoding="utf-8",
+        )
+        parent_val = plan_parent if plan_parent is not None else f"docs/specs/{file_date}-{slug}-design.md"
+        shipped_line = f"shipped: {self.sha}\n" if plan_status == "shipped" else ""
+        plan_boxes = "- [x] Done\n" if plan_status == "shipped" else boxes
+        plan_path = self.repo / "docs" / "plans" / f"{file_date}-{slug}-plan.md"
+        plan_path.write_text(
+            f"---\nslug: {slug}\nkind: plan\nstatus: {plan_status}\n"
+            f"parent: {parent_val}\n{shipped_line}{plan_extra}---\n# {slug} Plan\n\n{plan_boxes}",
+            encoding="utf-8",
+        )
+        return spec_path, plan_path
+
+    def test_approval_stamp_required_when_enabled(self):
+        today = datetime.date.today().isoformat()
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"require_approval_stamp": true, "approval_stamp_since": ""}\n',
+            encoding="utf-8",
+        )
+
+        # Unstamped approved spec fails R1
+        spec_path, plan_path = self._write_dated_spec_and_plan(
+            file_date=today,
+            spec_status="approved",
+            plan_status="draft",
+        )
+        res_spec = _run_check(self.repo)
+        self.assertEqual(res_spec.returncode, 1)
+        self.assertIn(
+            "status `approved` requires `approved_by:` and `approved_on:` front matter (AGENTS.md rule 2)",
+            res_spec.stdout,
+        )
+
+        # Stamped spec + unstamped approved/in-progress/shipped plan fails R1
+        stamp_lines = f"approved_by: Maintainer\napproved_on: {today}\n"
+        for p_status in ("approved", "in-progress", "shipped"):
+            with self.subTest(plan_status=p_status):
+                self._write_dated_spec_and_plan(
+                    file_date=today,
+                    spec_status="approved",
+                    spec_extra=stamp_lines,
+                    plan_status=p_status,
+                )
+                res_plan = _run_check(self.repo)
+                self.assertEqual(res_plan.returncode, 1)
+                self.assertIn(
+                    f"status `{p_status}` requires `approved_by:` and `approved_on:` front matter (AGENTS.md rule 2)",
+                    res_plan.stdout,
+                )
+
+        # Both stamped -> passes and prints approval stamps count
+        self._write_dated_spec_and_plan(
+            file_date=today,
+            spec_status="approved",
+            spec_extra=stamp_lines,
+            plan_status="in-progress",
+            plan_extra=stamp_lines,
+        )
+        res_ok = _run_check(self.repo)
+        self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+        self.assertIn("2 approval stamps", res_ok.stdout)
+
+        # Legacy numbered files are exempt from R1
+        (self.repo / "docs" / "plans" / "001-legacy-plan.md").write_text(
+            "---\nslug: leg\nkind: plan\nstatus: approved\nparent: none\n---\n- [ ] Task\n",
+            encoding="utf-8",
+        )
+        res_leg = _run_check(self.repo)
+        self.assertEqual(res_leg.returncode, 0, res_leg.stdout + res_leg.stderr)
+
+    def test_approval_stamp_validation_rules(self):
+        today_dt = datetime.date.today()
+        t = today_dt.isoformat()
+        t_minus_1 = (today_dt - datetime.timedelta(days=1)).isoformat()
+        t_plus_1 = (today_dt + datetime.timedelta(days=1)).isoformat()
+        t_plus_2 = (today_dt + datetime.timedelta(days=2)).isoformat()
+
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"require_approval_stamp": true, "approval_stamp_since": ""}\n',
+            encoding="utf-8",
+        )
+
+        # Valid boundary cases: tomorrow (T+1) and 200-char approval_ref pass
+        self._write_dated_spec_and_plan(
+            file_date=t,
+            spec_status="approved",
+            spec_extra=f"approved_by: Maintainer\napproved_on: {t_plus_1}\napproval_ref: {'r' * 200}\n",
+            plan_status="draft",
+        )
+        res_boundary_ok = _run_check(self.repo)
+        self.assertEqual(res_boundary_ok.returncode, 0, res_boundary_ok.stdout + res_boundary_ok.stderr)
+
+        invalid_cases = [
+            ("empty_approved_by", f"approved_by: \"\"\napproved_on: {t}\n", "approved_by and approved_on must both be set"),
+            ("agent", f"approved_by: agent\napproved_on: {t}\n", "approved_by `agent` must name the approving human"),
+            ("Claude", f"approved_by: Claude\napproved_on: {t}\n", "approved_by `Claude` must name the approving human"),
+            ("@verifier", f"approved_by: @verifier\napproved_on: {t}\n", "approved_by `@verifier` must name the approving human"),
+            ("TBD", f"approved_by: TBD\napproved_on: {t}\n", "approved_by `TBD` must name the approving human"),
+            ("[name]", f"approved_by: \"[name]\"\napproved_on: {t}\n", "approved_by `[name]` must name the approving human"),
+            ("too_long_by", f"approved_by: {'A' * 101}\napproved_on: {t}\n", "must name the approving human"),
+            ("bad_month", "approved_by: Maintainer\napproved_on: 2026-13-01\n", "approved_on `2026-13-01` must be a real YYYY-MM-DD date"),
+            ("us_date", "approved_by: Maintainer\napproved_on: 12/06/2026\n", "approved_on `12/06/2026` must be a real YYYY-MM-DD date"),
+            ("before_file_date", f"approved_by: Maintainer\napproved_on: {t_minus_1}\n", f"approved_on {t_minus_1} is earlier than the artifact date {t}"),
+            ("future_t_plus_2", f"approved_by: Maintainer\napproved_on: {t_plus_2}\n", f"approved_on {t_plus_2} is in the future"),
+            ("ref_201_chars", f"approved_by: Maintainer\napproved_on: {t}\napproval_ref: {'x' * 201}\n", "approval_ref must be a single line of at most 200 characters"),
+        ]
+        for label, extra, expected_msg in invalid_cases:
+            with self.subTest(case=label):
+                self._write_dated_spec_and_plan(
+                    file_date=t,
+                    spec_status="approved",
+                    spec_extra=extra,
+                    plan_status="draft",
+                )
+                res = _run_check(self.repo)
+                self.assertEqual(res.returncode, 1, f"Expected fail for {label}: {res.stdout}")
+                self.assertIn(expected_msg, res.stdout)
+
+    def test_plan_approval_not_before_spec(self):
+        today_dt = datetime.date.today()
+        t = today_dt.isoformat()
+        t_minus_1 = (today_dt - datetime.timedelta(days=1)).isoformat()
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"require_approval_stamp": true, "approval_stamp_since": ""}\n',
+            encoding="utf-8",
+        )
+        self._write_dated_spec_and_plan(
+            file_date=t_minus_1,
+            spec_status="approved",
+            spec_extra=f"approved_by: Maintainer\napproved_on: {t}\n",
+            plan_status="approved",
+            plan_extra=f"approved_by: Maintainer\napproved_on: {t_minus_1}\n",
+        )
+        res = _run_check(self.repo)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn(
+            f"approved_on {t_minus_1} is earlier than parent spec approval {t}",
+            res.stdout,
+        )
+
+    def test_draft_with_stamp_fails(self):
+        today = datetime.date.today().isoformat()
+        self._write_dated_spec_and_plan(
+            file_date=today,
+            spec_status="draft",
+            spec_extra="approved_by: Maintainer\n",
+            plan_status="abandoned",
+        )
+        res = _run_check(self.repo)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn(
+            "draft artifact carries an approval stamp; remove it or promote the artifact",
+            res.stdout,
+        )
+
+    def test_approval_stamp_since_grandfathering_and_absent_key(self):
+        today_dt = datetime.date.today()
+        t = today_dt.isoformat()
+        t_plus_1 = (today_dt + datetime.timedelta(days=1)).isoformat()
+
+        # Absent require_approval_stamp key (char): unstamped approved artifacts pass
+        self._write_dated_spec_and_plan(
+            file_date=t,
+            spec_status="approved",
+            plan_status="shipped",
+        )
+        res_absent = _run_check(self.repo)
+        self.assertEqual(res_absent.returncode, 0, res_absent.stdout + res_absent.stderr)
+
+        # Grandfathering: pre-cutoff artifacts without stamps pass when approval_stamp_since = T+1
+        (self.repo / "sdlc-guard.json").write_text(
+            f'{{"require_approval_stamp": true, "approval_stamp_since": "{t_plus_1}"}}\n',
+            encoding="utf-8",
+        )
+        res_pre = _run_check(self.repo)
+        self.assertEqual(res_pre.returncode, 0, res_pre.stdout + res_pre.stderr)
+
+        # Even pre-cutoff, a present invalid stamp fails R2
+        self._write_dated_spec_and_plan(
+            file_date=t,
+            spec_status="approved",
+            spec_extra=f"approved_by: agent\napproved_on: {t}\n",
+            plan_status="shipped",
+        )
+        res_pre_invalid = _run_check(self.repo)
+        self.assertEqual(res_pre_invalid.returncode, 1)
+        self.assertIn("approved_by `agent` must name the approving human", res_pre_invalid.stdout)
+
+        # Artifacts dated on/after cutoff require stamps
+        self._write_dated_spec_and_plan(
+            file_date=t_plus_1,
+            slug="post",
+            spec_status="approved",
+            plan_status="draft",
+        )
+        # Keep pre-cutoff clean
+        self._write_dated_spec_and_plan(
+            file_date=t,
+            slug="stamp",
+            spec_status="approved",
+            plan_status="shipped",
+        )
+        res_post = _run_check(self.repo)
+        self.assertEqual(res_post.returncode, 1)
+        self.assertIn(f"docs/specs/{t_plus_1}-post-design.md", res_post.stdout)
+
+    def test_invalid_approval_stamp_since_config(self):
+        today = datetime.date.today().isoformat()
+        (self.repo / "sdlc-guard.json").write_text(
+            '{"require_approval_stamp": true, "approval_stamp_since": "2026-02-30"}\n',
+            encoding="utf-8",
+        )
+        self._write_dated_spec_and_plan(
+            file_date=today,
+            spec_status="approved",
+            plan_status="draft",
+        )
+        res = _run_check(self.repo)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("sdlc-guard.json: approval_stamp_since must be YYYY-MM-DD or empty", res.stdout)
+        # Invalid since treated as "" so today's spec also requires stamp
+        self.assertIn("requires `approved_by:` and `approved_on:`", res.stdout)
+
+    def test_restorative_plan_parent_none_passes(self):
+        today = datetime.date.today().isoformat()
+        for sub in ("intent", "plans"):
+            (self.repo / "docs" / sub).mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "intent" / f"{today}-fix-tally-off-by-one-intent.md").write_text(
+            "---\nslug: fix-tally-off-by-one\nkind: intent\nstatus: accepted\n---\n# Fix\n",
+            encoding="utf-8",
+        )
+        (self.repo / "docs" / "plans" / f"{today}-fix-tally-off-by-one-plan.md").write_text(
+            f"---\nslug: fix-tally-off-by-one\nkind: plan\nstatus: approved\nparent: none\n"
+            f"approved_by: Maintainer\napproved_on: {today}\n---\n- [ ] Regression test\n",
+            encoding="utf-8",
+        )
+        res = _run_check(self.repo)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
 
 if __name__ == "__main__":

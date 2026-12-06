@@ -1,0 +1,2 @@
+# Stage 1: Intent Artifacts (`docs/intent/`)
+Houses raw problem statements & originator proto-specs with YAML front matter (`YYYY-MM-DD-<slug>-intent.md`). Scaffold with `make new-intent TITLE="..."` (or `./@SDLC_SCRIPTS_REL@/new-intent.sh`), then refine with the `intent-capture` skill (`/intent-capture` in Claude Code or Cursor). Incident intents use `docs/templates/incident-intent.template.md`. A human sets `status: accepted` before Stage 2a (Spec).

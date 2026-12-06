@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "datasets": [
+    {
+      "path": "evals/eval-config.json",
+      "sha256": "78b5759fe6d9b41972fa27d523eea4a54d1326f7cfb1e8b6ab997f6bbf35d2ad",
+      "split": "core",
+      "description": "Continuous SDLC regression eval config"
+    }
+  ],
+  "anti_contamination": {
+    "scan_dirs": [
+      ".agents/skills",
+      ".agents/agents"
+    ],
+    "forbidden_tokens": [
+      "__AI_SDLC_EVAL_CANARY_STAGE6_ALPHA__",
+      "__AI_SDLC_EVAL_CANARY_BANDS_BRAVO__",
+      "__AI_SDLC_EVAL_CANARY_DRIFT_CHARLIE__"
+    ]
+  },
+  "saturation": {
+    "results_file": "evals/last-results.json",
+    "threshold_pass_rate": 1.0,
+    "min_consecutive_runs": 3,
+    "fail_on_saturated": false
+  },
+  "grader_validation": {
+    "module": "evals/run_evals.py",
+    "reference_cases": [
+      {
+        "id": "eval-intent-ref",
+        "type": "static",
+        "required_sections": [
+          "Problem Statement",
+          "Proposed Outcome"
+        ]
+      },
+      {
+        "id": "ref-intent-assertions",
+        "type": "static",
+        "must_contain": [
+          "Problem Statement",
+          "Out of Scope"
+        ],
+        "must_not_contain": [
+          "fake implementation"
+        ]
+      },
+      {
+        "id": "ref-guard-blocking-behavior",
+        "type": "behavioral",
+        "behavior": "guard_blocking"
+      }
+    ],
+    "planted_fault_mutants": [
+      {
+        "id": "mutant-missing-template-section",
+        "description": "Static template grader must reject nonexistent required section",
+        "type": "static",
+        "case_id": "eval-intent-mutant",
+        "required_sections": [
+          "Nonexistent Required Heading 404"
+        ]
+      },
+      {
+        "id": "mutant-missing-must-contain",
+        "description": "Static grader must reject missing must_contain token",
+        "type": "static",
+        "case_id": "eval-intent-mutant",
+        "must_contain": [
+          "NONEXISTENT_TOKEN_404"
+        ]
+      },
+      {
+        "id": "mutant-forbidden-must-not-contain",
+        "description": "Static grader must reject forbidden must_not_contain token present in template",
+        "type": "static",
+        "case_id": "eval-intent-mutant",
+        "must_not_contain": [
+          "Problem Statement"
+        ]
+      },
+      {
+        "id": "mutant-unknown-behavior",
+        "description": "Behavioral grader must reject unknown behavior name",
+        "type": "behavioral",
+        "behavior": "nonexistent_behavior_404"
+      }
+    ]
+  }
+}

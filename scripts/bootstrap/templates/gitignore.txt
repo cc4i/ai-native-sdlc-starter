@@ -1,0 +1,28 @@
+# Dependencies & Build
+node_modules/
+vendor/
+.venv/
+.uv_cache/
+dist/
+build/
+*.pyc
+__pycache__/
+.DS_Store
+.env
+.env.local
+
+# Personal vs. Shared Claude Code settings (skills/agents are symlinks: no trailing slash)
+.claude/*
+!.claude/settings.json
+!.claude/skills
+!.claude/agents
+
+# Superpowers companion plugin workspace
+.superpowers/
+
+# Verification screenshots, receipts, updater backups & scratch files
+.sdlc/.backup/
+.playwright-mcp/
+gha-creds-*.json
+mypy-output.txt
+evals/last-results.json

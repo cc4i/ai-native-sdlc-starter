@@ -21,7 +21,14 @@ import pathlib
 import re
 import subprocess
 import sys
-import tomllib
+
+try:
+    import tomllib as _toml
+except ImportError:  # Python < 3.11
+    try:
+        import tomli as _toml  # type: ignore[no-redef]
+    except ImportError:
+        _toml = None
 
 
 def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
@@ -65,6 +72,7 @@ _NOT_A_PATH = re.compile(
     | ^docs/reviews/00X-
     | ^docs/intent/000-   # only validated if repo has it; real files resolve
     | ^\.sdlc/\.backup/   # gitignored updater snapshots created lazily
+    | ^evals/last-results\.json$  # gitignored eval run output written lazily
     """,
     re.X,
 )
@@ -83,11 +91,58 @@ def claimed_python_versions(text: str) -> set[str]:
     return set(re.findall(r"Python\s+(\d+\.\d+)", text))
 
 
+_TOML_TABLE = re.compile(r"^\[([A-Za-z0-9_.-]+)\]\s*(#.*)?$")
+_TOML_ARRAY_TABLE = re.compile(r"^\[\[.*\]\]")
+_TOML_OTHER_TABLE = re.compile(r"^\[[^\[\]]*\]\s*(#.*)?$")
+_TOML_STRING_KEY = re.compile(r"""^([A-Za-z0-9_-]+)\s*=\s*("([^"\\]*)"|'([^']*)')\s*(#.*)?$""")
+
+
+def _parse_toml_subset(text: str) -> dict:
+    """Parse the TOML subset needed for version pins when no TOML library is available.
+
+    Supports `[table.path]` headers and single-line string values. Array tables
+    (`[[...]]`) and headers outside the simple subset have their keys ignored, as do
+    arrays, numbers, booleans, inline tables, and multi-line values.
+    """
+    root: dict = {}
+    current: dict | None = root
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if _TOML_ARRAY_TABLE.match(line):
+            current = None
+            continue
+        table = _TOML_TABLE.match(line)
+        if table:
+            node: dict | None = root
+            for part in table.group(1).split("."):
+                child = node.setdefault(part, {}) if node is not None else None
+                node = child if isinstance(child, dict) else None
+            current = node
+            continue
+        if _TOML_OTHER_TABLE.match(line):
+            current = None
+            continue
+        if current is None:
+            continue
+        pair = _TOML_STRING_KEY.match(line)
+        if pair:
+            current[pair.group(1)] = pair.group(3) if pair.group(3) is not None else pair.group(4)
+    return root
+
+
+def _load_toml(text: str) -> dict:
+    if _toml is not None:
+        return _toml.loads(text)
+    return _parse_toml_subset(text)
+
+
 def check_pyproject_pins(repo: pathlib.Path) -> tuple[str | None, list[str]]:
     toml_path = repo / "pyproject.toml"
     if not toml_path.is_file():
         return None, []
-    data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+    data = _load_toml(toml_path.read_text(encoding="utf-8"))
     spec = data.get("project", {}).get("requires-python", "")
     if not spec:
         return None, []

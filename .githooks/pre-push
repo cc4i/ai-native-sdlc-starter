@@ -13,6 +13,19 @@ CYAN="\033[0;36m"
 BOLD="\033[1m"
 RESET="\033[0m"
 
+echo -e "${CYAN}${BOLD}🛡️  [SDLC Pre-Push] Checking protected branch refspecs...${RESET}"
+
+if [ ! -t 0 ]; then
+    while read -r local_ref local_oid remote_ref remote_oid || [ -n "${remote_ref:-}" ]; do
+        [ -z "${remote_ref:-}" ] && continue
+        if [ "$remote_ref" = "refs/heads/main" ] || [ "$remote_ref" = "refs/heads/master" ]; then
+            echo -e "${RED}${BOLD}❌ SDLC VIOLATION: Direct push to protected branch '${remote_ref}' is forbidden.${RESET}" >&2
+            echo -e "👉 Rule: Never push directly to main or master. Push a feature branch and merge via Pull Request ('gh pr merge --merge')." >&2
+            exit 1
+        fi
+    done
+fi
+
 echo -e "${CYAN}${BOLD}🛡️  [SDLC Pre-Push] Running continuous AI evaluation regression suite...${RESET}"
 
 if command -v make >/dev/null 2>&1; then

@@ -39,8 +39,66 @@ jobs:
         with:
           python-version: '3.14'
 
+      - name: Verify SSOT Version & Bootstrap Parity
+        env:
+          TAG_INPUT: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG_NAME="${TAG_INPUT:-${GITHUB_REF_NAME}}"
+          PKG_VER="${TAG_NAME#v}"
+          python3 - "$PKG_VER" << 'PY_SSOT'
+          import pathlib
+          import re
+          import sys
+          import tomllib
+
+          expected = sys.argv[1]
+          pyproject_ver = tomllib.loads(
+              pathlib.Path("pyproject.toml").read_text(encoding="utf-8")
+          ).get("project", {}).get("version")
+          init_m = re.search(
+              r'(?m)^__version__\s*=\s*["\']([^"\']+)["\']',
+              pathlib.Path("src/ai_sdlc/__init__.py").read_text(encoding="utf-8"),
+          )
+          tpl_m = re.search(
+              r'(?m)^SDLC_VERSION="([^"]+)"',
+              pathlib.Path("scripts/bootstrap/template.sh").read_text(encoding="utf-8"),
+          )
+          boot_m = re.search(
+              r'(?m)^SDLC_VERSION="([^"]+)"',
+              pathlib.Path("bootstrap.sh").read_text(encoding="utf-8"),
+          )
+          values = {
+              "pyproject.toml": pyproject_ver,
+              "src/ai_sdlc/__init__.py": init_m.group(1) if init_m else None,
+              "scripts/bootstrap/template.sh": tpl_m.group(1) if tpl_m else None,
+              "bootstrap.sh": boot_m.group(1) if boot_m else None,
+          }
+          mismatches = {k: v for k, v in values.items() if v != expected}
+          if mismatches:
+              raise SystemExit(f"SSOT version mismatch for {expected}: {mismatches}")
+          print(f"SSOT parity verified: {expected}")
+          PY_SSOT
+          python3 scripts/build_bootstrap.py --check
+
       - name: Verify Release Health
         run: bash scripts/verify.sh
+
+      - name: Build Python Packages
+        run: uv build
+
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          {
+            sha256sum bootstrap.sh
+            (cd dist && sha256sum *.whl *.tar.gz)
+          } > dist/SHA256SUMS
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
+          cp bootstrap.sh dist/*.whl dist/*.tar.gz dist/SHA256SUMS "$stage/"
+          (cd "$stage" && sha256sum -c SHA256SUMS)
+          cat dist/SHA256SUMS
 
       - name: Publish GitHub Release
         env:
@@ -52,12 +110,12 @@ jobs:
           echo "Publishing GitHub Release for ${TAG_NAME}..."
 
           if git rev-parse "${TAG_NAME}" >/dev/null 2>&1; then
-            gh release create "${TAG_NAME}" \
+            gh release create "${TAG_NAME}" bootstrap.sh dist/*.whl dist/*.tar.gz dist/SHA256SUMS \
               --title "Release ${TAG_NAME}" \
               --generate-notes \
               --verify-tag
           else
-            gh release create "${TAG_NAME}" \
+            gh release create "${TAG_NAME}" bootstrap.sh dist/*.whl dist/*.tar.gz dist/SHA256SUMS \
               --target "${TARGET_COMMIT}" \
               --title "Release ${TAG_NAME}" \
               --generate-notes

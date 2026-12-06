@@ -44,3 +44,4 @@ coverage/
 .playwright-mcp/
 gha-creds-*.json
 mypy-output.txt
+evals/last-results.json

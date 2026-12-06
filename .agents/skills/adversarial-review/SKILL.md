@@ -34,3 +34,17 @@ Triage every reported finding explicitly using one of four dispositions:
 - **Forward Claim-Minimality & Churn Halt**: Fixes must narrow or delete ambiguous claims rather than adding speculative guarantees, counts, or redundant caveats. If `Pass 2` flags text newly added by a `Pass 1` fix, trigger **Churn Halt**: stop immediately and escalate to the human.
 
 Format audit reports adhering strictly to `docs/templates/review.template.md` (`Blocker`, `Important`, `Nit`).
+
+## Do NOT use when
+- You authored the artifact in this context (→ spawn a fresh reviewer).
+- A third pass would be needed (→ stop at 2 and escalate).
+- The task is to apply fixes (→ the author).
+- Routine verification (→ `verifier-loop`).
+
+## Output checklist
+- [ ] Paraphrase recorded first.
+- [ ] Every finding has a severity (`Blocker`, `Important`, `Nit`) and a disposition (`PROPOSE FIX`, `CONTEST`, `ESCALATE`, `DECLINE`).
+- [ ] Incomplete reviewers listed as `not run`.
+- [ ] At most 2 passes.
+- [ ] Settled findings not reopened.
+- [ ] Report follows `docs/templates/review.template.md`.

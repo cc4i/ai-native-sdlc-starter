@@ -15,6 +15,10 @@
   ],
   "require_plan_before_code": true,
   "require_design_confirm": true,
+  "block_self_promotion": false,
+  "require_approval_stamp": true,
+  "approval_stamp_since": "2026-12-05",
+  "enable_stop_gate": true,
   "enforce_plan_file_boundary": false,
   "require_spec_mermaid": true,
   "spec_mermaid_since": "2026-12-02",
@@ -28,5 +32,6 @@
   "enable_feature_map_gate": true,
   "enable_affected_tests_gate": false,
   "enable_live_receipt_gate": false,
-  "live_receipt_path": ".playwright-mcp/live-verification-receipt.json"
+  "live_receipt_path": ".playwright-mcp/live-verification-receipt.json",
+  "live_receipt_max_age_hours": 24
 }

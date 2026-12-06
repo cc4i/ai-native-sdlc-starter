@@ -1,0 +1,14 @@
+# Fork customization notice: replace `@antigravity-ai/maintainers` with your own
+# GitHub team or individual handles when forking or adopting this starter repo.
+
+# Default owner for everything in the repository
+* @antigravity-ai/maintainers
+
+# Governance, CI workflows, and automation scripts
+/.github/workflows/ @antigravity-ai/maintainers
+/scripts/ @antigravity-ai/maintainers
+
+# SDLC directives, review standards, and artifact templates
+/AGENTS.md @antigravity-ai/maintainers
+/REVIEW.md @antigravity-ai/maintainers
+/docs/templates/ @antigravity-ai/maintainers

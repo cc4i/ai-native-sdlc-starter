@@ -1,0 +1,35 @@
+# ==============================================================================
+# Stage 6 Control Bands Specification (bands.yaml)
+# ==============================================================================
+# Unified v2.0.0 schema for statistical control bands and telemetry guardrails.
+# ==============================================================================
+
+version: "2.0.0"
+
+defaults:
+  baseline_days: 30
+  min_baseline_points: 7
+  sigma:
+    log: 1.0
+    diagnose: 2.0
+    act: 3.0
+  min_absolute_change:
+    enabled: true
+    percent: 10
+
+metrics:
+  - name: test_failure_count
+    description: "Automated test suite failures across CI and verification runs."
+    source: "ci/test-metrics.json"
+    unit: "count"
+    direction: "upper"
+    severity: "high"
+    action_on_act: "draft_intent"
+
+  - name: coverage_percentage
+    description: "Line and branch test coverage percentage."
+    source: "ci/coverage-metrics.json"
+    unit: "percent"
+    direction: "lower"
+    severity: "medium"
+    action_on_act: "draft_intent"

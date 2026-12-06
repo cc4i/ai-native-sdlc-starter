@@ -100,6 +100,83 @@ class TestCheckAgentsMd(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("DSH.md: must reference AGENTS.md", res.stdout)
 
+    def _run_without_tomllib(self) -> subprocess.CompletedProcess[str]:
+        code = (
+            "import runpy, sys\n"
+            "sys.modules['tomllib'] = None\n"
+            "sys.modules['tomli'] = None\n"
+            "script, repo = sys.argv[1], sys.argv[2]\n"
+            "sys.argv = [script, '--repo', repo]\n"
+            "runpy.run_path(script, run_name='__main__')\n"
+        )
+        return subprocess.run(
+            [sys.executable, "-c", code, str(CHECK_SCRIPT), str(self.repo)],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_pins_checked_without_tomllib(self):
+        pyproject_template = (
+            "# Project metadata (comment line)\n"
+            "[project]\n"
+            'name = "demo"  # trailing comment\n'
+            'requires-python = "!=3.13.*,>=3.14"\n'
+            "dependencies = [\n"
+            '    "pyyaml>=6.0",\n'
+            "]\n"
+            "\n"
+            "[dependency-groups]\n"
+            'dev = ["pytest>=8.0.0", "ruff>=0.5.0"]\n'
+            "\n"
+            "[tool.ruff]\n"
+            "line-length = 100\n"
+            'target-version = "{ruff}"\n'
+            'per-file-target-version = {{ "scripts/**/*.py" = "py39" }}\n'
+            "\n"
+            "[tool.ruff.lint]\n"
+            'select = ["E", "F", "W", "I"]\n'
+            "\n"
+            "[tool.mypy]\n"
+            "python_version = '{mypy}'  # quoted with single quotes\n"
+            "\n"
+            "[[tool.uv.index]]\n"
+            'url = "https://pypi.org/simple"\n'
+            'target-version = "py000"\n'
+            "default = true\n"
+        )
+        cases = {
+            "pins agree": ("py314", "3.14", 0, []),
+            "pins disagree": (
+                "py313",
+                "3.12",
+                1,
+                ['[tool.ruff] target-version is "py313"', '[tool.mypy] python_version is "3.12"'],
+            ),
+        }
+        for label, (ruff, mypy, expected_rc, expected_msgs) in cases.items():
+            with self.subTest(case=label):
+                (self.repo / "pyproject.toml").write_text(
+                    pyproject_template.format(ruff=ruff, mypy=mypy), encoding="utf-8"
+                )
+                with_toml = self._run()
+                without_toml = self._run_without_tomllib()
+                self.assertNotIn("Traceback", without_toml.stderr, without_toml.stderr)
+                self.assertEqual(with_toml.returncode, expected_rc, with_toml.stdout + with_toml.stderr)
+                self.assertEqual(without_toml.returncode, expected_rc, without_toml.stdout + without_toml.stderr)
+                self.assertEqual(without_toml.stdout, with_toml.stdout)
+                for msg in expected_msgs:
+                    self.assertIn(msg, without_toml.stdout)
+                if expected_rc == 0:
+                    self.assertIn("Python 3.14 consistent", without_toml.stdout)
+
+    def test_gitignored_eval_last_results_path_allowed_when_missing(self):
+        (self.repo / "evals").mkdir()
+        (self.repo / "AGENTS.md").write_text(
+            "# AGENTS\nRuns `evals/last-results.json`.\n", encoding="utf-8"
+        )
+        res = self._run()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

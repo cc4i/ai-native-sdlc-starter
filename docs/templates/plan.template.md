@@ -2,6 +2,8 @@
 slug: [feature-slug]
 kind: plan
 status: draft
+# approved_by: <human name>  (set with status: approved, only on explicit human instruction)
+# approved_on: YYYY-MM-DD
 parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
 ---
 
@@ -53,7 +55,8 @@ parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
 - [ ] **Step 3.3**: Update `docs/FEATURE-MAP.md` when public commands, endpoints, or entry points change (skip if the project has no feature map).
 - [ ] **Step 3.4**: Run `make verify` and prepare the PR review artifact.
 
-*After the final checkbox, set the front matter to `status: shipped` and add `shipped: <sha>` (the implementation commit) on the feature branch before merging.*
+### Execution Group 4: Ship (Stage 5, `pr-review` only)
+- [ ] **Ship**: `pr-review` ticks this box and, in the same edit, sets `status: shipped` and `shipped: <sha>` (the implementation commit) on the feature branch before the merge. The engineer never ticks it.
 
 ---
 

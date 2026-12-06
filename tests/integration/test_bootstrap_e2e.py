@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import os
@@ -9,12 +10,19 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BOOTSTRAP_ROOT = REPO_ROOT / "bootstrap.sh"
 BOOTSTRAP_SCRIPTS = REPO_ROOT / "scripts" / "bootstrap.sh"
+BOOTSTRAP_WRAPPER = (
+    "#!/usr/bin/env bash\n"
+    "set -euo pipefail\n"
+    'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
+    'exec bash "${SCRIPT_DIR}/../bootstrap.sh" "$@"\n'
+)
 
 
 def _run(
@@ -133,19 +141,191 @@ def _wizard(root: Path, answers: str) -> Path:
 
 
 class TestBootstrapE2E(unittest.TestCase):
-    def test_bootstrap_copies_are_byte_identical_and_valid_bash(self) -> None:
-        self.assertEqual(
-            BOOTSTRAP_ROOT.read_bytes(),
-            BOOTSTRAP_SCRIPTS.read_bytes(),
-            "bootstrap.sh and scripts/bootstrap.sh drifted out of byte-identical sync",
-        )
-        syntax = _run(["bash", "-n", str(BOOTSTRAP_ROOT)], REPO_ROOT)
-        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+    def test_bootstrap_is_packed_and_wrapper_forwards(self) -> None:
+        check = _run(["python3", str(REPO_ROOT / "scripts" / "build_bootstrap.py"), "--check"], REPO_ROOT)
+        self.assertEqual(check.returncode, 0, check.stdout[-2000:] + check.stderr)
+        self.assertEqual(BOOTSTRAP_SCRIPTS.read_text(encoding="utf-8"), BOOTSTRAP_WRAPPER)
+        self.assertTrue(os.access(BOOTSTRAP_SCRIPTS, os.X_OK))
+        for script in (BOOTSTRAP_ROOT, BOOTSTRAP_SCRIPTS):
+            syntax = _run(["bash", "-n", str(script)], REPO_ROOT)
+            self.assertEqual(syntax.returncode, 0, syntax.stderr)
 
         help_res = _run(["bash", str(BOOTSTRAP_ROOT), "--help"], REPO_ROOT)
+        wrapped_help = _run(["bash", str(BOOTSTRAP_SCRIPTS), "--help"], REPO_ROOT)
         self.assertEqual(help_res.returncode, 0)
-        for token in ("--with-live-gate", "--with-eval-integrity", "--tools=", "--update", "--dry-run", "--interactive", "--install-plugins=", "--yes"):
+        self.assertEqual(wrapped_help.returncode, 0)
+        self.assertEqual(wrapped_help.stdout, help_res.stdout)
+        for token in ("--with-live-gate", "--with-eval-integrity", "--tools=", "--update", "--dry-run", "--interactive", "--install-plugins=", "--yes", "--no-ci", "--with-ci"):
             self.assertIn(token, help_res.stdout)
+
+        guard = _run(["bash", "scripts/bootstrap.sh", "."], REPO_ROOT)
+        self.assertEqual(guard.returncode, 1, guard.stdout + guard.stderr)
+        self.assertIn("Safety Guard", guard.stdout + guard.stderr)
+        self.assertIn("starter repository itself", guard.stdout + guard.stderr)
+
+    def test_phase1_hardening_is_packed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            target = root / "phase1-demo"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], root)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            for generated, source in (
+                (".sdlc/scripts/agent_guard.py", "scripts/agent_guard.py"),
+                (".sdlc/scripts/check_docs_chain.py", "scripts/check_docs_chain.py"),
+                (".githooks/pre-push", ".githooks/pre-push"),
+                (".sdlc/scripts/install-hooks.sh", "scripts/install-hooks.sh"),
+            ):
+                with self.subTest(generated=generated):
+                    self.assertEqual((target / generated).read_bytes(), (REPO_ROOT / source).read_bytes())
+
+            fake_bin = root / "fake-make-bin"
+            fake_bin.mkdir()
+            make_log = root / "make-calls.log"
+            (fake_bin / "make").write_text(f'#!/bin/sh\necho "make $*" >> "{make_log}"\nexit 0\n', encoding="utf-8")
+            (fake_bin / "make").chmod(0o755)
+            push = _run(
+                ["bash", ".githooks/pre-push", "origin", "https://example.test/repo.git"],
+                target,
+                stdin_text="refs/heads/feat/x 1111111 refs/heads/main 2222222\n",
+                env_extra={"PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}"},
+            )
+            self.assertEqual(push.returncode, 1, push.stdout + push.stderr)
+            self.assertIn("refs/heads/main", push.stderr)
+            self.assertFalse(make_log.exists() and make_log.read_text(encoding="utf-8").strip(), "make eval ran")
+
+    def test_default_scaffold_emits_only_sdlc_ci(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "ci-demo"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            workflows = target / ".github" / "workflows"
+            self.assertEqual(sorted(p.name for p in workflows.iterdir()), ["sdlc-ci.yml"])
+            ci_text = (workflows / "sdlc-ci.yml").read_text(encoding="utf-8")
+            self.assertIn("python3 .sdlc/scripts/check_docs_chain.py", ci_text)
+            self.assertNotIn("@SDLC_SCRIPTS_REL@", ci_text)
+            self.assertEqual(
+                re.findall(r"(?m)^    name: (.+)$", ci_text),
+                ["Docs & SDLC Gates (zero-dependency)", "Verify Review Policies & Harness"],
+            )
+            manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertIs(manifest.get("with_ci"), True)
+            for cmd in (["make", "verify"], ["make", "eval"]):
+                r = _run(cmd, target)
+                self.assertEqual(r.returncode, 0, f"{cmd} failed:\n{r.stdout}\n{r.stderr}")
+
+    def test_no_ci_persists_across_update_and_with_ci_restores(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "no-ci-demo"
+            sdlc_ci = target / ".github" / "workflows" / "sdlc-ci.yml"
+            manifest_path = target / ".sdlc" / "manifest.json"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--no-ci", "--yes"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertFalse(sdlc_ci.exists())
+            self.assertIs(json.loads(manifest_path.read_text(encoding="utf-8")).get("with_ci"), False)
+            lines = res.stdout.splitlines()
+            equivalent = lines[lines.index("Equivalent command (no prompts):") + 1]
+            self.assertIn("--no-ci", equivalent)
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertFalse(sdlc_ci.exists())
+            self.assertIs(json.loads(manifest_path.read_text(encoding="utf-8")).get("with_ci"), False)
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--with-ci", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertTrue(sdlc_ci.is_file())
+            self.assertIs(json.loads(manifest_path.read_text(encoding="utf-8")).get("with_ci"), True)
+
+    def test_update_retires_pristine_legacy_workflows(self) -> None:
+        expected = {
+            "ai-pr-review.yml": "[REMOVE] .github/workflows/ai-pr-review.yml (replaced by .github/workflows/sdlc-ci.yml)",
+            "artifact-integrity.yml": "[REMOVE] .github/workflows/artifact-integrity.yml (replaced by .github/workflows/sdlc-ci.yml)",
+            "ai-evals.yml": (
+                "[REMOVE] .github/workflows/ai-evals.yml (replaced by .github/workflows/sdlc-ci.yml; required check "
+                "'Run AI Instruction Evals' is retired, evals now run in 'Verify Review Policies & Harness')"
+            ),
+        }
+        for sha in ("9766f28", "10e955f"):
+            with self.subTest(release=sha), tempfile.TemporaryDirectory() as tmpdir:
+                old = self._old_release(sha, Path(tmpdir) / "old.sh")
+                target = Path(tmpdir) / f"legacy-ci-{sha}"
+                res = _run(["bash", str(old), str(target), "--stack=python"], Path(tmpdir))
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                workflows = target / ".github" / "workflows"
+                for name in expected:
+                    self.assertTrue((workflows / name).is_file(), name)
+
+                upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+                self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+                for name, line in expected.items():
+                    self.assertIn(line, upd.stdout)
+                    self.assertFalse((workflows / name).exists(), name)
+                    backups = list((target / ".sdlc" / ".backup").glob(f"*/.github/workflows/{name}"))
+                    self.assertEqual(len(backups), 1, name)
+                self.assertTrue((workflows / "sdlc-ci.yml").is_file())
+                manual = [ln for ln in upd.stdout.splitlines() if "MANUAL MIGRATION" in ln and ".github/workflows/" in ln]
+                self.assertEqual(manual, [])
+
+    def test_update_keeps_customized_legacy_workflow_until_force(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old = self._old_release("10e955f", Path(tmpdir) / "old.sh")
+            target = Path(tmpdir) / "custom-legacy-ci"
+            res = _run(["bash", str(old), str(target), "--stack=python"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            wf = target / ".github" / "workflows" / "artifact-integrity.yml"
+            wf.write_text(wf.read_text(encoding="utf-8") + "\n# team-step\n", encoding="utf-8")
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertTrue(wf.is_file())
+            kept = wf.read_text(encoding="utf-8")
+            self.assertIn("# team-step", kept)
+            self.assertIn(".sdlc/scripts/check_docs_chain.py", kept)
+            self.assertNotIn(" .gemini ", kept)
+            self.assertIn(
+                "[MANUAL MIGRATION] .github/workflows/artifact-integrity.yml: customized; merge team-specific steps "
+                "into .github/workflows/sdlc-ci.yml, then delete it",
+                upd.stdout,
+            )
+            self.assertTrue((target / ".github" / "workflows" / "sdlc-ci.yml").is_file())
+
+            forced = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--force", "--yes"], Path(tmpdir))
+            self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+            self.assertFalse(wf.exists())
+            self.assertIn(
+                "[REMOVE] .github/workflows/artifact-integrity.yml (replaced by .github/workflows/sdlc-ci.yml)",
+                forced.stdout,
+            )
+            backups = list((target / ".sdlc" / ".backup").glob("*/.github/workflows/artifact-integrity.yml"))
+            self.assertTrue(any("# team-step" in b.read_text(encoding="utf-8") for b in backups), backups)
+
+    def test_update_no_ci_prunes_only_pristine_sdlc_ci(self) -> None:
+        for customized in (False, True):
+            with self.subTest(customized=customized), tempfile.TemporaryDirectory() as tmpdir:
+                target = Path(tmpdir) / "prune-ci"
+                res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], Path(tmpdir))
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                sdlc_ci = target / ".github" / "workflows" / "sdlc-ci.yml"
+                if customized:
+                    sdlc_ci.write_text(sdlc_ci.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
+
+                upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--no-ci", "--yes"], Path(tmpdir))
+                self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+                manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+                self.assertIs(manifest.get("with_ci"), False)
+                if customized:
+                    self.assertTrue(sdlc_ci.is_file())
+                    self.assertIn("# mine", sdlc_ci.read_text(encoding="utf-8"))
+                    self.assertIn(
+                        "[MANUAL MIGRATION] .github/workflows/sdlc-ci.yml: CI is disabled (--no-ci); "
+                        "delete it or keep it as your own workflow",
+                        upd.stdout,
+                    )
+                else:
+                    self.assertFalse(sdlc_ci.exists())
+                    self.assertIn("[REMOVE] .github/workflows/sdlc-ci.yml (CI disabled by --no-ci)", upd.stdout)
+                    backups = list((target / ".sdlc" / ".backup").glob("*/.github/workflows/sdlc-ci.yml"))
+                    self.assertEqual(len(backups), 1)
 
     def test_default_python_scaffold_installs_tidy_layout_and_passes_verify_and_eval(
         self,
@@ -198,12 +378,15 @@ class TestBootstrapE2E(unittest.TestCase):
                 ".sdlc/scripts/mypy_ratchet.py",
                 ".sdlc/scripts/check_affected_tests.py",
                 ".sdlc/scripts/check_boundaries.py",
+                ".sdlc/scripts/check_todos.py",
+                ".sdlc/scripts/sdlc_doctor.py",
                 ".sdlc/scripts/update-sdlc.sh",
                 ".sdlc/scripts/verify.sh",
                 ".sdlc/scripts/check-artifacts.sh",
                 ".sdlc/scripts/install-hooks.sh",
                 ".sdlc/scripts/new-intent.sh",
                 ".sdlc/scripts/check-control-bands.py",
+                ".editorconfig",
                 "docs/REVIEW.md",
                 "docs/FEATURE-MAP.md",
                 "docs/INDEX.md",
@@ -271,7 +454,10 @@ class TestBootstrapE2E(unittest.TestCase):
             manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest.get("layout"), "tidy")
             self.assertEqual(manifest.get("tools"), ["antigravity", "claude"])
-            self.assertEqual(manifest.get("bootstrap_version"), "2.0.0")
+            expected_version = tomllib.loads(
+                (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+            )["project"]["version"]
+            self.assertEqual(manifest.get("bootstrap_version"), expected_version)
 
             guard_cfg = json.loads((target / ".sdlc" / "guard.json").read_text(encoding="utf-8"))
             self.assertFalse(guard_cfg.get("enable_live_receipt_gate"))
@@ -353,12 +539,26 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertIn(".superpowers/", gitignore)
             self.assertIn(".playwright-mcp/", gitignore)
             self.assertIn(".sdlc/.backup/", gitignore)
+            self.assertIn("evals/last-results.json", gitignore)
+
+            bands_text = (target / ".sdlc" / "bands.yaml").read_text(encoding="utf-8")
+            self.assertIn('version: "2.0.0"', bands_text)
+            self.assertIn("defaults:", bands_text)
+            self.assertIn("sigma:", bands_text)
+
+            self.assertEqual(
+                json.loads((target / ".sdlc" / "boundaries.json").read_text(encoding="utf-8")),
+                {"rules": [], "allowlist": {}},
+            )
 
             verify = _run(["make", "verify"], target)
             self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
 
             eval_res = _run(["make", "eval"], target)
             self.assertEqual(eval_res.returncode, 0, eval_res.stdout + eval_res.stderr)
+            self.assertTrue((target / "evals" / "last-results.json").is_file())
+            git_porcelain = _run(["git", "status", "--porcelain"], target)
+            self.assertNotIn("evals/last-results.json", git_porcelain.stdout)
 
             # Option B check_docs_chain.py must fail on a new spec missing Mermaid diagrams
             bad_spec = target / "docs" / "specs" / "2026-12-02-missing-mermaid-design.md"
@@ -735,7 +935,9 @@ class TestBootstrapE2E(unittest.TestCase):
             agents_path = target / "AGENTS.md"
             agents_path.write_text(
                 agents_path.read_text(encoding="utf-8").replace(
-                    "| `intent-capture` | `product-owner` |", "| `intent-capture`; `team-style` | `product-owner` |", 1
+                    "| `intent-capture`; `bug-fix` for a reproducible defect | `product-owner` |",
+                    "| `intent-capture`; `bug-fix` for a reproducible defect; `team-style` | `product-owner` |",
+                    1,
                 ),
                 encoding="utf-8",
             )
@@ -1462,6 +1664,7 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertNotIn(".claude/commands", gi_text)
             self.assertNotIn("!.claude/skills/", gi_text)
             self.assertIn(".sdlc/.backup/", gi_text)
+            self.assertIn("evals/last-results.json", gi_text)
             self.assertEqual(_run(["make", "verify"], target).returncode, 0)
 
             backups_before = sorted((target / ".sdlc" / ".backup").iterdir())
@@ -1711,6 +1914,222 @@ class TestBootstrapE2E(unittest.TestCase):
             rf = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--force", "--yes"], Path(tmpdir))
             self.assertEqual(rf.returncode, 0, rf.stdout + rf.stderr)
             self.assertEqual(_run(["git", "config", "--get", "core.hooksPath"], target).stdout.strip(), ".githooks")
+
+    def test_layout_tokens_in_shipped_skills(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tidy = Path(tmpdir) / "tidy-skills"
+            res_tidy = _run(["bash", str(BOOTSTRAP_ROOT), str(tidy), "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(res_tidy.returncode, 0, res_tidy.stdout + res_tidy.stderr)
+            self.assertIn("`.sdlc/bands.yaml`", (tidy / ".agents" / "skills" / "intent-capture" / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertIn("`.sdlc/bands.yaml`", (tidy / ".agents" / "skills" / "bug-fix" / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertIn(".sdlc/scripts/generate_docs_index.py", (tidy / ".agents" / "skills" / "bug-fix" / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertIn("`.sdlc/guard.json`", (tidy / ".agents" / "skills" / "drift-report" / "SKILL.md").read_text(encoding="utf-8"))
+            for path in sorted((tidy / ".agents").rglob("*")):
+                if path.is_file() and not path.is_symlink():
+                    text = path.read_text(encoding="utf-8")
+                    for tok in ("@BANDS_CFG_REL@", "@GUARD_CFG_REL@", "@SDLC_SCRIPTS_REL@", "@REVIEW_REL@"):
+                        self.assertNotIn(tok, text, f"Unexpanded token {tok} in {path}")
+
+            flat = Path(tmpdir) / "flat-skills"
+            flat.mkdir()
+            (flat / "sdlc-guard.json").write_text('{"code_prefixes": ["src/"]}\n', encoding="utf-8")
+            res_flat = _run(
+                ["bash", str(BOOTSTRAP_ROOT), str(flat), "--stack=python", "--update", "--keep-layout", "--yes"],
+                Path(tmpdir),
+            )
+            self.assertEqual(res_flat.returncode, 0, res_flat.stdout + res_flat.stderr)
+            intent_flat = (flat / ".agents" / "skills" / "intent-capture" / "SKILL.md").read_text(encoding="utf-8")
+            bug_flat = (flat / ".agents" / "skills" / "bug-fix" / "SKILL.md").read_text(encoding="utf-8")
+            drift_flat = (flat / ".agents" / "skills" / "drift-report" / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("`bands.yaml`", intent_flat)
+            self.assertNotIn(".sdlc/bands.yaml", intent_flat)
+            self.assertIn("`bands.yaml`", bug_flat)
+            self.assertIn("scripts/generate_docs_index.py", bug_flat)
+            self.assertIn("`sdlc-guard.json`", drift_flat)
+            self.assertNotIn(".sdlc/guard.json", drift_flat)
+            for path in sorted((flat / ".agents").rglob("*")):
+                if path.is_file() and not path.is_symlink():
+                    text = path.read_text(encoding="utf-8")
+                    for tok in ("@BANDS_CFG_REL@", "@GUARD_CFG_REL@", "@SDLC_SCRIPTS_REL@", "@REVIEW_REL@"):
+                        self.assertNotIn(tok, text, f"Unexpanded token {tok} in {path}")
+
+    def test_secure_api_checklist_and_bug_fix_ship(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "checklist-and-bugfix"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            shipped_checklist = target / ".agents" / "skills" / "secure-api-design" / "checklist.md"
+            starter_checklist = REPO_ROOT / ".agents" / "skills" / "secure-api-design" / "checklist.md"
+            self.assertTrue(shipped_checklist.is_file())
+            self.assertEqual(shipped_checklist.read_bytes(), starter_checklist.read_bytes())
+
+            bug_fix_skill = target / ".agents" / "skills" / "bug-fix" / "SKILL.md"
+            self.assertTrue(bug_fix_skill.is_file())
+            self.assertIn("name: bug-fix\n", bug_fix_skill.read_text(encoding="utf-8"))
+
+            agents_lines = (target / "AGENTS.md").read_text(encoding="utf-8").splitlines()
+            stage1_lines = [line for line in agents_lines if line.startswith("| **1. Intent**")]
+            self.assertEqual(len(stage1_lines), 1, agents_lines)
+            self.assertIn("`bug-fix`", stage1_lines[0])
+
+            surfaces = _run(["python3", ".sdlc/scripts/agent_surfaces.py", "check"], target)
+            self.assertEqual(surfaces.returncode, 0, surfaces.stdout + surfaces.stderr)
+            self.assertIn("agent-surfaces: consistent", surfaces.stdout)
+
+    def test_bootstrapped_guard_config_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "guard-keys"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            guard_cfg = json.loads((target / ".sdlc" / "guard.json").read_text(encoding="utf-8"))
+            self.assertIs(guard_cfg.get("block_self_promotion"), True)
+            self.assertIs(guard_cfg.get("require_approval_stamp"), True)
+            self.assertEqual(guard_cfg.get("approval_stamp_since"), "")
+            self.assertIs(guard_cfg.get("enable_stop_gate"), True)
+
+    def test_update_created_guard_config_sets_approval_stamp_since(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old = self._old_release("10e955f", Path(tmpdir) / "old.sh")
+            target = Path(tmpdir) / "stamp-since-update"
+            res = _run(["bash", str(old), str(target), "--name=StampSince", "--stack=python"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            (target / "sdlc-guard.json").unlink()
+
+            today = datetime.date.today()
+            today_str = today.isoformat()
+            tomorrow_str = (today + datetime.timedelta(days=1)).isoformat()
+            spec_path = target / "docs" / "specs" / f"{today_str}-existing-design.md"
+            spec_path.parent.mkdir(parents=True, exist_ok=True)
+            spec_path.write_text(
+                "---\n"
+                "slug: existing\n"
+                "kind: spec\n"
+                "status: approved\n"
+                "---\n\n"
+                "# Existing Approved Spec\n\n"
+                "## 3.1 System Architecture Diagram\n\n"
+                "```mermaid\nflowchart LR\n    Client --> Service\n```\n\n"
+                "## 3.2 Sequence Diagram\n\n"
+                "N/A: single-hop service.\n\n"
+                "## 4. Alternatives Considered\n\n"
+                "- Rejected polling in favor of direct call.\n",
+                encoding="utf-8",
+            )
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            guard_cfg = json.loads((target / ".sdlc" / "guard.json").read_text(encoding="utf-8"))
+            self.assertEqual(guard_cfg.get("approval_stamp_since"), tomorrow_str)
+
+            chk = _run(["python3", ".sdlc/scripts/check_docs_chain.py"], target)
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+            ver = _run(["make", "verify"], target)
+            self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
+
+    def test_stack_native_scaffolds_empty_verify_clean_doctor_and_ci(self) -> None:
+        stack_expectations = {
+            "python": ("setup-uv@v7", "Python", ".pytest_cache"),
+            "typescript": ("setup-node@v7", "TypeScript", "*.tsbuildinfo"),
+            "go": ("setup-go@v7", "Go", "go clean -cache -testcache"),
+            "rust": ("dtolnay/rust-toolchain@stable", "Rust", "cargo clean"),
+            "generic": ("setup-python@v7", "Generic", ".cache"),
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for stack, (ci_action, banner_title, clean_marker) in stack_expectations.items():
+                with self.subTest(stack=stack):
+                    target = Path(tmpdir) / f"demo-{stack}"
+                    res = _run(
+                        ["bash", str(BOOTSTRAP_ROOT), str(target), f"--name=Demo{stack.title()}", f"--stack={stack}", "--yes"],
+                        Path(tmpdir),
+                    )
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+                    visible_root_files = sorted(
+                        p.name for p in target.iterdir() if p.is_file() and not p.name.startswith(".")
+                    )
+                    self.assertEqual(visible_root_files, ["AGENTS.md", "CLAUDE.md", "Makefile", "README.md"])
+                    self.assertTrue((target / ".editorconfig").is_file())
+
+                    manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+                    self.assertEqual(manifest.get("stack"), stack)
+                    self.assertEqual(manifest["files"][".editorconfig"]["ownership"], "user-owned")
+
+                    makefile_text = (target / "Makefile").read_text(encoding="utf-8")
+                    self.assertIn("clean:", makefile_text)
+                    self.assertIn("doctor:", makefile_text)
+                    self.assertIn(clean_marker, makefile_text)
+
+                    verify_text = (target / ".sdlc" / "scripts" / "verify.sh").read_text(encoding="utf-8")
+                    self.assertIn(f"[SDLC Verify - {banner_title}]", verify_text)
+                    self.assertIsNone(re.search(r"@[A-Z0-9_]+@", verify_text), f"Unexpanded token in {stack} verify.sh")
+
+                    ci_text = (target / ".github" / "workflows" / "sdlc-ci.yml").read_text(encoding="utf-8")
+                    self.assertNotIn("@SDLC_SCRIPTS_REL@", ci_text)
+                    self.assertIn(ci_action, ci_text)
+                    self.assertEqual(
+                        re.findall(r"(?m)^    name: (.+)$", ci_text),
+                        ["Docs & SDLC Gates (zero-dependency)", "Verify Review Policies & Harness"],
+                    )
+
+                    for cmd in (["make", "verify"], ["make", "doctor"], ["make", "clean"], ["make", "verify"]):
+                        r = _run(cmd, target)
+                        self.assertEqual(r.returncode, 0, f"{stack} {cmd} failed:\n{r.stdout}\n{r.stderr}")
+
+            # Verify populated Python scaffold runs diff TODO gate cleanly
+            py_target = Path(tmpdir) / "demo-python"
+            (py_target / "src").mkdir(exist_ok=True)
+            (py_target / "src" / "app.py").write_text("# TODO: unfinished\n", encoding="utf-8")
+            fail_todo = _run(["make", "verify"], py_target)
+            self.assertNotEqual(fail_todo.returncode, 0, fail_todo.stdout + fail_todo.stderr)
+            self.assertIn("TODO", fail_todo.stdout + fail_todo.stderr)
+
+            (py_target / "src" / "app.py").write_text("# TODO: tracked (sdlc:allow-todo)\n", encoding="utf-8")
+            pass_todo = _run(["make", "verify"], py_target)
+            self.assertEqual(pass_todo.returncode, 0, pass_todo.stdout + pass_todo.stderr)
+
+            # Verify populated Go module runs real go test when go is available
+            if shutil.which("go"):
+                go_target = Path(tmpdir) / "demo-go"
+                (go_target / "go.mod").write_text("module example.com/demogo\n\ngo 1.21\n", encoding="utf-8")
+                (go_target / "main.go").write_text("package main\n\nfunc Add(a, b int) int { return a + b }\n", encoding="utf-8")
+                (go_target / "main_test.go").write_text(
+                    'package main\n\nimport "testing"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal("bad")\n\t}\n}\n',
+                    encoding="utf-8",
+                )
+                go_ver = _run(["make", "verify"], go_target)
+                self.assertEqual(go_ver.returncode, 0, go_ver.stdout + go_ver.stderr)
+
+    def test_editorconfig_user_owned_preserved_on_update(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "editorconfig-update"
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            ec = target / ".editorconfig"
+            custom = ec.read_text(encoding="utf-8") + "\n[*.sql]\nindent_size = 2\n"
+            ec.write_text(custom, encoding="utf-8")
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            self.assertIn("[SKIP (user-owned)] .editorconfig (user-owned)", upd.stdout)
+            self.assertEqual(ec.read_text(encoding="utf-8"), custom)
+
+    def test_update_from_legacy_release_migrates_stack_templates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old = self._old_release("10e955f", Path(tmpdir) / "old.sh")
+            target = Path(tmpdir) / "legacy-go-upgrade"
+            res = _run(["bash", str(old), str(target), "--name=LegacyGo", "--stack=go"], Path(tmpdir))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            (target / "go.mod").write_text("module example.com/legacygo\n\ngo 1.21\n", encoding="utf-8")
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest.get("stack"), "go")
+            self.assertIn("go clean -cache -testcache", (target / "Makefile").read_text(encoding="utf-8"))
+            self.assertIn("[SDLC Verify - Go]", (target / ".sdlc" / "scripts" / "verify.sh").read_text(encoding="utf-8"))
+            self.assertIn("setup-go@v7", (target / ".github" / "workflows" / "sdlc-ci.yml").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
