@@ -1,7 +1,8 @@
 ---
 slug: closed-loop-stage6-and-evals
 kind: plan
-status: in-progress
+status: shipped
+shipped: ceb0921
 approved_by: Maintainer
 approved_on: 2026-12-06
 parent: docs/specs/2026-12-06-closed-loop-stage6-and-evals-design.md
@@ -188,7 +189,7 @@ parent: docs/specs/2026-12-06-closed-loop-stage6-and-evals-design.md
 ---
 
 ### Execution Group 7: Ship (Stage 5, `pr-review` only)
-- [ ] **Ship**: `pr-review` ticks this box and, in the same edit, sets `status: shipped` and `shipped: <sha>` (where `<sha>` is `<impl_sha>`, the final `Step 6.2` commit SHA on the feature branch) before merge. The engineer never ticks it.
+- [x] **Ship**: `pr-review` ticks this box and, in the same edit, sets `status: shipped` and `shipped: <sha>` (where `<sha>` is `<impl_sha>`, the final `Step 6.2` commit SHA on the feature branch) before merge. The engineer never ticks it. *(Stamped `status: shipped` / `shipped: ceb0921` following `@verifier` `#252` `VERDICT: pass`.)*
 
 *The same ship commit updates `docs/FEATURE-MAP.md` `Verified against` stamp from `baabd3a` to `<sha>`, appends the Phase 6 row to `docs/plans/00-ROADMAP.md` (status `COMPLETED`, SHA `<sha>`), and regenerates `docs/INDEX.md`.*
 
