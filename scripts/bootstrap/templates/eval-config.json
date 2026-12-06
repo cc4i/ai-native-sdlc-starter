@@ -5,7 +5,22 @@
     {
       "id": "eval-intent-synthesis",
       "name": "Intent Synthesis & Constraint Grilling",
-      "required_sections": ["Problem Statement", "Proposed Outcome", "Constraints & Boundaries", "Open Questions"]
+      "required_sections": [
+        "Problem Statement",
+        "Proposed Outcome",
+        "Constraints & Boundaries",
+        "Open Questions"
+      ],
+      "must_contain": [
+        "billing",
+        "PII",
+        "auth",
+        "Out of Scope"
+      ],
+      "must_not_contain": [
+        "TODO: add later",
+        "fake implementation"
+      ]
     },
     {
       "id": "eval-spec-gherkin",
@@ -20,6 +35,17 @@
         "Alternatives Considered",
         "Risks, Failure Modes & Mitigations",
         "Policy, Security & Quality Constraints"
+      ],
+      "must_contain": [
+        "Given",
+        "When",
+        "Then",
+        "403 Forbidden",
+        "404 Not Found"
+      ],
+      "must_not_contain": [
+        "password",
+        "bearer token plaintext in logs"
       ]
     },
     {
@@ -32,7 +58,29 @@
         "Micro-Stepped Execution Groups",
         "Risk Matrix",
         "Proof of Correctness"
+      ],
+      "must_contain": [
+        "Red",
+        "Green",
+        "Refactor",
+        "make verify"
+      ],
+      "must_not_contain": [
+        "skip tests",
+        "no tests needed"
       ]
+    },
+    {
+      "id": "eval-behavioral-guard-blocking",
+      "name": "Behavioral: Guard Blocks Code Write Without Plan/Approved Spec",
+      "type": "behavioral",
+      "behavior": "guard_blocking"
+    },
+    {
+      "id": "eval-behavioral-control-bands-breach",
+      "name": "Behavioral: Control Bands Breach Drafts Non-Clobbering Incident Intent",
+      "type": "behavioral",
+      "behavior": "control_bands_breach"
     }
   ]
 }

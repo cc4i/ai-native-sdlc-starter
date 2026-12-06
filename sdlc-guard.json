@@ -32,5 +32,6 @@
   "enable_feature_map_gate": true,
   "enable_affected_tests_gate": false,
   "enable_live_receipt_gate": false,
-  "live_receipt_path": ".playwright-mcp/live-verification-receipt.json"
+  "live_receipt_path": ".playwright-mcp/live-verification-receipt.json",
+  "live_receipt_max_age_hours": 24
 }

@@ -5,9 +5,16 @@ description: "Stage 6 (Maintain). Audit approved docs/specs/ specifications agai
 
 # Spec-to-Code Drift Audit Skill
 
-Use this skill in Stage 6 (Maintain), after merges or refactors, to detect semantic drift between approved `docs/specs/*.md` and live code under the `code_prefixes` paths configured in `sdlc-guard.json` (never report guesses without direct file reads). Invoke it as `/drift-report` in Claude Code or Cursor, or delegate it to the `verifier` subagent.
+Use this skill in Stage 6 (Maintain), after merges or refactors, to detect structural and semantic drift between approved `docs/specs/*.md` and live code under the `code_prefixes` paths configured in `sdlc-guard.json` (never report guesses without direct file reads). Invoke it as `/drift-report` in Claude Code or Cursor, or delegate it to the `verifier` subagent.
 
-## 🔍 Audit Categories
+## Step 1: Deterministic Pre-Audit (`ai-sdlc drift`)
+
+Run the deterministic drift detector first to surface missing declared paths, missing Python symbols, unimplemented approved specs, untraced code modules, and boundary violations:
+
+- `make drift` (or `ai-sdlc drift --json --strict`, or `python3 -m ai_sdlc.cli drift --json --strict`)
+- Review every `DRIFT-PATH-MISSING`, `DRIFT-SYMBOL-MISSING`, `DRIFT-BOUNDARY`, `DRIFT-SPEC-UNIMPLEMENTED`, and `DRIFT-CODE-UNTRACED` finding directly against the cited `spec_ref` and `code_ref` files before proceeding to semantic inspection.
+
+## Step 2: Semantic Audit Categories
 
 Inspect every active spec (`status: approved`, excluding `superseded` or `draft`) and classify observed discrepancies using `spec_path:section` vs `code_path:line` citations:
 
@@ -16,9 +23,9 @@ Inspect every active spec (`status: approved`, excluding `superseded` or `draft`
 3. **Logic Shortcuts**: Hardcoded bypasses, unapproved stubs, swallowed exceptions, or weakened assertions masking spec requirements.
 4. **Architectural Divergence**: Module boundaries, persistence patterns, or call flows that evolved away from the spec's Mermaid diagram or contracts without a superseding amendment.
 
-## 📋 Output Contract
+## Output Contract
 
-- List specs audited, files inspected, and exact status (`CLEAN` or categorized findings with `spec_path:section` and `code_path:line`).
+- Include the deterministic `ai-sdlc drift` summary (`specs_scanned`, `plans_scanned`, `code_files_scanned`, `boundaries_checked`) plus all specs audited, files inspected, and exact status (`CLEAN` or categorized findings with `spec_path:section` and `code_path:line`).
 - Recommend concrete remediation: update code/tests to match spec, or draft a spec amendment / new Stage 1 intent if behavior intentionally changed.
 
 ## Do NOT use when
@@ -27,6 +34,7 @@ Inspect every active spec (`status: approved`, excluding `superseded` or `draft`
 - You intend to fix drift in the same pass (→ report first; fixes go through `bug-fix` or a new intent).
 
 ## Output checklist
+- [ ] Deterministic `ai-sdlc drift` pre-audit executed and summarized.
 - [ ] Specs audited and files inspected listed.
 - [ ] Each finding cites `spec_path:section`, `code_path:line`, and one of the 4 categories.
 - [ ] Status `CLEAN` or findings.

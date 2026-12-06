@@ -930,7 +930,8 @@ cat << EOF > "${GUARD_CFG_REL}"
   "enable_feature_map_gate": true,
   "enable_affected_tests_gate": false,
   "enable_live_receipt_gate": $LIVE_GATE_JSON,
-  "live_receipt_path": ".playwright-mcp/live-verification-receipt.json"
+  "live_receipt_path": ".playwright-mcp/live-verification-receipt.json",
+  "live_receipt_max_age_hours": 24
 }
 EOF
 
@@ -1970,6 +1971,36 @@ if not summary_only:
         if tty_in is not None:
             tty_in.close()
 
+    manifest_override_bytes: bytes | None = None
+    run_evals_action = next((k for k, r, *_ in actions if r == "evals/run_evals.py"), None)
+    if run_evals_action in ("SKIP (user-owned)", "WARN+SKIP (modified)"):
+        for idx, (kind, rel, ownership, src_path, dst_path, rec_sha) in enumerate(actions):
+            if rel == "evals/manifest.json" and kind == "UPDATE":
+                old_bytes = _read_effective_bytes(rel)
+                new_bytes = src_path.read_bytes()
+                try:
+                    old_obj = json.loads(old_bytes.decode("utf-8")) if old_bytes is not None else None
+                    new_obj = json.loads(new_bytes.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    old_obj = None
+                    new_obj = None
+                if isinstance(old_obj, dict) and isinstance(new_obj, dict) and "grader_validation" in old_obj:
+                    new_obj["grader_validation"] = old_obj["grader_validation"]
+                    merged_bytes = (json.dumps(new_obj, indent=2) + "\n").encode("utf-8")
+                    norm_old = normalize_eval_manifest(old_bytes) if old_bytes is not None else None
+                    norm_merged = normalize_eval_manifest(merged_bytes)
+                    if old_bytes == merged_bytes or (norm_old is not None and norm_old == norm_merged):
+                        actions[idx] = ("UNCHANGED", rel, ownership, src_path, dst_path, sha256_bytes(old_bytes or b""))
+                    else:
+                        manifest_override_bytes = merged_bytes
+                        upstream_copies.append((rel, src_path, rec_sha or sha256_bytes(new_bytes)))
+                        upstream_copy_rels.add(rel)
+                        advisories.append(
+                            "[ADVISORY] evals/manifest.json preserved existing grader_validation to match customized evals/run_evals.py; "
+                            "merge upstream grader_validation from __UPSTREAM_REF__:evals/manifest.json when upgrading evals/run_evals.py"
+                        )
+                break
+
     counts = {"CREATE": 0, "UPDATE": 0, "UNCHANGED": 0, "WARN+SKIP (modified)": 0, "SKIP (user-owned)": 0}
     for kind, rel, ownership, src_path, dst_path, _ in actions:
         counts[kind] += 1
@@ -2016,7 +2047,10 @@ if not summary_only:
             elif kind == "UPDATE":
                 _backup(rel)
                 dst_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_path, dst_path)
+                if rel == "evals/manifest.json" and manifest_override_bytes is not None:
+                    dst_path.write_bytes(manifest_override_bytes)
+                else:
+                    shutil.copy2(src_path, dst_path)
                 mutated = True
                 if rel == "evals/eval-config.json":
                     eval_cfg_changed = True
@@ -2531,7 +2565,11 @@ if _is_preserved(".gitignore"):
             if updated and not updated.endswith("\n"):
                 updated += "\n"
             updated += "\n# SDLC updater backups\n.sdlc/.backup/\n"
-        _commit_phase_c(".gitignore", text, updated, "normalize .claude/* symlink rules and exclude .sdlc/.backup/")
+        if "evals/last-results.json" not in updated:
+            if updated and not updated.endswith("\n"):
+                updated += "\n"
+            updated += "\n# Ephemeral AI eval history\nevals/last-results.json\n"
+        _commit_phase_c(".gitignore", text, updated, "normalize .claude/* symlink rules and exclude .sdlc/.backup/ and evals/last-results.json")
 
 if layout == "tidy" and _is_preserved("Makefile"):
     text = _read_preserved_text("Makefile", "Makefile tidy path migration")

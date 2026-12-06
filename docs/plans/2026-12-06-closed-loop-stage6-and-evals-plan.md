@@ -78,19 +78,19 @@ parent: docs/specs/2026-12-06-closed-loop-stage6-and-evals-design.md
 ## 3. Micro-Stepped Execution Groups
 
 ### Group 0 — Pre-Flight: Stop-Gate Coordination (Sequential Prerequisite)
-- [ ] **Step 0.1**: Set `"enable_stop_gate": false` transiently in `sdlc-guard.json` prior to launching Parallel Tracks A–D so Stop hooks in primary or `share` clones do not trigger `build_bootstrap.py --check` before Track E integration.
+- [x] **Step 0.1**: Set `"enable_stop_gate": false` transiently in `sdlc-guard.json` prior to launching Parallel Tracks A–D so Stop hooks in primary or `share` clones do not trigger `build_bootstrap.py --check` before Track E integration.
 
 ---
 
 ### Track A (`bands-and-sigma`) — Parallel Execution Group 1: Unified `bands.yaml`, `BandDetector` `defaults.sigma` & Stdlib `check-control-bands.py` (TDD)
-- [ ] **Step 1.1 (Red — `BandDetector` & CLI Tests)**:
+- [x] **Step 1.1 (Red — `BandDetector` & CLI Tests)**:
   - In `tests/unit/test_band_detector.py`, preserve all 5 `(char)` tests (`test_insufficient_baseline_data`, `test_normal_variation_returns_log_tier`, `test_below_min_absolute_change_stays_log_tier`, `test_moderate_deviation_returns_diagnose_tier`, `test_critical_spike_returns_act_tier`); add Red tests for `BandDetector(default_sigma=...)`, `metric_config["defaults"]["sigma"]` & per-metric `sigma` overrides, invalid bounds `ValueError` (`<= 0`, `bool`, `NaN`/`Inf`, non-monotonic `log >= diagnose` / `diagnose >= act`, `min_baseline_points < 2`), `{enabled, percent}` `min_absolute_change` (including `mean == 0.0`), `"upper"`/`"lower"`/`"both"` + `"increase"`/`"decrease"` aliases, `stddev == 0.0` non-breach staying `Tier.LOG`, and `BandResult.action` mapping (`action_on_act`, `tier_3_action`, `"open_intent_pr"`, `"diagnose"`, `"log"`, `"none"`).
   - Create `tests/unit/test_check_control_bands.py` with Red tests for stdlib `_parse_bands_yaml` (unified v2 list + legacy dict `metrics`), invalid YAML/tabs/bounds exit `2`, `--input` JSON (map & record array) + CSV (`metric,value` & `metric,timestamp,value`) evaluation (`exit 0` / `exit 1` / `exit 2`), no-`--input` smoke run exiting `0`, `--json` schema, and `--draft-incident` generating valid `status: proposed` Stage 1 intent with `## 6. Out of Scope` passing `scripts/check_docs_chain.py` without clobbering (`-2` suffix on collision, zero file written when nominal). Confirm failures via `.venv/bin/pytest tests/unit/test_band_detector.py tests/unit/test_check_control_bands.py -v`.
-- [ ] **Step 1.2 (Green — Track A Implementation)**:
+- [x] **Step 1.2 (Green — Track A Implementation)**:
   - Update `bands.yaml` and `scripts/bootstrap/templates/bands.yaml` to unified `version: "2.0.0"` schema per spec §3.3.1.
   - Update `src/ai_sdlc/tools/band_detector.py` per spec §3.4.a.1.
   - Upgrade `scripts/check-control-bands.py` and `scripts/bootstrap/templates/check-control-bands.py` per spec §3.4.a.2 (pure Python 3.9+ stdlib YAML parser, `importlib.util.spec_from_file_location` `BandDetector` lookup + inline fallback, JSON/CSV `--input`, `--draft-incident`).
-- [ ] **Step 1.3 (Scoped Verify Track A Done — do NOT run `make verify` or `build_bootstrap.py --check`)**:
+- [x] **Step 1.3 (Scoped Verify Track A Done — do NOT run `make verify` or `build_bootstrap.py --check`)**:
   - `.venv/bin/pytest tests/unit/test_band_detector.py tests/unit/test_check_control_bands.py tests/unit/test_sdlc_layout_resolution.py -v`
   - `.venv/bin/ruff check src/ai_sdlc/tools/band_detector.py scripts/check-control-bands.py scripts/bootstrap/templates/check-control-bands.py tests/unit/test_band_detector.py tests/unit/test_check_control_bands.py`
   - `/usr/bin/python3 scripts/check-control-bands.py`
@@ -100,18 +100,18 @@ parent: docs/specs/2026-12-06-closed-loop-stage6-and-evals-design.md
 ---
 
 ### Track B (`receipt-hardening`) — Parallel Execution Group 2: Guarded HMAC Keys, Receipt TTL & Suite Timeouts (TDD)
-- [ ] **Step 2.1 (Red — Receipt Security, TTL & Timeout Tests)**:
+- [x] **Step 2.1 (Red — Receipt Security, TTL & Timeout Tests)**:
   - In `tests/unit/test_verify_live_receipt.py`, preserve all 5 `(char)` tests (`test_mint_verify_non_runtime_stability_and_runtime_invalidation`, `test_forged_receipt_is_rejected`, `test_simulated_fallback_rejected_with_exit_code_2`, `test_agent_guard_blocks_receipt_tampering_and_unverified_ship`, `test_live_coverage_audit_template_detects_missing_routes_and_passes_when_covered`); add Red tests for:
     - Key precedence (`--key-file` > `SDLC_LIVE_RECEIPT_KEY_FILE` > `SDLC_LIVE_RECEIPT_KEY` >= 16 bytes > `cfg["secret_file"]`), `read_bytes().strip()` handling of both raw random bytes and `secrets.token_hex(32)` ASCII files without `UnicodeDecodeError`, symlink inside repo rejection, macOS external `$TMPDIR` (`/var`) path acceptance, git-tracked & repo-worktree-outside-`.git/` rejection, `0o644` permission (`& 0o077 != 0`) rejection, and atomic `0o600` creation.
     - TTL (`max_age_hours` via config, `--max-age-hours`, deterministic `now`) rejecting expired `minted_at` / `generated_at` receipts, future timestamps `> 300s` clock-skew tolerance, and timezone-naive/missing timestamps.
     - Per-suite `--suite-timeout` / `timeout_seconds` terminating a hung suite process cleanly with stderr diagnostic and exit `1` without writing receipt.
     - `agent_guard.py` fail-closed block when `live_receipt_max_age_hours` is bool, non-numeric, or `<= 0`, and forwarding `--max-age-hours` when valid.
   - Confirm failures via `.venv/bin/pytest tests/unit/test_verify_live_receipt.py -v`.
-- [ ] **Step 2.2 (Green — Track B Implementation)**:
+- [x] **Step 2.2 (Green — Track B Implementation)**:
   - Update `scripts/verify_live_receipt.py` per spec §3.4.b.1–3 plus `#212` Nit (`read_bytes().strip()` + `secrets.token_hex(32)` ASCII `0o600` exclusive write).
   - Update `scripts/agent_guard.py` per spec §3.4.b.4 (`DEFAULT_CONFIG["live_receipt_max_age_hours"] = 24`, fail-closed validation, `--max-age-hours` passthrough, `_SAFE_RECEIPT_READ_CMD`).
   - Update `scripts/bootstrap/templates/live-suites.json` and `docs/templates/live-suites.template.json` with `"max_age_hours": 24` and `"default_timeout_seconds": 300`.
-- [ ] **Step 2.3 (Scoped Verify Track B Done — do NOT run `make verify` or `build_bootstrap.py --check`)**:
+- [x] **Step 2.3 (Scoped Verify Track B Done — do NOT run `make verify` or `build_bootstrap.py --check`)**:
   - `.venv/bin/pytest tests/unit/test_verify_live_receipt.py tests/unit/test_agent_guard.py -v`
   - `.venv/bin/ruff check scripts/verify_live_receipt.py scripts/agent_guard.py tests/unit/test_verify_live_receipt.py`
   - `/usr/bin/python3 scripts/verify_live_receipt.py --help`
@@ -120,12 +120,12 @@ parent: docs/specs/2026-12-06-closed-loop-stage6-and-evals-design.md
 ---
 
 ### Track C (`evals-harness`) — Parallel Execution Group 3: Assertion Wiring, Behavioral Runner, Persistence & Template Parity (TDD)
-- [ ] **Step 3.1 (Red — Runner Assertions, Behavioral Fixtures & Persistence Tests)**:
+- [x] **Step 3.1 (Red — Runner Assertions, Behavioral Fixtures & Persistence Tests)**:
   - In `tests/unit/test_eval_integrity_and_graders.py`, preserve all 3 `(char)` tests (`test_clean_manifest_passes_and_drift_fails_until_updated`, `test_held_out_contamination_token_and_saturation_detected`, `test_grader_meta_validation_passes_on_sound_grader_and_fails_on_weakened_grader`); add Red tests exercising `evals/run_evals.py` & `scripts/bootstrap/templates/run_evals.py` inside temp fixtures for `must_contain` missing token, `must_not_contain` forbidden token hit, `type: "behavioral"` / `mode: "check_behavior"` (`guard_blocking` against real `scripts/agent_guard.py`, plus `control_bands_breach` against a synthetic temp `check-control-bands.py` stub since Track A lands separately), atomic trailing-50 `evals/last-results.json` persistence before integrity check, non-empty `forbidden_tokens` detection, and `.gitignore` coverage of `evals/last-results.json`. Also add a Track-C integration test copying `scripts/bootstrap/templates/{eval-config.json,eval-manifest.json,run_evals.py}`, `docs/templates/`, and `scripts/agent_guard.py` into a `TemporaryDirectory()` to assert `audit_eval_integrity.py` and `validate_eval_graders.py` exit `0`. Confirm failures via `.venv/bin/pytest tests/unit/test_eval_integrity_and_graders.py -v`.
-- [ ] **Step 3.2 (Green — Track C Implementation)**:
+- [x] **Step 3.2 (Green — Track C Implementation)**:
   - Update `evals/run_evals.py` and `scripts/bootstrap/templates/run_evals.py` per spec §3.3.4 and §3.4.c (pure Python 3.9+ stdlib, dynamic `.sdlc/scripts` -> `scripts` path resolution, `must_contain`/`must_not_contain`, `type`/`mode` routing with lazy `ReviewAgent` import only for `functional`, behavioral handlers `guard_blocking`, `control_bands_breach`, `live_receipt_ttl_and_key`, `drift_detector_audit`, `--config <path>` override, `--results-file`, `--no-write-results`, atomic trailing-50 `last-results.json` persistence prior to integrity audit).
   - Update `scripts/bootstrap/templates/eval-config.json` with aligned static assertion tokens on cases 1–3 (`eval-intent-synthesis`: `must_contain` `["billing", "PII", "auth", "Out of Scope"]`, `must_not_contain` `["TODO: add later", "fake implementation"]`; `eval-spec-gherkin`: `must_contain` `["Given", "When", "Then", "403 Forbidden", "404 Not Found"]`, `must_not_contain` `["password", "bearer token plaintext in logs"]`; `eval-tdd-plan`: `must_contain` `["Red", "Green", "Refactor", "make verify"]`, `must_not_contain` `["skip tests", "no tests needed"]`) plus always-present `guard_blocking` and `control_bands_breach` `type: "behavioral"` cases; update `scripts/bootstrap/templates/eval-manifest.json` (3 canary `forbidden_tokens`, assertion & `guard_blocking` `grader_validation` entries, matching SHA-256 of `scripts/bootstrap/templates/eval-config.json`), `evals/README.md`, `scripts/bootstrap/templates/evals-README.md`, `.gitignore`, and `scripts/bootstrap/templates/gitignore.txt` (`evals/last-results.json`).
-- [ ] **Step 3.3 (Scoped Verify Track C Done — do NOT run `make verify` or root `make eval` before Track E)**:
+- [x] **Step 3.3 (Scoped Verify Track C Done — do NOT run `make verify` or root `make eval` before Track E)**:
   - `.venv/bin/pytest tests/unit/test_eval_integrity_and_graders.py -v`
   - `.venv/bin/ruff check evals/run_evals.py scripts/bootstrap/templates/run_evals.py tests/unit/test_eval_integrity_and_graders.py`
   - `/usr/bin/python3 -m py_compile evals/run_evals.py scripts/bootstrap/templates/run_evals.py`
@@ -134,15 +134,15 @@ parent: docs/specs/2026-12-06-closed-loop-stage6-and-evals-design.md
 ---
 
 ### Track D (`drift-cli-and-skill`) — Parallel Execution Group 4: `DriftDetector`, `ai-sdlc drift` & `drift-report` Skill (TDD)
-- [ ] **Step 4.1 (Red — Drift Detector & CLI Tests)**:
+- [x] **Step 4.1 (Red — Drift Detector & CLI Tests)**:
   - Create `tests/unit/test_drift_detector.py` with Red tests for `DRIFT-PATH-MISSING`, `DRIFT-SYMBOL-MISSING`, `DRIFT-SPEC-UNIMPLEMENTED`, `DRIFT-CODE-UNTRACED`, `DRIFT-BOUNDARY` (`boundaries.json` `rules` + `allowlist`), exclusions (`Delete`/`Move`/`git mv`/`->` plan rows, CLI flags, `:line`/`:symbol`, `gherkin`/`diff` blocks, `## Alternatives Considered`, migration lines, placeholders, bare dir prefixes, `templates/`), and empirical verification against live `REPO_ROOT` (`passed == True`, `summary.total == 0`).
   - Create `tests/unit/test_cli_drift.py` with Red tests for `ai-sdlc drift` (`--repo-root`, `--guard-config`, `--format markdown|text|json`, `--json` schema `1.0.0`, `--strict`, `--fail-on-warnings`, exit `0`/`1`/`2`).
   - Confirm failures via `.venv/bin/pytest tests/unit/test_drift_detector.py tests/unit/test_cli_drift.py -v`.
-- [ ] **Step 4.2 (Green — Track D Implementation)**:
+- [x] **Step 4.2 (Green — Track D Implementation)**:
   - Create `src/ai_sdlc/tools/drift_detector.py` (pure Python 3.9+ stdlib `from __future__ import annotations`, zero `agent`/`cli`/`secret_scanner` imports) and export `DriftDetector` in `src/ai_sdlc/tools/__init__.py` (`__all__`).
   - Add `drift` subparser and handler to `src/ai_sdlc/cli.py` per spec §3.4.d.2.
   - Update `.agents/skills/drift-report/SKILL.md` to invoke `ai-sdlc drift` (`make drift`) first, keeping `` `sdlc-guard.json` ``, word count `<= 450` (`<= 600` cap), `## Do NOT use when`, `## Output checklist`, and **zero** `"src/"` or `"scripts/"` substrings.
-- [ ] **Step 4.3 (Scoped Verify Track D Done — do NOT run `make verify` or `build_bootstrap.py --check`)**:
+- [x] **Step 4.3 (Scoped Verify Track D Done — do NOT run `make verify` or `build_bootstrap.py --check`)**:
   - `.venv/bin/pytest tests/unit/test_drift_detector.py tests/unit/test_cli_drift.py tests/unit/test_multi_tool_directives.py -v`
   - `.venv/bin/ruff check src/ai_sdlc/tools/drift_detector.py src/ai_sdlc/tools/__init__.py src/ai_sdlc/cli.py tests/unit/test_drift_detector.py tests/unit/test_cli_drift.py`
   - `python3 scripts/check_boundaries.py`
@@ -154,10 +154,10 @@ parent: docs/specs/2026-12-06-closed-loop-stage6-and-evals-design.md
 ---
 
 ### Track E — Sequential Execution Group 5: Cross-Track Integration, Root Evals, Template, Docs & Full Gates (After Tracks A–D)
-- [ ] **Step 5.1 (Integration Red — E2E & CLI Integration Tests)**:
+- [x] **Step 5.1 (Integration Red — E2E & CLI Integration Tests)**:
   - In `tests/integration/test_cli.py`, preserve all 3 `(char)` tests (`test_cli_review_clean_file`, `test_cli_review_blocked_file`, `test_cli_installed_entrypoint_version`); add Red check verifying `ai-sdlc drift --json --strict` (`exit 0`, `schema_version == "1.0.0"`).
   - In `tests/integration/test_bootstrap_e2e.py`, preserve all existing `(char)` E2E tests and add assertions verifying unified `version: "2.0.0"` in generated `bands.yaml`, `make eval` in bootstrapped repo leaving `git status --porcelain` clean (`evals/last-results.json` gitignored), and `--update` Phase C.5 appending `evals/last-results.json` to preserved `.gitignore`.
-- [ ] **Step 5.2 (Green — Root Evals, Guard, Bootstrap Template, Makefile & Docs)**:
+- [x] **Step 5.2 (Green — Root Evals, Guard, Bootstrap Template, Makefile & Docs)**:
   - Update `evals/eval-config.json` (`eval-intent-synthesis` `"PDF"` removed -> `["billing", "PII", "auth", "Out of Scope"]`, preserve `functional` cases `(char)`, register `guard_blocking`, `control_bands_breach`, `live_receipt_ttl_and_key`, `drift_detector_audit` `behavioral` cases).
   - Update `evals/manifest.json` (3 canary `forbidden_tokens`, assertion & behavioral `grader_validation` ref/mutants) and run `python3 scripts/audit_eval_integrity.py --update-manifest`.
   - Update `scripts/bootstrap/template.sh`: add `"live_receipt_max_age_hours": 24` inside guard heredoc (`:897-935`) and idempotent `if "evals/last-results.json" not in updated:` append inside Phase C.5 `.gitignore` block (`:2530-2534`).
@@ -165,7 +165,7 @@ parent: docs/specs/2026-12-06-closed-loop-stage6-and-evals-design.md
   - Update `AGENTS.md` (Essential Commands + Stage 6 Trigger Matrix, `< 2500` words) and `docs/FEATURE-MAP.md` (Phase 6 capabilities, keeping `Verified against \`baabd3a\`` stamp unchanged until Stage 5 Ship).
   - Restore `"enable_stop_gate": true` and add `"live_receipt_max_age_hours": 24` in `sdlc-guard.json`.
   - Run `python3 scripts/agent_surfaces.py sync`, `python3 scripts/generate_docs_index.py`, and `make build-bootstrap`.
-- [ ] **Step 5.3 (Full Pre-Commit Proof Gate)**:
+- [x] **Step 5.3 (Full Pre-Commit Proof Gate)**:
   - `bash -n scripts/bootstrap/template.sh`
   - `bash -n bootstrap.sh`
   - `make verify && make eval && make doctor && make drift && make check-bands`
@@ -175,7 +175,7 @@ parent: docs/specs/2026-12-06-closed-loop-stage6-and-evals-design.md
   - `PYTHONPATH=src python3 -m ai_sdlc.cli drift --json --strict --fail-on-warnings` (`summary.total == 0`, `passed == true`, exit `0`).
   - `python3 scripts/check_docs_chain.py --require-plan-for-code --base feat/installable-review-engine && python3 scripts/generate_docs_index.py --check && python3 scripts/agent_surfaces.py check && python3 scripts/check_feature_map.py && python3 scripts/check_agents_md.py`
   - Verify `git status --porcelain` shows **no** untracked `evals/last-results.json` or temp artifacts.
-- [ ] **Step 5.4 (Implementation Commit)**: Stage explicit Phase 6 implementation paths (`git add -- <paths>`, zero `-A`, zero `--no-verify`) and commit (`feat(p6): closed-loop stage 6 bands, hardened receipts, behavioral evals, and ai-sdlc drift`).
+- [x] **Step 5.4 (Implementation Commit)**: Stage explicit Phase 6 implementation paths (`git add -- <paths>`, zero `-A`, zero `--no-verify`) and commit (`feat(p6): closed-loop stage 6 bands, hardened receipts, behavioral evals, and ai-sdlc drift`).
 
 ---
 

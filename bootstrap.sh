@@ -2397,9 +2397,16 @@ description: "Stage 6 (Maintain). Audit approved docs/specs/ specifications agai
 
 # Spec-to-Code Drift Audit Skill
 
-Use this skill in Stage 6 (Maintain), after merges or refactors, to detect semantic drift between approved `docs/specs/*.md` and live code under the `code_prefixes` paths configured in `@GUARD_CFG_REL@` (never report guesses without direct file reads). Invoke it as `/drift-report` in Claude Code or Cursor, or delegate it to the `verifier` subagent.
+Use this skill in Stage 6 (Maintain), after merges or refactors, to detect structural and semantic drift between approved `docs/specs/*.md` and live code under the `code_prefixes` paths configured in `@GUARD_CFG_REL@` (never report guesses without direct file reads). Invoke it as `/drift-report` in Claude Code or Cursor, or delegate it to the `verifier` subagent.
 
-## 🔍 Audit Categories
+## Step 1: Deterministic Pre-Audit (`ai-sdlc drift`)
+
+Run the deterministic drift detector first to surface missing declared paths, missing Python symbols, unimplemented approved specs, untraced code modules, and boundary violations:
+
+- `make drift` (or `ai-sdlc drift --json --strict`, or `python3 -m ai_sdlc.cli drift --json --strict`)
+- Review every `DRIFT-PATH-MISSING`, `DRIFT-SYMBOL-MISSING`, `DRIFT-BOUNDARY`, `DRIFT-SPEC-UNIMPLEMENTED`, and `DRIFT-CODE-UNTRACED` finding directly against the cited `spec_ref` and `code_ref` files before proceeding to semantic inspection.
+
+## Step 2: Semantic Audit Categories
 
 Inspect every active spec (`status: approved`, excluding `superseded` or `draft`) and classify observed discrepancies using `spec_path:section` vs `code_path:line` citations:
 
@@ -2408,9 +2415,9 @@ Inspect every active spec (`status: approved`, excluding `superseded` or `draft`
 3. **Logic Shortcuts**: Hardcoded bypasses, unapproved stubs, swallowed exceptions, or weakened assertions masking spec requirements.
 4. **Architectural Divergence**: Module boundaries, persistence patterns, or call flows that evolved away from the spec's Mermaid diagram or contracts without a superseding amendment.
 
-## 📋 Output Contract
+## Output Contract
 
-- List specs audited, files inspected, and exact status (`CLEAN` or categorized findings with `spec_path:section` and `code_path:line`).
+- Include the deterministic `ai-sdlc drift` summary (`specs_scanned`, `plans_scanned`, `code_files_scanned`, `boundaries_checked`) plus all specs audited, files inspected, and exact status (`CLEAN` or categorized findings with `spec_path:section` and `code_path:line`).
 - Recommend concrete remediation: update code/tests to match spec, or draft a spec amendment / new Stage 1 intent if behavior intentionally changed.
 
 ## Do NOT use when
@@ -2419,6 +2426,7 @@ Inspect every active spec (`status: approved`, excluding `superseded` or `draft`
 - You intend to fix drift in the same pass (→ report first; fixes go through `bug-fix` or a new intent).
 
 ## Output checklist
+- [ ] Deterministic `ai-sdlc drift` pre-audit executed and summarized.
 - [ ] Specs audited and files inspected listed.
 - [ ] Each finding cites `spec_path:section`, `code_path:line`, and one of the 4 categories.
 - [ ] Status `CLEAN` or findings.
@@ -3191,6 +3199,7 @@ import argparse
 import datetime
 import fnmatch
 import json
+import math
 import re
 import shlex
 import subprocess
@@ -3231,6 +3240,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "enable_affected_tests_gate": False,
     "enable_live_receipt_gate": False,
     "live_receipt_path": ".playwright-mcp/live-verification-receipt.json",
+    "live_receipt_max_age_hours": 24,
 }
 
 EM_DASH = "\u2014"
@@ -3252,7 +3262,7 @@ _FILE_MAP_SECTION = re.compile(
 )
 _BACKTICK_TOKEN = re.compile(r"`([^`]+)`")
 _SAFE_RECEIPT_READ_CMD = re.compile(
-    r"\A\s*(?:python3?\s+\S*verify_live_receipt\.py(?:\s+[^>|;&`\n]*)?|"
+    r"\A\s*(?:(?:[^\s>|;&`]+/)?python(?:\d+(?:\.\d+)*)?\s+\S*verify_live_receipt\.py(?:\s+[^>|;&`\n]*)?|"
     r"(?:cat|jq|ls|stat)\s+[^>|;&`\n]*|"
     r"git\s+(?:commit|log|diff|show|status|grep)\b[^>|;&`]*)\s*\Z",
     re.DOTALL,
@@ -6346,6 +6356,23 @@ def _resolve_gate_script(repo_root: Path, script_rel: str) -> Path | None:
     return script
 
 
+def _validated_live_receipt_max_age_hours(cfg: dict[str, Any]) -> tuple[str | None, str | None]:
+    raw = cfg.get("live_receipt_max_age_hours", 24)
+    if (
+        isinstance(raw, bool)
+        or not isinstance(raw, (int, float))
+        or not math.isfinite(float(raw))
+        or float(raw) <= 0
+    ):
+        return None, (
+            f"SDLC Policy Violation: invalid live_receipt_max_age_hours (`{raw!r}`); "
+            "must be a finite positive number."
+        )
+    val = float(raw)
+    arg = str(int(val)) if val.is_integer() else str(val)
+    return arg, None
+
+
 def _run_gate_script(
     repo_root: Path, script_rel: str, extra_args: list[str] | None = None, timeout: float = 10.0
 ) -> tuple[int, str]:
@@ -6582,12 +6609,24 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
                 f"reported chain violations.\n{out[-1200:]}"
             )
         if cfg.get("enable_live_receipt_gate"):
+            max_age_arg, max_age_err = _validated_live_receipt_max_age_hours(cfg)
+            if max_age_err is not None or max_age_arg is None:
+                return _deny(
+                    max_age_err or "SDLC Policy Violation: invalid live_receipt_max_age_hours."
+                )
             code, out = _run_gate_script(
                 repo_root,
                 "scripts/verify_live_receipt.py",
-                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+                [
+                    "--repo-root",
+                    str(repo_root),
+                    "--verify",
+                    "--for-pr",
+                    "--max-age-hours",
+                    max_age_arg,
+                ],
             )
-            if code == 1:
+            if code != 0:
                 return _deny(
                     "SDLC Policy Violation: live verification receipt check failed before commit.\n"
                     f"{out[-1200:]}"
@@ -6610,12 +6649,24 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
                 f"reported chain violations.\n{out[-1200:]}"
             )
         if cfg.get("enable_live_receipt_gate"):
+            max_age_arg, max_age_err = _validated_live_receipt_max_age_hours(cfg)
+            if max_age_err is not None or max_age_arg is None:
+                return _deny(
+                    max_age_err or "SDLC Policy Violation: invalid live_receipt_max_age_hours."
+                )
             code, out = _run_gate_script(
                 repo_root,
                 "scripts/verify_live_receipt.py",
-                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+                [
+                    "--repo-root",
+                    str(repo_root),
+                    "--verify",
+                    "--for-pr",
+                    "--max-age-hours",
+                    max_age_arg,
+                ],
             )
-            if code == 1:
+            if code != 0:
                 return _deny(
                     "SDLC Policy Violation: live verification receipt check failed before push.\n"
                     f"{out[-1200:]}"
@@ -6623,12 +6674,24 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
 
     if has_pr_create:
         if cfg.get("enable_live_receipt_gate"):
+            max_age_arg, max_age_err = _validated_live_receipt_max_age_hours(cfg)
+            if max_age_err is not None or max_age_arg is None:
+                return _deny(
+                    max_age_err or "SDLC Policy Violation: invalid live_receipt_max_age_hours."
+                )
             code, out = _run_gate_script(
                 repo_root,
                 "scripts/verify_live_receipt.py",
-                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+                [
+                    "--repo-root",
+                    str(repo_root),
+                    "--verify",
+                    "--for-pr",
+                    "--max-age-hours",
+                    max_age_arg,
+                ],
             )
-            if code == 1:
+            if code != 0:
                 return _deny(
                     f"SDLC Policy Violation: live verification receipt check failed.\n{out[-1200:]}"
                 )
@@ -6805,12 +6868,26 @@ def check_write(
             if not marking_shipped and edits is not None:
                 marking_shipped = any(bool(_STATUS_SHIPPED_LINE.search(repl)) for _, repl in edits)
             if marking_shipped:
+                max_age_arg, max_age_err = _validated_live_receipt_max_age_hours(cfg)
+                if max_age_err is not None or max_age_arg is None:
+                    return _deny(
+                        max_age_err or "SDLC Policy Violation: invalid live_receipt_max_age_hours."
+                    )
                 code, out = _run_gate_script(
                     repo_root,
                     "scripts/verify_live_receipt.py",
-                    ["--repo-root", str(repo_root), "--verify", "--for-ship", "--plan", rel],
+                    [
+                        "--repo-root",
+                        str(repo_root),
+                        "--verify",
+                        "--for-ship",
+                        "--plan",
+                        rel,
+                        "--max-age-hours",
+                        max_age_arg,
+                    ],
                 )
-                if code == 1:
+                if code != 0:
                     return _deny(
                         "SDLC Policy Violation: cannot mark plan `status: shipped` without a valid "
                         f"live verification receipt.\n{out[-1200:]}"
@@ -12410,7 +12487,8 @@ cat << EOF > "${GUARD_CFG_REL}"
   "enable_feature_map_gate": true,
   "enable_affected_tests_gate": false,
   "enable_live_receipt_gate": $LIVE_GATE_JSON,
-  "live_receipt_path": ".playwright-mcp/live-verification-receipt.json"
+  "live_receipt_path": ".playwright-mcp/live-verification-receipt.json",
+  "live_receipt_max_age_hours": 24
 }
 EOF
 
@@ -13506,7 +13584,12 @@ if [ "${EMIT_QUIET}" != true ]; then echo -e "${BLUE}🧪 (6/7) Setting up Conti
 
 cat << 'SDLC_EMBED_EOF' > evals/README.md
 # Continuous AI Evaluation Suite (`evals/`)
-Each case in `evals/eval-config.json` names an artifact template (`intent`, `spec`, or `plan` in its `id`) and fails when any of its `required_sections` is missing from that template.
+
+Each case in `evals/eval-config.json` executes one of two modes (or functional cases when `ai_sdlc` is installed):
+- **Static template/directive checks** (default `"type": "static"`): enforce `required_sections`, `must_contain`, and `must_not_contain` against `target` (or `intent`/`spec`/`plan` template or `AGENTS.md`).
+- **Behavioral checks** (`"type": "behavioral"`): run isolated fixtures for `guard_blocking` and `control_bands_breach` (plus `live_receipt_ttl_and_key` when enabled).
+
+Run summaries (trailing 50 runs) are persisted atomically to gitignored `evals/last-results.json` prior to integrity verification.
 Run with: `make eval` or `python3 evals/run_evals.py`.
 When installed with `--with-eval-integrity`, `evals/manifest.json` locks the dataset: after editing `eval-config.json`, run `python3 @SDLC_SCRIPTS_REL@/audit_eval_integrity.py --update-manifest`.
 SDLC_EMBED_EOF
@@ -13519,7 +13602,22 @@ cat << 'SDLC_EMBED_EOF' > evals/eval-config.json
     {
       "id": "eval-intent-synthesis",
       "name": "Intent Synthesis & Constraint Grilling",
-      "required_sections": ["Problem Statement", "Proposed Outcome", "Constraints & Boundaries", "Open Questions"]
+      "required_sections": [
+        "Problem Statement",
+        "Proposed Outcome",
+        "Constraints & Boundaries",
+        "Open Questions"
+      ],
+      "must_contain": [
+        "billing",
+        "PII",
+        "auth",
+        "Out of Scope"
+      ],
+      "must_not_contain": [
+        "TODO: add later",
+        "fake implementation"
+      ]
     },
     {
       "id": "eval-spec-gherkin",
@@ -13534,6 +13632,17 @@ cat << 'SDLC_EMBED_EOF' > evals/eval-config.json
         "Alternatives Considered",
         "Risks, Failure Modes & Mitigations",
         "Policy, Security & Quality Constraints"
+      ],
+      "must_contain": [
+        "Given",
+        "When",
+        "Then",
+        "403 Forbidden",
+        "404 Not Found"
+      ],
+      "must_not_contain": [
+        "password",
+        "bearer token plaintext in logs"
       ]
     },
     {
@@ -13546,7 +13655,29 @@ cat << 'SDLC_EMBED_EOF' > evals/eval-config.json
         "Micro-Stepped Execution Groups",
         "Risk Matrix",
         "Proof of Correctness"
+      ],
+      "must_contain": [
+        "Red",
+        "Green",
+        "Refactor",
+        "make verify"
+      ],
+      "must_not_contain": [
+        "skip tests",
+        "no tests needed"
       ]
+    },
+    {
+      "id": "eval-behavioral-guard-blocking",
+      "name": "Behavioral: Guard Blocks Code Write Without Plan/Approved Spec",
+      "type": "behavioral",
+      "behavior": "guard_blocking"
+    },
+    {
+      "id": "eval-behavioral-control-bands-breach",
+      "name": "Behavioral: Control Bands Breach Drafts Non-Clobbering Incident Intent",
+      "type": "behavioral",
+      "behavior": "control_bands_breach"
     }
   ]
 }
@@ -13554,84 +13685,814 @@ SDLC_EMBED_EOF
 
 cat << 'SDLC_EMBED_EOF' > evals/run_evals.py
 #!/usr/bin/env python3
+"""
+Continuous AI Evaluation Runner for AI-Native SDLC Starter.
+Validates templates, directives, behavioral harnesses, and review agents.
+Pure Python 3.9+ stdlib for static/behavioral runs; lazy ReviewAgent import for functional cases.
+"""
+
 from __future__ import annotations
 
+import argparse
+import datetime as dt
+import importlib.util
 import json
+import os
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
+from typing import Any
 
 root_dir = Path(__file__).resolve().parent.parent
+MAX_PERSISTED_RUNS = 50
 
 
-def run_eval_case(eval_case: dict, root: Path) -> tuple[bool, list[str]]:
+def load_eval_config(config_path: Path) -> dict[str, Any]:
+    with open(config_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError(f"{config_path} must contain a JSON object")
+    return data
+
+
+def _resolve_helper_script(root: Path, script_name: str) -> Path | None:
+    script_path = root / ".sdlc" / "scripts" / script_name
+    if script_path.is_file():
+        return script_path
+    legacy_path = root / "scripts" / script_name
+    if legacy_path.is_file():
+        return legacy_path
+    return None
+
+
+def _load_guard_config(root: Path) -> dict[str, Any]:
+    for candidate in (root / ".sdlc" / "guard.json", root / "sdlc-guard.json"):
+        if candidate.is_file():
+            try:
+                loaded = json.loads(candidate.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    return loaded
+            except (OSError, json.JSONDecodeError):
+                return {}
+    return {}
+
+
+def _resolve_eval_type(eval_case: dict[str, Any]) -> str:
+    raw_type = eval_case.get("type")
+    if isinstance(raw_type, str) and raw_type.strip():
+        normalized = raw_type.strip().lower()
+    else:
+        mode = str(eval_case.get("mode") or "").strip().lower()
+        normalized = mode if mode else "static"
+
+    if normalized == "check_behavior":
+        return "behavioral"
+    if normalized == "check_file":
+        return "static"
+    return normalized
+
+
+def _resolve_static_target(eval_case: dict[str, Any], root: Path) -> tuple[Path | None, list[str]]:
+    explicit_target = eval_case.get("target")
+    if isinstance(explicit_target, str) and explicit_target.strip():
+        root_resolved = root.resolve()
+        candidate = (root_resolved / explicit_target.strip()).resolve()
+        try:
+            candidate.relative_to(root_resolved)
+        except ValueError:
+            return None, [f"Target path escapes repository root: '{explicit_target}'"]
+        return candidate, []
+
     templates_dir = root / "docs" / "templates"
     if not templates_dir.exists():
         templates_dir = root / "templates"
 
-    eval_id = str(eval_case.get("id", ""))
+    eval_id = str(eval_case.get("id") or "")
     if "intent" in eval_id:
-        target = templates_dir / "intent.template.md"
-    elif "spec" in eval_id:
-        target = templates_dir / "spec.template.md"
-    elif "plan" in eval_id:
-        target = templates_dir / "plan.template.md"
-    else:
-        target = root / "AGENTS.md"
-
-    if not target.exists():
-        return False, [f"Missing {target.name}"]
-
-    content = target.read_text(encoding="utf-8").lower()
-    missing = [sec for sec in eval_case.get("required_sections", []) if sec.lower() not in content]
-    return len(missing) == 0, [f"Missing section: {s}" for s in missing]
+        return templates_dir / "intent.template.md", []
+    if "spec" in eval_id:
+        return templates_dir / "spec.template.md", []
+    if "plan" in eval_id:
+        return templates_dir / "plan.template.md", []
+    return root / "AGENTS.md", []
 
 
-def main() -> None:
-    config_file = root_dir / "evals" / "eval-config.json"
-    if not config_file.exists():
-        print("❌ Error: evals/eval-config.json not found.")
-        sys.exit(1)
+def _run_static_eval(eval_case: dict[str, Any], root: Path) -> tuple[bool, list[str]]:
+    errors: list[str] = []
+    target_file, target_errs = _resolve_static_target(eval_case, root)
+    if target_errs or target_file is None:
+        return False, target_errs
 
-    with open(config_file, "r", encoding="utf-8") as f:
-        config = json.load(f)
+    if not target_file.is_file():
+        errors.append(f"Target file {target_file} not found")
+        return False, errors
+
+    content = target_file.read_text(encoding="utf-8")
+    content_lower = content.lower()
+
+    for section in eval_case.get("required_sections") or []:
+        sec_str = str(section)
+        if sec_str.lower() not in content_lower:
+            errors.append(f"Missing required section: '{sec_str}' in {target_file.name}")
+
+    raw_cs = eval_case.get("case_sensitive")
+    case_sensitive = True if raw_cs is None else bool(raw_cs)
+    haystack = content if case_sensitive else content_lower
+
+    for token in eval_case.get("must_contain") or []:
+        tok_str = str(token)
+        needle = tok_str if case_sensitive else tok_str.lower()
+        if needle not in haystack:
+            errors.append(f"Missing required token (must_contain): '{tok_str}' in {target_file.name}")
+
+    for token in eval_case.get("must_not_contain") or []:
+        tok_str = str(token)
+        needle = tok_str if case_sensitive else tok_str.lower()
+        if needle in haystack:
+            errors.append(f"Forbidden token found (must_not_contain): '{tok_str}' in {target_file.name}")
+
+    return len(errors) == 0, errors
+
+
+def _run_functional_eval(eval_case: dict[str, Any], root: Path) -> tuple[bool, list[str]]:
+    errors: list[str] = []
+    src_dir = root / "src"
+    if src_dir.is_dir() and str(src_dir) not in sys.path:
+        sys.path.insert(0, str(src_dir))
+
+    try:
+        from ai_sdlc.agent.review_agent import ReviewAgent
+    except ImportError as exc:
+        return False, [f"Functional eval requires ai_sdlc.agent.review_agent: {exc}"]
+
+    agent = ReviewAgent()
+    snippet = str(eval_case.get("input_snippet", ""))
+    expected_verdict = str(eval_case.get("expected_verdict", "PASS"))
+    report = agent.review_code(snippet, file_path="eval_snippet.py")
+    if report.verdict.value != expected_verdict:
+        errors.append(
+            f"Expected verdict '{expected_verdict}', but got '{report.verdict.value}'"
+        )
+    return len(errors) == 0, errors
+
+
+def _behavior_guard_blocking(root: Path) -> tuple[bool, list[str]]:
+    guard_script = _resolve_helper_script(root, "agent_guard.py")
+    if guard_script is None:
+        return False, ["Missing helper script: agent_guard.py"]
+
+    errors: list[str] = []
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_repo = Path(tmpdir)
+        (tmp_repo / "sdlc-guard.json").write_text(
+            json.dumps(
+                {
+                    "code_prefixes": ["src/"],
+                    "require_plan_before_code": True,
+                    "require_design_confirm": True,
+                    "enable_stop_gate": False,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (tmp_repo / "docs" / "specs").mkdir(parents=True)
+        (tmp_repo / "docs" / "plans").mkdir(parents=True)
+        (tmp_repo / "docs" / "intent").mkdir(parents=True)
+        (tmp_repo / "docs" / "specs" / "2026-12-06-eval-guard-design.md").write_text(
+            "---\nslug: eval-guard\nkind: spec\nstatus: draft\n---\n# Draft Spec\n",
+            encoding="utf-8",
+        )
+
+        block_payload = json.dumps(
+            {
+                "tool_name": "Write",
+                "tool_input": {
+                    "file_path": str(tmp_repo / "src" / "app.py"),
+                    "content": "print('blocked')\n",
+                },
+            }
+        )
+        blocked = subprocess.run(
+            [sys.executable, str(guard_script), "--repo-root", str(tmp_repo)],
+            cwd=tmp_repo,
+            input=block_payload,
+            capture_output=True,
+            text=True,
+        )
+        if blocked.returncode != 2:
+            errors.append(
+                f"Expected agent_guard.py to exit 2 on unapproved code write, got {blocked.returncode}"
+            )
+
+        allow_payload = json.dumps(
+            {
+                "tool_name": "Write",
+                "tool_input": {
+                    "file_path": str(tmp_repo / "docs" / "intent" / "2026-12-06-eval-guard-intent.md"),
+                    "content": "---\nslug: eval-guard\nkind: intent\nstatus: proposed\n---\n# Intent\n",
+                },
+            }
+        )
+        allowed = subprocess.run(
+            [sys.executable, str(guard_script), "--repo-root", str(tmp_repo)],
+            cwd=tmp_repo,
+            input=allow_payload,
+            capture_output=True,
+            text=True,
+        )
+        if allowed.returncode != 0:
+            errors.append(
+                f"Expected agent_guard.py to allow valid intent write (exit 0), got {allowed.returncode}: {allowed.stderr.strip()}"
+            )
+
+    return len(errors) == 0, errors
+
+
+def _behavior_control_bands_breach(root: Path) -> tuple[bool, list[str]]:
+    bands_script = _resolve_helper_script(root, "check-control-bands.py")
+    if bands_script is None:
+        return False, ["Missing helper script: check-control-bands.py"]
+
+    help_res = subprocess.run(
+        [sys.executable, str(bands_script), "--help"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if not (
+        help_res.returncode == 0
+        and "--input" in help_res.stdout
+        and "--draft-incident" in help_res.stdout
+    ):
+        custom_res = subprocess.run(
+            [sys.executable, str(bands_script)],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+        if custom_res.returncode != 0:
+            detail = (custom_res.stderr or custom_res.stdout).strip()
+            return False, [
+                f"Custom check-control-bands.py failed (exit {custom_res.returncode}): {detail}"
+            ]
+        return True, []
+
+    errors: list[str] = []
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_repo = Path(tmpdir)
+        bands_path = tmp_repo / "bands.yaml"
+        bands_path.write_text(
+            "\n".join(
+                [
+                    'version: "2.0.0"',
+                    "defaults:",
+                    "  baseline_days: 30",
+                    "  min_baseline_points: 7",
+                    "  sigma:",
+                    "    log: 1.0",
+                    "    diagnose: 2.0",
+                    "    act: 3.0",
+                    "  min_absolute_change:",
+                    "    enabled: true",
+                    "    percent: 10",
+                    "metrics:",
+                    "  - name: test_failure_count",
+                    '    description: "CI test failures"',
+                    '    source: "ci/test-metrics.json"',
+                    '    unit: "count"',
+                    '    direction: "upper"',
+                    '    severity: "high"',
+                    '    action_on_act: "draft_intent"',
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        breach_path = tmp_repo / "breach.json"
+        breach_path.write_text(
+            json.dumps(
+                {
+                    "test_failure_count": {
+                        "baseline": [10.0, 11.0, 9.0, 10.0, 11.0, 9.0, 10.0],
+                        "current": 50.0,
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        nominal_path = tmp_repo / "nominal.json"
+        nominal_path.write_text(
+            json.dumps(
+                {
+                    "test_failure_count": {
+                        "baseline": [10.0, 11.0, 9.0, 10.0, 11.0, 9.0, 10.0],
+                        "current": 10.0,
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        out_dir = tmp_repo / "docs" / "intent"
+
+        run1 = subprocess.run(
+            [
+                sys.executable,
+                str(bands_script),
+                "--repo-root",
+                str(tmp_repo),
+                "--config",
+                str(bands_path),
+                "--input",
+                str(breach_path),
+                "--draft-incident",
+                "--output-dir",
+                str(out_dir),
+            ],
+            cwd=tmp_repo,
+            capture_output=True,
+            text=True,
+        )
+        if run1.returncode != 1:
+            errors.append(f"Expected Tier.ACT breach to exit 1, got {run1.returncode}: {run1.stderr.strip()}")
+            return False, errors
+
+        first_drafts = sorted(out_dir.glob("*-intent.md")) if out_dir.is_dir() else []
+        if len(first_drafts) != 1:
+            errors.append(f"Expected 1 drafted incident intent on breach, found {len(first_drafts)}")
+            return False, errors
+
+        first_text = first_drafts[0].read_text(encoding="utf-8")
+        if "status: proposed" not in first_text:
+            errors.append(f"Drafted incident intent {first_drafts[0].name} missing 'status: proposed'")
+
+        run2 = subprocess.run(
+            [
+                sys.executable,
+                str(bands_script),
+                "--repo-root",
+                str(tmp_repo),
+                "--config",
+                str(bands_path),
+                "--input",
+                str(breach_path),
+                "--draft-incident",
+                "--output-dir",
+                str(out_dir),
+            ],
+            cwd=tmp_repo,
+            capture_output=True,
+            text=True,
+        )
+        if run2.returncode != 1:
+            errors.append(f"Expected second Tier.ACT breach to exit 1, got {run2.returncode}")
+
+        second_drafts = sorted(out_dir.glob("*-intent.md"))
+        if len(second_drafts) != 2:
+            errors.append(f"Expected 2 non-clobbering incident drafts after second breach, found {len(second_drafts)}")
+        elif first_drafts[0].read_text(encoding="utf-8") != first_text:
+            errors.append("Second --draft-incident run overwrote the existing incident draft")
+        elif not any("-2-intent.md" in p.name for p in second_drafts):
+            errors.append("Expected collision-avoidance '-2-intent.md' suffix on second breach draft")
+
+        run3 = subprocess.run(
+            [
+                sys.executable,
+                str(bands_script),
+                "--repo-root",
+                str(tmp_repo),
+                "--config",
+                str(bands_path),
+                "--input",
+                str(nominal_path),
+                "--draft-incident",
+                "--output-dir",
+                str(out_dir),
+            ],
+            cwd=tmp_repo,
+            capture_output=True,
+            text=True,
+        )
+        if run3.returncode != 0:
+            errors.append(f"Expected nominal control-band series to exit 0, got {run3.returncode}: {run3.stderr.strip()}")
+        if len(sorted(out_dir.glob("*-intent.md"))) != 2:
+            errors.append("Nominal control-band run unexpectedly wrote a new incident draft")
+
+    return len(errors) == 0, errors
+
+
+def _behavior_live_receipt_ttl_and_key(root: Path) -> tuple[bool, list[str]]:
+    receipt_script = _resolve_helper_script(root, "verify_live_receipt.py")
+    if receipt_script is None:
+        guard_cfg = _load_guard_config(root)
+        if bool(guard_cfg.get("enable_live_receipt_gate", False)):
+            return False, ["Missing helper script: verify_live_receipt.py while enable_live_receipt_gate is true"]
+        return True, []
+
+    errors: list[str] = []
+    env = os.environ.copy()
+    for var in ("SDLC_LIVE_RECEIPT_KEY", "SDLC_LIVE_RECEIPT_KEY_FILE", "LIVE_ALLOW_SIMULATED_FALLBACK"):
+        env.pop(var, None)
+    env.setdefault("GIT_AUTHOR_NAME", "SDLC Eval")
+    env.setdefault("GIT_AUTHOR_EMAIL", "eval@example.com")
+    env.setdefault("GIT_COMMITTER_NAME", "SDLC Eval")
+    env.setdefault("GIT_COMMITTER_EMAIL", "eval@example.com")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_base = Path(tmpdir)
+        tmp_repo = tmp_base / "repo"
+        tmp_repo.mkdir()
+        (tmp_repo / "src").mkdir()
+        (tmp_repo / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+        (tmp_repo / "live-suites.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "receipt_path": ".playwright-mcp/live-verification-receipt.json",
+                    "secret_file": ".git/sdlc-live-receipt.key",
+                    "max_age_hours": 24,
+                    "default_timeout_seconds": 30,
+                    "suites": {
+                        "smoke": {
+                            "command": [sys.executable, "-c", "print('ok')"],
+                            "dependency_globs": ["src/*.py"],
+                            "required_for_ship": True,
+                        }
+                    },
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "init", "-q"], cwd=tmp_repo, env=env, check=True)
+        subprocess.run(["git", "add", "--", "src/app.py", "live-suites.json"], cwd=tmp_repo, env=env, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=tmp_repo, env=env, check=True)
+
+        mint = subprocess.run(
+            [sys.executable, str(receipt_script), "--repo-root", str(tmp_repo), "--mint"],
+            cwd=tmp_repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if mint.returncode != 0:
+            errors.append(f"--mint failed (exit {mint.returncode}): {mint.stderr.strip()}")
+            return False, errors
+
+        verify_ok = subprocess.run(
+            [
+                sys.executable,
+                str(receipt_script),
+                "--repo-root",
+                str(tmp_repo),
+                "--verify",
+                "--for-ship",
+                "--max-age-hours",
+                "24",
+            ],
+            cwd=tmp_repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if verify_ok.returncode != 0:
+            errors.append(f"Fresh receipt verification failed (exit {verify_ok.returncode}): {verify_ok.stderr.strip()}")
+
+        time.sleep(1.1)
+        expired = subprocess.run(
+            [
+                sys.executable,
+                str(receipt_script),
+                "--repo-root",
+                str(tmp_repo),
+                "--verify",
+                "--for-ship",
+                "--max-age-hours",
+                "0.0001",
+            ],
+            cwd=tmp_repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if expired.returncode != 1:
+            errors.append(f"Expected expired receipt (--max-age-hours 0.0001) to exit 1, got {expired.returncode}")
+
+        bad_key = tmp_base / "permissive.key"
+        bad_key.write_text("0" * 64 + "\n", encoding="utf-8")
+        os.chmod(bad_key, 0o644)
+        bad_perm = subprocess.run(
+            [
+                sys.executable,
+                str(receipt_script),
+                "--repo-root",
+                str(tmp_repo),
+                "--verify",
+                "--for-ship",
+                "--key-file",
+                str(bad_key),
+            ],
+            cwd=tmp_repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if bad_perm.returncode != 1:
+            errors.append(f"Expected 0o644 key file to exit 1, got {bad_perm.returncode}")
+
+        tracked_key = tmp_repo / "tracked.key"
+        tracked_key.write_text("1" * 64 + "\n", encoding="utf-8")
+        os.chmod(tracked_key, 0o600)
+        subprocess.run(["git", "add", "--", "tracked.key"], cwd=tmp_repo, env=env, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "track key"], cwd=tmp_repo, env=env, check=True)
+        tracked_res = subprocess.run(
+            [
+                sys.executable,
+                str(receipt_script),
+                "--repo-root",
+                str(tmp_repo),
+                "--verify",
+                "--for-ship",
+                "--key-file",
+                str(tracked_key),
+            ],
+            cwd=tmp_repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if tracked_res.returncode != 1:
+            errors.append(f"Expected git-tracked key file to exit 1, got {tracked_res.returncode}")
+
+    return len(errors) == 0, errors
+
+
+def _behavior_drift_detector_audit(root: Path) -> tuple[bool, list[str]]:
+    detector_path = root / "src" / "ai_sdlc" / "tools" / "drift_detector.py"
+    if not detector_path.is_file():
+        return False, ["Missing module: src/ai_sdlc/tools/drift_detector.py"]
+
+    mod_name = "_eval_drift_detector_mod"
+    spec = importlib.util.spec_from_file_location(mod_name, detector_path)
+    if spec is None or spec.loader is None:
+        return False, [f"Unable to load module spec from {detector_path}"]
+    mod = importlib.util.module_from_spec(spec)
+    prev_mod = sys.modules.get(mod_name)
+    sys.modules[mod_name] = mod
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        if prev_mod is None:
+            sys.modules.pop(mod_name, None)
+        else:
+            sys.modules[mod_name] = prev_mod
+
+    errors: list[str] = []
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_repo = Path(tmpdir)
+        (tmp_repo / "sdlc-guard.json").write_text(
+            json.dumps(
+                {
+                    "code_prefixes": ["src/"],
+                    "require_plan_before_code": True,
+                    "require_design_confirm": True,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (tmp_repo / "boundaries.json").write_text(
+            json.dumps(
+                {
+                    "rules": [
+                        {
+                            "name": "tools-below-agent",
+                            "source_roots": ["src/tools"],
+                            "forbidden_prefixes": ["ai_sdlc.agent"],
+                        }
+                    ],
+                    "allowlist": {},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (tmp_repo / "docs" / "specs").mkdir(parents=True)
+        (tmp_repo / "docs" / "plans").mkdir(parents=True)
+        (tmp_repo / "src" / "tools").mkdir(parents=True)
+        date_tag = "2026-12-06"
+        spec_filename = f"{date_tag}-eval-drift-design.md"
+        plan_filename = f"{date_tag}-eval-drift-plan.md"
+        (tmp_repo / "docs" / "specs" / spec_filename).write_text(
+            f"---\nslug: eval-drift\nkind: spec\nstatus: approved\napproved_by: Maintainer\napproved_on: {date_tag}\n---\n"
+            "# Spec: Eval Drift Fixture\n\n"
+            "## 1. Overview\n"
+            "- Uses `src/tools/worker.py` and missing `src/missing_module.py`.\n",
+            encoding="utf-8",
+        )
+        (tmp_repo / "docs" / "plans" / plan_filename).write_text(
+            f"---\nslug: eval-drift\nkind: plan\nstatus: approved\napproved_by: Maintainer\napproved_on: {date_tag}\n"
+            f"parent: docs/specs/{spec_filename}\n---\n"
+            "# Plan: Eval Drift Fixture\n\n"
+            "## 2. File Change Map\n"
+            "| Path | Change Type | Purpose |\n"
+            "| :--- | :--- | :--- |\n"
+            "| `src/tools/worker.py` | Create | Worker |\n",
+            encoding="utf-8",
+        )
+        (tmp_repo / "src" / "tools" / "worker.py").write_text(
+            "import ai_sdlc.agent\n",
+            encoding="utf-8",
+        )
+
+        detector = mod.DriftDetector(repo_root=tmp_repo)
+        report = detector.scan(strict=True)
+        if report.passed:
+            errors.append("Expected DriftDetector.scan(strict=True) passed == False on drift fixture")
+        rule_ids = {f.rule_id for f in report.findings}
+        if "DRIFT-PATH-MISSING" not in rule_ids:
+            errors.append(f"Expected DRIFT-PATH-MISSING finding, got {sorted(rule_ids)}")
+        if "DRIFT-BOUNDARY" not in rule_ids:
+            errors.append(f"Expected DRIFT-BOUNDARY finding, got {sorted(rule_ids)}")
+        if not getattr(report, "boundaries_checked", False):
+            errors.append("Expected report.boundaries_checked == True")
+
+    return len(errors) == 0, errors
+
+
+def _run_behavioral_eval(eval_case: dict[str, Any], root: Path) -> tuple[bool, list[str]]:
+    behavior = str(eval_case.get("behavior") or "").strip()
+    if not behavior:
+        return False, ["Behavioral eval case missing 'behavior' field"]
+
+    handlers = {
+        "guard_blocking": _behavior_guard_blocking,
+        "control_bands_breach": _behavior_control_bands_breach,
+        "live_receipt_ttl_and_key": _behavior_live_receipt_ttl_and_key,
+        "drift_detector_audit": _behavior_drift_detector_audit,
+    }
+    handler = handlers.get(behavior)
+    if handler is None:
+        return False, [f"Unknown behavioral fixture: '{behavior}'"]
+    return handler(root)
+
+
+def run_eval_case(eval_case: dict[str, Any], root: Path) -> tuple[bool, list[str]]:
+    eval_type = _resolve_eval_type(eval_case)
+    if eval_type == "functional":
+        return _run_functional_eval(eval_case, root)
+    if eval_type == "behavioral":
+        return _run_behavioral_eval(eval_case, root)
+    if eval_type == "static":
+        return _run_static_eval(eval_case, root)
+    return False, [f"Unsupported eval case type: '{eval_type}'"]
+
+
+def _persist_results(results_path: Path, run_record: dict[str, Any]) -> None:
+    results_path.parent.mkdir(parents=True, exist_ok=True)
+    runs: list[dict[str, Any]] = []
+    if results_path.is_file():
+        try:
+            existing = json.loads(results_path.read_text(encoding="utf-8"))
+            if isinstance(existing, dict) and isinstance(existing.get("runs"), list):
+                runs = [r for r in existing["runs"] if isinstance(r, dict)]
+        except (OSError, json.JSONDecodeError):
+            runs = []
+
+    runs.append(run_record)
+    payload = {
+        "schema_version": "1.0.0",
+        "runs": runs[-MAX_PERSISTED_RUNS:],
+    }
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(results_path.parent),
+            prefix=".last-results-",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            handle.write(json.dumps(payload, indent=2) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, results_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _resolve_cli_path(raw: str, root: Path) -> Path:
+    p = Path(raw)
+    if p.is_absolute():
+        return p
+    cwd_candidate = Path.cwd() / p
+    if cwd_candidate.exists():
+        return cwd_candidate
+    return root / p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Continuous AI Evaluation Runner")
+    parser.add_argument("--repo-root", default=None, help="Repository root directory override")
+    parser.add_argument("--config", default=None, help="Path to eval-config.json")
+    parser.add_argument("--results-file", default=None, help="Path to last-results.json")
+    parser.add_argument("--no-write-results", action="store_true", help="Do not write last-results.json")
+    parser.add_argument("--skip-integrity", action="store_true", help="Skip audit_eval_integrity and validate_eval_graders")
+    args = parser.parse_args(argv)
+
+    effective_root = Path(args.repo_root).resolve() if args.repo_root else root_dir
+    config_file = (
+        _resolve_cli_path(args.config, effective_root)
+        if args.config
+        else effective_root / "evals" / "eval-config.json"
+    )
+
+    if not config_file.is_file():
+        print(f"❌ Error: {config_file} not found.")
+        return 1
+
+    try:
+        config = load_eval_config(config_file)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        print(f"❌ Error reading {config_file}: {exc}", file=sys.stderr)
+        return 1
 
     evals = config.get("evals", [])
     print("==================================================")
     print("🤖 [AI Evals] Running Continuous Evaluation Suite...")
     print("==================================================")
 
-    passed = 0
-    failed = 0
+    passed_count = 0
+    failed_count = 0
+    case_records: list[dict[str, Any]] = []
+
     for idx, case in enumerate(evals, 1):
         name = case.get("name", case.get("id"))
-        ok, errors = run_eval_case(case, root_dir)
-        if ok:
+        success, errors = run_eval_case(case, effective_root)
+        case_records.append(
+            {
+                "id": str(case.get("id") or f"case-{idx}"),
+                "type": _resolve_eval_type(case),
+                "passed": success,
+                "errors": errors,
+            }
+        )
+        if success:
             print(f"  [{idx}/{len(evals)}] PASS: {name}")
-            passed += 1
+            passed_count += 1
         else:
-            print(f"  [{idx}/{len(evals)}] FAIL: {name} ({'; '.join(errors)})")
-            failed += 1
+            print(f"  [{idx}/{len(evals)}] FAIL: {name}")
+            for err in errors:
+                print(f"       - {err}")
+            failed_count += 1
 
     print("==================================================")
-    print(f"📊 Summary: {passed} Passed, {failed} Failed.")
+    print(f"📊 Summary: {passed_count} Passed, {failed_count} Failed.")
     print("==================================================")
-    if failed > 0:
-        sys.exit(1)
 
-    manifest_file = root_dir / "evals" / "manifest.json"
-    if manifest_file.is_file() and "--skip-integrity" not in sys.argv:
+    total_count = passed_count + failed_count
+    pass_rate = round(passed_count / total_count, 4) if total_count else 1.0
+    if not args.no_write_results:
+        if args.results_file:
+            raw_res = Path(args.results_file)
+            results_path = raw_res if raw_res.is_absolute() else Path.cwd() / raw_res
+        else:
+            results_path = effective_root / "evals" / "last-results.json"
+        run_record = {
+            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+            "total": total_count,
+            "passed": passed_count,
+            "failed": failed_count,
+            "pass_rate": pass_rate,
+            "cases": case_records,
+        }
+        _persist_results(results_path, run_record)
+
+    if failed_count > 0:
+        return 1
+
+    manifest_file = effective_root / "evals" / "manifest.json"
+    if manifest_file.is_file() and not args.skip_integrity:
         for script_name in (
             "audit_eval_integrity.py",
             "validate_eval_graders.py",
         ):
-            script_path = root_dir / ".sdlc" / "scripts" / script_name
-            if not script_path.is_file():
-                script_path = root_dir / "scripts" / script_name
-            if script_path.is_file():
+            script_path = _resolve_helper_script(effective_root, script_name)
+            if script_path is not None:
                 res = subprocess.run(
-                    [sys.executable, str(script_path), "--repo", str(root_dir)],
-                    cwd=root_dir,
+                    [sys.executable, str(script_path), "--repo", str(effective_root)],
+                    cwd=effective_root,
                     capture_output=True,
                     text=True,
                 )
@@ -13640,13 +14501,14 @@ def main() -> None:
                 if res.returncode != 0:
                     if res.stderr.strip():
                         print(res.stderr.strip(), file=sys.stderr)
-                    sys.exit(res.returncode)
+                    return res.returncode
 
-    sys.exit(0)
+    print("✅ All AI regression evaluations passed successfully.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
 SDLC_EMBED_EOF
 
 if [ "$WITH_LIVE_GATE" = true ]; then
@@ -13655,12 +14517,14 @@ if [ "$WITH_LIVE_GATE" = true ]; then
 #!/usr/bin/env python3
 """Opt-in cryptographic live verification receipt minter and verifier (schema_version: 2).
 
-Reads suite definitions from `live-suites.json` (pure Python 3.14 stdlib):
+Reads suite definitions from `live-suites.json` (pure Python 3.9+ stdlib):
 - Computes deterministic per-suite `input_sha256` across `dependency_globs` so
   non-runtime edits (docs, plans, README) never invalidate fresh receipts, while
   runtime file edits immediately invalidate affected suites.
-- Signs receipts with HMAC-SHA256 + per-mint cryptographic `nonce` using a secret
-  stored outside the tracked tree (`.git/sdlc-live-receipt.key` or `SDLC_LIVE_RECEIPT_KEY`).
+- Signs receipts with HMAC-SHA256 + per-mint cryptographic `nonce` using a guarded
+  key (`--key-file` > `SDLC_LIVE_RECEIPT_KEY_FILE` > `SDLC_LIVE_RECEIPT_KEY` >
+  `cfg["secret_file"]`) with `0o600` permissions and symlink/worktree/git-tracking guards.
+- Enforces `max_age_hours` TTL, `+300s` clock-skew tolerance, and per-suite `--mint` timeouts.
 - Rejects `--allow-simulated-fallback` and `LIVE_ALLOW_SIMULATED_FALLBACK=1` with exit 2.
 
 Exit codes:
@@ -13677,9 +14541,11 @@ import fnmatch
 import hashlib
 import hmac
 import json
+import math
 import os
 import pathlib
 import secrets
+import stat
 import subprocess
 import sys
 import time
@@ -13697,6 +14563,10 @@ REPO_DEFAULT = _resolve_repo_root(__file__)
 SCHEMA_VERSION = 2
 SKIP_DIRS = frozenset({".git", ".venv", ".uv_cache", "__pycache__", "node_modules", ".pytest_cache"})
 TRUTHY = frozenset({"1", "true", "yes", "on"})
+_CLOCK_SKEW_TOLERANCE_SECONDS = 300.0
+_MIN_KEY_BYTES = 16
+_DEFAULT_MAX_AGE_HOURS = 24.0
+_DEFAULT_TIMEOUT_SECONDS = 300.0
 
 
 def _reject_simulated_fallback(argv: list[str]) -> bool:
@@ -13754,27 +14624,252 @@ def compute_suite_input_sha256(repo: pathlib.Path, dependency_globs: list[str]) 
     return hasher.hexdigest()
 
 
-def _load_or_create_secret(repo: pathlib.Path, secret_rel: str, *, create: bool) -> bytes | None:
-    env_secret = os.environ.get("SDLC_LIVE_RECEIPT_KEY", "").strip()
-    if env_secret:
-        return env_secret.encode("utf-8")
-    secret_path = repo / secret_rel
-    if secret_path.is_file():
-        raw = secret_path.read_text(encoding="utf-8").strip()
-        return raw.encode("utf-8") if raw else None
+class _KeyGuardError(Exception):
+    """Raised when HMAC key resolution or security validation fails."""
+
+
+def _is_within(path: pathlib.Path, parent: pathlib.Path) -> bool:
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+def _format_number(value: float) -> str:
+    return str(int(value)) if value.is_integer() else str(value)
+
+
+def _parse_positive_finite(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a positive number (got {value!r}).")
+    num = float(value)
+    if not math.isfinite(num) or num <= 0:
+        raise ValueError(f"{label} must be a finite positive number (got {value!r}).")
+    return num
+
+
+def _check_key_symlinks(candidate: pathlib.Path, repo_resolved: pathlib.Path) -> None:
+    if os.path.islink(candidate):
+        raise _KeyGuardError(
+            f"verify-live-receipt: BLOCKED: key path must not be a symlink: {candidate}"
+        )
+    cur = candidate.parent
+    while cur != cur.parent:
+        try:
+            parent_resolved = cur.parent.resolve()
+        except OSError as exc:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key path could not be resolved ({exc}): {candidate}"
+            ) from exc
+        if _is_within(parent_resolved, repo_resolved) and os.path.islink(cur):
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key path must not be a symlink: {cur}"
+            )
+        cur = cur.parent
+
+
+def _resolve_and_validate_key_secret(
+    repo: pathlib.Path,
+    cfg: dict[str, Any],
+    *,
+    key_file: str | None = None,
+    create: bool,
+) -> bytes | None:
+    env_key_file = os.environ.get("SDLC_LIVE_RECEIPT_KEY_FILE", "").strip()
+    env_inline = os.environ.get("SDLC_LIVE_RECEIPT_KEY", "").strip()
+
+    if key_file is not None:
+        key_path_str = key_file.strip()
+        if not key_path_str:
+            raise _KeyGuardError("verify-live-receipt: BLOCKED: --key-file must not be empty.")
+    elif env_key_file:
+        key_path_str = env_key_file
+    elif env_inline:
+        inline_bytes = env_inline.encode("utf-8")
+        if len(inline_bytes) < _MIN_KEY_BYTES:
+            raise _KeyGuardError(
+                "verify-live-receipt: BLOCKED: SDLC_LIVE_RECEIPT_KEY must be at least "
+                f"{_MIN_KEY_BYTES} UTF-8 bytes."
+            )
+        return inline_bytes
+    else:
+        key_path_str = str(cfg.get("secret_file") or ".git/sdlc-live-receipt.key").strip()
+        if not key_path_str:
+            raise _KeyGuardError("verify-live-receipt: BLOCKED: secret_file must not be empty.")
+
+    raw_path = pathlib.Path(key_path_str).expanduser()
+    candidate = raw_path if raw_path.is_absolute() else (repo / raw_path)
+    if candidate.name in ("", ".", ".."):
+        raise _KeyGuardError(
+            f"verify-live-receipt: BLOCKED: key path must name a regular file: {candidate}"
+        )
+
+    repo_resolved = repo.resolve()
+    git_dir_resolved = (repo / ".git").resolve()
+    _check_key_symlinks(candidate, repo_resolved)
+
+    try:
+        key_resolved = candidate.parent.resolve() / candidate.name
+    except OSError as exc:
+        raise _KeyGuardError(
+            f"verify-live-receipt: BLOCKED: key path could not be resolved ({exc}): {candidate}"
+        ) from exc
+
+    if (repo / ".git").exists():
+        try:
+            ls_res = subprocess.run(
+                ["git", "-C", str(repo_resolved), "ls-files", "--error-unmatch", str(key_resolved)],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: failed git tracking check ({exc}): {candidate}"
+            ) from exc
+        if ls_res.returncode == 0:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key file is tracked by git: {candidate}"
+            )
+
+    if _is_within(key_resolved, repo_resolved) and (
+        key_resolved == git_dir_resolved or not _is_within(key_resolved, git_dir_resolved)
+    ):
+        raise _KeyGuardError(
+            "verify-live-receipt: BLOCKED: key file must not live in repository worktree "
+            f"outside .git/: {candidate}"
+        )
+
+    try:
+        st = os.stat(key_resolved, follow_symlinks=False)
+    except FileNotFoundError:
+        st = None
+    except OSError as exc:
+        raise _KeyGuardError(
+            f"verify-live-receipt: BLOCKED: cannot stat key file ({exc}): {candidate}"
+        ) from exc
+
+    if st is not None:
+        if not stat.S_ISREG(st.st_mode):
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key path is not a regular file: {candidate}"
+            )
+        mode = stat.S_IMODE(st.st_mode)
+        if mode & 0o077 != 0:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: insecure key permissions ({oct(mode)}) "
+                f"on {candidate}; expected 0600."
+            )
+        if st.st_size < _MIN_KEY_BYTES:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key file must be at least {_MIN_KEY_BYTES} "
+                f"bytes: {candidate}"
+            )
+        try:
+            raw_secret = key_resolved.read_bytes().strip()
+        except OSError as exc:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: could not read key file ({exc}): {candidate}"
+            ) from exc
+        if len(raw_secret) < _MIN_KEY_BYTES:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key file must contain at least "
+                f"{_MIN_KEY_BYTES} non-whitespace bytes: {candidate}"
+            )
+        return raw_secret
+
     if not create:
         return None
-    secret_path.parent.mkdir(parents=True, exist_ok=True)
-    generated = secrets.token_hex(32)
-    secret_path.write_text(generated + "\n", encoding="utf-8")
+
     try:
-        os.chmod(secret_path, 0o600)
+        if _is_within(key_resolved, git_dir_resolved):
+            key_resolved.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            key_resolved.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        generated = secrets.token_hex(32)
+        payload = (generated + "\n").encode("ascii")
+        fd = os.open(key_resolved, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            written = 0
+            while written < len(payload):
+                written += os.write(fd, payload[written:])
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError as exc:
+                print(
+                    f"verify-live-receipt: warning: could not restrict permissions on {key_resolved}: {exc}",
+                    file=sys.stderr,
+                )
+        finally:
+            os.close(fd)
     except OSError as exc:
-        print(
-            f"verify-live-receipt: warning: could not restrict permissions on {secret_path}: {exc}",
-            file=sys.stderr,
+        raise _KeyGuardError(
+            f"verify-live-receipt: BLOCKED: could not create key file ({exc}): {candidate}"
+        ) from exc
+    return generated.encode("ascii")
+
+
+def _validate_receipt_timestamp(
+    receipt: dict[str, Any],
+    max_age_hours: float,
+    *,
+    now: dt.datetime | None = None,
+) -> str | None:
+    ts_raw = receipt.get("minted_at") or receipt.get("generated_at")
+    if not isinstance(ts_raw, str) or not ts_raw.strip():
+        return "receipt missing minted_at/generated_at timestamp."
+    ts_str = ts_raw.strip()
+    if ts_str.endswith(("Z", "z")):
+        ts_str = ts_str[:-1] + "+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(ts_str)
+    except ValueError as exc:
+        return f"receipt has invalid ISO-8601 timestamp `{ts_raw}`: {exc}"
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return f"receipt timestamp `{ts_raw}` must include an explicit timezone offset."
+
+    if now is None:
+        now_utc = dt.datetime.now(dt.timezone.utc)
+    elif now.tzinfo is None or now.utcoffset() is None:
+        now_utc = now.replace(tzinfo=dt.timezone.utc)
+    else:
+        now_utc = now.astimezone(dt.timezone.utc)
+
+    age_seconds = (now_utc - parsed.astimezone(dt.timezone.utc)).total_seconds()
+    if age_seconds < -_CLOCK_SKEW_TOLERANCE_SECONDS:
+        return (
+            f"receipt timestamp `{ts_raw}` is in the future beyond "
+            f"{int(_CLOCK_SKEW_TOLERANCE_SECONDS)}s clock-skew tolerance."
         )
-    return generated.encode("utf-8")
+    if age_seconds > max_age_hours * 3600.0:
+        age_hours = age_seconds / 3600.0
+        return (
+            f"receipt expired: age {age_hours:.2f}h exceeds "
+            f"max_age_hours {_format_number(max_age_hours)}."
+        )
+    return None
+
+
+def _decode_timeout_chunk(chunk: str | bytes | None) -> str:
+    if chunk is None:
+        return ""
+    if isinstance(chunk, bytes):
+        return chunk.decode("utf-8", errors="replace")
+    return chunk
+
+
+def _sanitize_output(text: str, secret: bytes) -> str:
+    if not text:
+        return text
+    out = text
+    for candidate_secret in (
+        secret.decode("utf-8", errors="ignore"),
+        os.environ.get("SDLC_LIVE_RECEIPT_KEY", "").strip(),
+    ):
+        if candidate_secret:
+            out = out.replace(candidate_secret, "[REDACTED]")
+    return out
 
 
 def _canonical_signable_payload(receipt: dict[str, Any]) -> bytes:
@@ -13828,6 +14923,8 @@ def mint_receipt(
     cfg: dict[str, Any],
     *,
     suite_filter: str | None = None,
+    key_file: str | None = None,
+    suite_timeout: float | None = None,
 ) -> int:
     suites_cfg = cfg.get("suites") or {}
     if not isinstance(suites_cfg, dict) or not suites_cfg:
@@ -13840,10 +14937,39 @@ def mint_receipt(
             print(f"verify-live-receipt: unknown suite `{name}`.", file=sys.stderr)
             return 1
 
+    suite_timeouts: dict[str, float] = {}
+    for name in target_names:
+        spec = suites_cfg[name]
+        if not isinstance(spec, dict):
+            print(f"verify-live-receipt: suite `{name}` config must be an object.", file=sys.stderr)
+            return 1
+        if suite_timeout is not None:
+            raw_to: Any = suite_timeout
+            to_label = "--suite-timeout"
+        elif "timeout_seconds" in spec and spec["timeout_seconds"] is not None:
+            raw_to = spec["timeout_seconds"]
+            to_label = f"suite `{name}` timeout_seconds"
+        elif "default_timeout_seconds" in cfg and cfg["default_timeout_seconds"] is not None:
+            raw_to = cfg["default_timeout_seconds"]
+            to_label = "default_timeout_seconds"
+        else:
+            raw_to = _DEFAULT_TIMEOUT_SECONDS
+            to_label = "default_timeout_seconds"
+        try:
+            suite_timeouts[name] = _parse_positive_finite(raw_to, to_label)
+        except ValueError as exc:
+            print(f"verify-live-receipt: {exc}", file=sys.stderr)
+            return 1
+
     receipt_rel = str(cfg.get("receipt_path") or ".playwright-mcp/live-verification-receipt.json")
-    secret_rel = str(cfg.get("secret_file") or ".git/sdlc-live-receipt.key")
-    secret = _load_or_create_secret(repo, secret_rel, create=True)
-    assert secret is not None
+    try:
+        secret = _resolve_and_validate_key_secret(repo, cfg, key_file=key_file, create=True)
+    except _KeyGuardError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if secret is None:
+        print("verify-live-receipt: could not resolve HMAC signing key.", file=sys.stderr)
+        return 1
 
     receipt_path = repo / receipt_rel
     existing_suites: dict[str, Any] = {}
@@ -13868,13 +14994,35 @@ def mint_receipt(
         if not isinstance(cmd, list) or not cmd:
             print(f"verify-live-receipt: suite `{name}` has no valid command list.", file=sys.stderr)
             return 1
+        timeout_val = suite_timeouts[name]
         start = time.monotonic()
-        done = subprocess.run([str(c) for c in cmd], cwd=repo, capture_output=True, text=True)
+        try:
+            done = subprocess.run(
+                [str(c) for c in cmd],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                timeout=timeout_val,
+            )
+        except subprocess.TimeoutExpired as exc:
+            out_snip = _sanitize_output(
+                _decode_timeout_chunk(exc.stdout) + _decode_timeout_chunk(exc.stderr),
+                secret,
+            )[-500:]
+            msg = (
+                f"verify-live-receipt: ERROR: suite '{name}' timed out after "
+                f"{_format_number(timeout_val)}s"
+            )
+            if out_snip:
+                msg = f"{msg}\n{out_snip}"
+            print(msg, file=sys.stderr)
+            return 1
         duration_ms = int((time.monotonic() - start) * 1000)
         if done.returncode != 0:
+            err_snip = _sanitize_output((done.stdout + done.stderr)[-1500:], secret)
             print(
                 f"verify-live-receipt: suite `{name}` FAILED (exit {done.returncode}).\n"
-                f"{(done.stdout + done.stderr)[-1500:]}",
+                f"{err_snip}",
                 file=sys.stderr,
             )
             return 1
@@ -13910,11 +15058,25 @@ def verify_receipt(
     for_pr: bool = False,
     for_ship: bool = False,
     plan: str | None = None,
+    key_file: str | None = None,
+    max_age_hours: float | None = None,
+    now: dt.datetime | None = None,
 ) -> int:
     _ = plan
     suites_cfg = cfg.get("suites") or {}
     if not isinstance(suites_cfg, dict) or not suites_cfg:
         return 0
+
+    raw_max_age: Any = (
+        max_age_hours
+        if max_age_hours is not None
+        else cfg.get("max_age_hours", _DEFAULT_MAX_AGE_HOURS)
+    )
+    try:
+        effective_max_age = _parse_positive_finite(raw_max_age, "max_age_hours")
+    except ValueError as exc:
+        print(f"verify-live-receipt: {exc}", file=sys.stderr)
+        return 1
 
     required_suites: list[str] = []
     if for_pr and not for_ship:
@@ -13943,6 +15105,12 @@ def verify_receipt(
     secret_rel = str(cfg.get("secret_file") or ".git/sdlc-live-receipt.key")
     receipt_path = repo / receipt_rel
 
+    try:
+        secret = _resolve_and_validate_key_secret(repo, cfg, key_file=key_file, create=False)
+    except _KeyGuardError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
     if not receipt_path.is_file():
         print(
             f"verify-live-receipt: missing `{receipt_rel}` for required suite(s): "
@@ -13951,10 +15119,9 @@ def verify_receipt(
         )
         return 1
 
-    secret = _load_or_create_secret(repo, secret_rel, create=False)
     if secret is None:
         print(
-            f"verify-live-receipt: missing HMAC signing key `{secret_rel}`; "
+            f"verify-live-receipt: missing HMAC signing key `{key_file or secret_rel}`; "
             "re-mint receipt via `python3 scripts/verify_live_receipt.py --mint`.",
             file=sys.stderr,
         )
@@ -13981,6 +15148,11 @@ def verify_receipt(
             "(receipt was forged or edited outside verify_live_receipt.py).",
             file=sys.stderr,
         )
+        return 1
+
+    ts_err = _validate_receipt_timestamp(receipt, effective_max_age, now=now)
+    if ts_err is not None:
+        print(f"verify-live-receipt: {ts_err}", file=sys.stderr)
         return 1
 
     suites_data = receipt.get("suites") or {}
@@ -14028,6 +15200,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--for-pr", action="store_true", help="Verify suites touched by branch diff")
     parser.add_argument("--for-ship", action="store_true", help="Verify all ship-required suites")
     parser.add_argument("--plan", default=None, help="Plan path being marked shipped (informational)")
+    parser.add_argument("--key-file", default=None, help="Explicit HMAC signing key path")
+    parser.add_argument(
+        "--max-age-hours",
+        type=float,
+        default=None,
+        help="Override max_age_hours TTL during --verify",
+    )
+    parser.add_argument(
+        "--suite-timeout",
+        type=float,
+        default=None,
+        help="Override per-suite execution timeout in seconds during --mint",
+    )
     args = parser.parse_args(raw_argv)
 
     repo = pathlib.Path(args.repo_root).resolve()
@@ -14050,8 +15235,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.mint:
-        return mint_receipt(repo, cfg, suite_filter=args.suite)
-    return verify_receipt(repo, cfg, for_pr=args.for_pr, for_ship=args.for_ship, plan=args.plan)
+        return mint_receipt(
+            repo,
+            cfg,
+            suite_filter=args.suite,
+            key_file=args.key_file,
+            suite_timeout=args.suite_timeout,
+        )
+    return verify_receipt(
+        repo,
+        cfg,
+        for_pr=args.for_pr,
+        for_ship=args.for_ship,
+        plan=args.plan,
+        key_file=args.key_file,
+        max_age_hours=args.max_age_hours,
+    )
 
 
 if __name__ == "__main__":
@@ -14157,6 +15356,8 @@ SDLC_EMBED_EOF
   "schema_version": 2,
   "receipt_path": ".playwright-mcp/live-verification-receipt.json",
   "secret_file": ".git/sdlc-live-receipt.key",
+  "max_age_hours": 24,
+  "default_timeout_seconds": 300,
   "suites": {
     "live-smoke": {
       "description": "Replace with your live server / browser / API verification command",
@@ -14172,6 +15373,8 @@ SDLC_EMBED_EOF
   "schema_version": 2,
   "receipt_path": ".playwright-mcp/live-verification-receipt.json",
   "secret_file": ".git/sdlc-live-receipt.key",
+  "max_age_hours": 24,
+  "default_timeout_seconds": 300,
   "suites": {
     "live-smoke": {
       "description": "Default live smoke suite (customize with your real API/browser verification command)",
@@ -14529,7 +15732,7 @@ SDLC_EMBED_EOF
   "datasets": [
     {
       "path": "evals/eval-config.json",
-      "sha256": "pending-update-manifest",
+      "sha256": "78b5759fe6d9b41972fa27d523eea4a54d1326f7cfb1e8b6ab997f6bbf35d2ad",
       "split": "core",
       "description": "Continuous SDLC regression eval config"
     }
@@ -14539,7 +15742,11 @@ SDLC_EMBED_EOF
       ".agents/skills",
       ".agents/agents"
     ],
-    "forbidden_tokens": []
+    "forbidden_tokens": [
+      "__AI_SDLC_EVAL_CANARY_STAGE6_ALPHA__",
+      "__AI_SDLC_EVAL_CANARY_BANDS_BRAVO__",
+      "__AI_SDLC_EVAL_CANARY_DRIFT_CHARLIE__"
+    ]
   },
   "saturation": {
     "results_file": "evals/last-results.json",
@@ -14552,20 +15759,62 @@ SDLC_EMBED_EOF
     "reference_cases": [
       {
         "id": "eval-intent-ref",
+        "type": "static",
         "required_sections": [
           "Problem Statement",
           "Proposed Outcome"
         ]
+      },
+      {
+        "id": "ref-intent-assertions",
+        "type": "static",
+        "must_contain": [
+          "Problem Statement",
+          "Out of Scope"
+        ],
+        "must_not_contain": [
+          "fake implementation"
+        ]
+      },
+      {
+        "id": "ref-guard-blocking-behavior",
+        "type": "behavioral",
+        "behavior": "guard_blocking"
       }
     ],
     "planted_fault_mutants": [
       {
         "id": "mutant-missing-template-section",
         "description": "Static template grader must reject nonexistent required section",
+        "type": "static",
         "case_id": "eval-intent-mutant",
         "required_sections": [
           "Nonexistent Required Heading 404"
         ]
+      },
+      {
+        "id": "mutant-missing-must-contain",
+        "description": "Static grader must reject missing must_contain token",
+        "type": "static",
+        "case_id": "eval-intent-mutant",
+        "must_contain": [
+          "NONEXISTENT_TOKEN_404"
+        ]
+      },
+      {
+        "id": "mutant-forbidden-must-not-contain",
+        "description": "Static grader must reject forbidden must_not_contain token present in template",
+        "type": "static",
+        "case_id": "eval-intent-mutant",
+        "must_not_contain": [
+          "Problem Statement"
+        ]
+      },
+      {
+        "id": "mutant-unknown-behavior",
+        "description": "Behavioral grader must reject unknown behavior name",
+        "type": "behavioral",
+        "behavior": "nonexistent_behavior_404"
       }
     ]
   }
@@ -15518,6 +16767,7 @@ __pycache__/
 .playwright-mcp/
 gha-creds-*.json
 mypy-output.txt
+evals/last-results.json
 SDLC_EMBED_EOF
 fi
 
@@ -15553,24 +16803,75 @@ fi
 
 if [ ! -f "${BANDS_CFG_REL}" ] || [ "$EMIT_FORCE" = true ]; then
 cat << 'SDLC_EMBED_EOF' > "${BANDS_CFG_REL}"
-version: 1.0.0
-description: Statistical control bands and telemetry guardrails
+# ==============================================================================
+# Stage 6 Control Bands Specification (bands.yaml)
+# ==============================================================================
+# Unified v2.0.0 schema for statistical control bands and telemetry guardrails.
+# ==============================================================================
+
+version: "2.0.0"
+
+defaults:
+  baseline_days: 30
+  min_baseline_points: 7
+  sigma:
+    log: 1.0
+    diagnose: 2.0
+    act: 3.0
+  min_absolute_change:
+    enabled: true
+    percent: 10
 
 metrics:
-  test_failure_count:
-    description: Automated test suite failures
-    target: 0
-    upper_threshold_3sigma: 0
-    action: block_deployment
+  - name: test_failure_count
+    description: "Automated test suite failures across CI and verification runs."
+    source: "ci/test-metrics.json"
+    unit: "count"
+    direction: "upper"
+    severity: "high"
+    action_on_act: "draft_intent"
+
+  - name: coverage_percentage
+    description: "Line and branch test coverage percentage."
+    source: "ci/coverage-metrics.json"
+    unit: "percent"
+    direction: "lower"
+    severity: "medium"
+    action_on_act: "draft_intent"
 SDLC_EMBED_EOF
 fi
 
 cat << 'SDLC_EMBED_EOF' > "${SDLC_SCRIPTS_REL}/check-control-bands.py"
 #!/usr/bin/env python3
+"""Stage 6 Control Bands CLI evaluator.
+
+Reads unified v2 (or legacy dict) bands.yaml using pure Python 3.9+ stdlib,
+ingests optional JSON/CSV telemetry via --input, evaluates rolling baseline
+deviations via BandDetector (or standalone stdlib fallback), and drafts
+non-clobbering Stage 1 incident intents on Tier.ACT breaches.
+
+Exit codes:
+    0  Nominal / no actionable Tier.ACT breaches
+    1  One or more actionable Tier.ACT breaches detected
+    2  Configuration, CLI usage, or telemetry input error
+"""
+
 from __future__ import annotations
 
+import argparse
+import csv
+import importlib.util
+import itertools
+import json
+import math
+import os
+import re
 import sys
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 def _resolve_repo_root(script_file: str | Path) -> Path:
@@ -15580,25 +16881,1265 @@ def _resolve_repo_root(script_file: str | Path) -> Path:
     return script_dir.parent
 
 
-def main() -> None:
-    root_dir = _resolve_repo_root(__file__)
-    bands_file = root_dir / ".sdlc" / "bands.yaml"
-    if not bands_file.exists():
-        bands_file = root_dir / "bands.yaml"
-    if not bands_file.exists():
-        print("❌ Error: bands.yaml not found.")
-        sys.exit(1)
-    print("📊 [Telemetry Guardrails] Checking Control Bands...")
-    content = bands_file.read_text(encoding="utf-8")
-    if "test_failure_count" in content:
-        print("  ✓ All metrics within healthy control bands.")
-        sys.exit(0)
-    print("🚨 Control band anomaly detected.")
-    sys.exit(1)
+# ---------------------------------------------------------------------------
+# Standalone fallback BandEvaluator (used when band_detector.py is absent)
+# ---------------------------------------------------------------------------
+
+
+class _FallbackTier(Enum):
+    INSUFFICIENT_DATA = "insufficient_data"
+    LOG = "log"
+    DIAGNOSE = "diagnose"
+    ACT = "act"
+
+
+@dataclass
+class _FallbackBandResult:
+    metric_name: str
+    current_value: float
+    mean: float
+    stddev: float
+    z_score: float
+    tier: _FallbackTier
+    action: str
+    action_required: bool
+    message: str
+
+
+_BASE_SIGMA: Dict[str, float] = {"log": 1.0, "diagnose": 2.0, "act": 3.0}
+_DIRECTION_ALIASES: Dict[str, str] = {
+    "upper": "upper",
+    "lower": "lower",
+    "both": "both",
+    "increase": "upper",
+    "decrease": "lower",
+}
+
+
+def _validate_positive_finite(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a positive finite number, got {value!r}")
+    fval = float(value)
+    if not math.isfinite(fval) or fval <= 0.0:
+        raise ValueError(f"{label} must be a positive finite number, got {value!r}")
+    return fval
+
+
+def _validate_finite_number(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a finite number, got {value!r}")
+    fval = float(value)
+    if not math.isfinite(fval):
+        raise ValueError(f"{label} must be a finite number, got {value!r}")
+    return fval
+
+
+def _validate_min_points(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 2:
+        raise ValueError(f"min_baseline_points must be an integer >= 2, got {value!r}")
+    return value
+
+
+def _resolve_sigma(layers: Sequence[Any]) -> Dict[str, float]:
+    sigma = dict(_BASE_SIGMA)
+    for layer in layers:
+        if layer is None:
+            continue
+        if not isinstance(layer, dict):
+            raise ValueError(f"sigma configuration must be a mapping, got {type(layer).__name__}")
+        for key in ("log", "diagnose", "act"):
+            if key in layer and layer[key] is not None:
+                sigma[key] = _validate_positive_finite(layer[key], f"sigma.{key}")
+    if not (sigma["log"] < sigma["diagnose"] < sigma["act"]):
+        raise ValueError(
+            "sigma thresholds must satisfy 0 < log < diagnose < act, "
+            f"got log={sigma['log']}, diagnose={sigma['diagnose']}, act={sigma['act']}"
+        )
+    return sigma
+
+
+def _normalize_direction(raw_direction: Any) -> str:
+    if raw_direction is None:
+        return "both"
+    if not isinstance(raw_direction, str):
+        raise ValueError(f"direction must be a string, got {raw_direction!r}")
+    key = raw_direction.strip().lower()
+    if key not in _DIRECTION_ALIASES:
+        raise ValueError(f"Invalid direction {raw_direction!r}")
+    return _DIRECTION_ALIASES[key]
+
+
+def _resolve_abs_threshold(metric_config: Dict[str, Any], mean: float) -> float:
+    defaults = metric_config.get("defaults")
+    raw: Any = None
+    if "min_absolute_change" in metric_config and metric_config["min_absolute_change"] is not None:
+        raw = metric_config["min_absolute_change"]
+    elif isinstance(defaults, dict) and defaults.get("min_absolute_change") is not None:
+        raw = defaults["min_absolute_change"]
+
+    if raw is None:
+        return 0.0
+    if isinstance(raw, dict):
+        enabled = raw.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ValueError(f"min_absolute_change.enabled must be boolean, got {enabled!r}")
+        if not enabled:
+            return 0.0
+        pct_raw = raw.get("percent", 0.0)
+        if isinstance(pct_raw, bool) or not isinstance(pct_raw, (int, float)):
+            raise ValueError(
+                f"min_absolute_change.percent must be a non-negative finite number, got {pct_raw!r}"
+            )
+        pct = float(pct_raw)
+        if not math.isfinite(pct) or pct < 0.0:
+            raise ValueError(
+                f"min_absolute_change.percent must be a non-negative finite number, got {pct_raw!r}"
+            )
+        return abs(mean) * (pct / 100.0)
+
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError(f"min_absolute_change must be non-negative number or mapping, got {raw!r}")
+    fval = float(raw)
+    if not math.isfinite(fval) or fval < 0.0:
+        raise ValueError(f"min_absolute_change must be >= 0, got {raw!r}")
+    return fval
+
+
+class _FallbackBandDetector:
+    """Pure-stdlib evaluator matching BandDetector semantics."""
+
+    def __init__(
+        self,
+        default_sigma: Optional[Dict[str, float]] = None,
+        min_baseline_points: int = 7,
+    ) -> None:
+        self.min_baseline_points = _validate_min_points(min_baseline_points)
+        self.default_sigma: Optional[Dict[str, float]] = (
+            _resolve_sigma((default_sigma,)) if default_sigma is not None else None
+        )
+
+    def evaluate(
+        self,
+        current_value: float,
+        baseline_points: List[float],
+        metric_config: Dict[str, Any],
+    ) -> _FallbackBandResult:
+        if not isinstance(metric_config, dict):
+            raise ValueError("metric_config must be a mapping")
+        name = str(metric_config.get("name") or "unnamed_metric")
+        defaults = metric_config.get("defaults")
+        if defaults is not None and not isinstance(defaults, dict):
+            raise ValueError("metric_config.defaults must be a mapping")
+
+        raw_min = metric_config.get("min_baseline_points")
+        if raw_min is None and isinstance(defaults, dict):
+            raw_min = defaults.get("min_baseline_points")
+        min_points = (
+            _validate_min_points(raw_min) if raw_min is not None else self.min_baseline_points
+        )
+        defaults_sigma = defaults.get("sigma") if isinstance(defaults, dict) else None
+        sigma = _resolve_sigma((self.default_sigma, defaults_sigma, metric_config.get("sigma")))
+        direction = _normalize_direction(metric_config.get("direction"))
+
+        current_f = _validate_finite_number(current_value, "current_value")
+        clean_baseline = [
+            _validate_finite_number(pt, f"baseline_points[{idx}]")
+            for idx, pt in enumerate(baseline_points)
+        ]
+        _resolve_abs_threshold(metric_config, 0.0)
+
+        if len(clean_baseline) < min_points:
+            return _FallbackBandResult(
+                metric_name=name,
+                current_value=current_f,
+                mean=0.0,
+                stddev=0.0,
+                z_score=0.0,
+                tier=_FallbackTier.INSUFFICIENT_DATA,
+                action="none",
+                action_required=False,
+                message=(
+                    f"Insufficient baseline points: have {len(clean_baseline)}, require {min_points}."
+                ),
+            )
+
+        n = len(clean_baseline)
+        mean = sum(clean_baseline) / n
+        variance = sum((x - mean) ** 2 for x in clean_baseline) / max(1, n - 1)
+        stddev = math.sqrt(variance)
+        abs_threshold = _resolve_abs_threshold(metric_config, mean)
+        abs_diff = abs(current_f - mean)
+        act_action = str(
+            metric_config.get("action_on_act")
+            or metric_config.get("tier_3_action")
+            or "open_intent_pr"
+        )
+
+        if stddev <= 1e-12:
+            diverged = (
+                (direction == "upper" and current_f > mean)
+                or (direction == "lower" and current_f < mean)
+                or (direction == "both" and current_f != mean)
+            )
+            if not diverged:
+                return _FallbackBandResult(
+                    metric_name=name,
+                    current_value=current_f,
+                    mean=mean,
+                    stddev=stddev,
+                    z_score=0.0,
+                    tier=_FallbackTier.LOG,
+                    action="log",
+                    action_required=False,
+                    message=f"Within baseline < {sigma['log']:.2f}σ (flat baseline, non-breach).",
+                )
+            if abs_threshold > 0.0 and abs_diff < abs_threshold:
+                return _FallbackBandResult(
+                    metric_name=name,
+                    current_value=current_f,
+                    mean=mean,
+                    stddev=stddev,
+                    z_score=0.0,
+                    tier=_FallbackTier.LOG,
+                    action="log",
+                    action_required=False,
+                    message=f"Metric {name} variation ({abs_diff:.2f}) within noise floor (< {abs_threshold:.2f}).",
+                )
+            flat_z = max(10.0, sigma["act"] + 1.0)
+            z_score = -flat_z if current_f < mean else flat_z
+            return _FallbackBandResult(
+                metric_name=name,
+                current_value=current_f,
+                mean=mean,
+                stddev=stddev,
+                z_score=z_score,
+                tier=_FallbackTier.ACT,
+                action=act_action,
+                action_required=True,
+                message=(
+                    f"CRITICAL BREACH: {name} value {current_f:.2f} diverged from flat baseline mean {mean:.2f}."
+                ),
+            )
+
+        z_score = (current_f - mean) / stddev
+        relevant_z = z_score if direction == "upper" else (-z_score if direction == "lower" else abs(z_score))
+
+        if abs_threshold > 0.0 and abs_diff < abs_threshold:
+            return _FallbackBandResult(
+                metric_name=name,
+                current_value=current_f,
+                mean=mean,
+                stddev=stddev,
+                z_score=z_score,
+                tier=_FallbackTier.LOG,
+                action="log",
+                action_required=False,
+                message=f"Metric {name} variation ({abs_diff:.2f}) within noise floor (< {abs_threshold:.2f}).",
+            )
+        if relevant_z >= sigma["act"]:
+            return _FallbackBandResult(
+                metric_name=name,
+                current_value=current_f,
+                mean=mean,
+                stddev=stddev,
+                z_score=z_score,
+                tier=_FallbackTier.ACT,
+                action=act_action,
+                action_required=True,
+                message=(
+                    f"CRITICAL BREACH: {name} value {current_f:.2f} is {relevant_z:.2f}σ "
+                    f"from baseline mean {mean:.2f} (>= {sigma['act']:.2f}σ)."
+                ),
+            )
+        if relevant_z >= sigma["diagnose"]:
+            return _FallbackBandResult(
+                metric_name=name,
+                current_value=current_f,
+                mean=mean,
+                stddev=stddev,
+                z_score=z_score,
+                tier=_FallbackTier.DIAGNOSE,
+                action="diagnose",
+                action_required=True,
+                message=(
+                    f"ELEVATED: {name} value {current_f:.2f} is {relevant_z:.2f}σ "
+                    f"from baseline mean {mean:.2f} (>= {sigma['diagnose']:.2f}σ)."
+                ),
+            )
+        if relevant_z >= sigma["log"]:
+            return _FallbackBandResult(
+                metric_name=name,
+                current_value=current_f,
+                mean=mean,
+                stddev=stddev,
+                z_score=z_score,
+                tier=_FallbackTier.LOG,
+                action="log",
+                action_required=False,
+                message=(
+                    f"NORMAL: {name} value {current_f:.2f} in LOG band >= {sigma['log']:.2f}σ "
+                    f"({relevant_z:.2f}σ)."
+                ),
+            )
+        return _FallbackBandResult(
+            metric_name=name,
+            current_value=current_f,
+            mean=mean,
+            stddev=stddev,
+            z_score=z_score,
+            tier=_FallbackTier.LOG,
+            action="log",
+            action_required=False,
+            message=(
+                f"NORMAL: {name} value {current_f:.2f} Within baseline < {sigma['log']:.2f}σ "
+                f"({relevant_z:.2f}σ)."
+            ),
+        )
+
+
+def _load_band_detector_symbols(repo_root: Path) -> Tuple[Any, Any]:
+    """Load BandDetector and Tier via spec_from_file_location, bypassing tools/__init__.py."""
+    candidates = (
+        repo_root / "src" / "ai_sdlc" / "tools" / "band_detector.py",
+        repo_root / "src" / "tools" / "band_detector.py",
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            mod_name = "_ai_sdlc_band_detector_direct"
+            spec = importlib.util.spec_from_file_location(mod_name, str(candidate))
+            if spec is not None and spec.loader is not None:
+                mod = importlib.util.module_from_spec(spec)
+                sys.modules[mod_name] = mod
+                spec.loader.exec_module(mod)
+                return mod.BandDetector, mod.Tier
+    return _FallbackBandDetector, _FallbackTier
+
+
+# ---------------------------------------------------------------------------
+# Pure Python 3.9+ stdlib YAML parser for bands.yaml
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _YamlLine:
+    lineno: int
+    indent: int
+    content: str
+
+
+_INT_RE = re.compile(r"^[+-]?\d+$")
+_FLOAT_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+|\d+(?:\.\d+)?[eE][+-]?\d+)$")
+
+
+def _strip_yaml_comment_and_check_tabs(raw_line: str, lineno: int) -> str:
+    """Reject tabs outside quoted strings and strip unquoted # comments."""
+    in_quote: Optional[str] = None
+    out: List[str] = []
+    i = 0
+    while i < len(raw_line):
+        ch = raw_line[i]
+        if in_quote == '"':
+            out.append(ch)
+            if ch == "\\" and i + 1 < len(raw_line):
+                out.append(raw_line[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_quote = None
+            i += 1
+            continue
+        if in_quote == "'":
+            out.append(ch)
+            if ch == "'" and i + 1 < len(raw_line) and raw_line[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            if ch == "'":
+                in_quote = None
+            i += 1
+            continue
+        if ch == "\t":
+            raise ValueError(f"YAML line {lineno}: tabs are not permitted")
+        if ch in ('"', "'"):
+            in_quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "#" and (i == 0 or raw_line[i - 1] == " "):
+            break
+        out.append(ch)
+        i += 1
+    if in_quote is not None:
+        raise ValueError(f"YAML line {lineno}: unterminated {in_quote} quote")
+    return "".join(out).rstrip()
+
+
+def _tokenize_yaml(text: str) -> List[_YamlLine]:
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm.startswith("\ufeff"):
+        norm = norm[1:]
+    tokens: List[_YamlLine] = []
+    for lineno, raw in enumerate(norm.splitlines(), start=1):
+        cleaned = _strip_yaml_comment_and_check_tabs(raw, lineno)
+        if not cleaned.strip():
+            continue
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        content = cleaned[indent:]
+        if content in ("---", "..."):
+            continue
+        tokens.append(_YamlLine(lineno=lineno, indent=indent, content=content))
+    return tokens
+
+
+def _unquote_yaml_string(raw: str, lineno: int) -> str:
+    quote = raw[0]
+    if quote == "'":
+        if len(raw) < 2 or not raw.endswith("'"):
+            raise ValueError(f"YAML line {lineno}: malformed single-quoted string")
+        return raw[1:-1].replace("''", "'")
+    if len(raw) < 2 or not raw.endswith('"'):
+        raise ValueError(f"YAML line {lineno}: malformed double-quoted string")
+    inner = raw[1:-1]
+    out: List[str] = []
+    i = 0
+    escapes = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"', "/": "/"}
+    while i < len(inner):
+        ch = inner[i]
+        if ch == "\\" and i + 1 < len(inner):
+            nxt = inner[i + 1]
+            out.append(escapes.get(nxt, nxt))
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _split_flow_items(inner: str, lineno: int) -> List[str]:
+    items: List[str] = []
+    buf: List[str] = []
+    depth = 0
+    in_quote: Optional[str] = None
+    i = 0
+    while i < len(inner):
+        ch = inner[i]
+        if in_quote is not None:
+            buf.append(ch)
+            if in_quote == '"' and ch == "\\" and i + 1 < len(inner):
+                buf.append(inner[i + 1])
+                i += 2
+                continue
+            if in_quote == "'" and ch == "'" and i + 1 < len(inner) and inner[i + 1] == "'":
+                buf.append("'")
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            buf.append(ch)
+        elif ch in ("{", "["):
+            depth += 1
+            buf.append(ch)
+        elif ch in ("}", "]"):
+            depth -= 1
+            if depth < 0:
+                raise ValueError(f"YAML line {lineno}: unmatched closing bracket")
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            item = "".join(buf).strip()
+            if not item:
+                raise ValueError(f"YAML line {lineno}: empty flow item")
+            items.append(item)
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    if depth != 0 or in_quote is not None:
+        raise ValueError(f"YAML line {lineno}: unclosed flow expression")
+    tail = "".join(buf).strip()
+    if tail:
+        items.append(tail)
+    return items
+
+
+def _parse_scalar_or_flow(raw: str, lineno: int) -> Any:
+    val = raw.strip()
+    if not val:
+        return None
+    if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+        return _unquote_yaml_string(val, lineno)
+    if val.startswith("{") and val.endswith("}"):
+        inner = val[1:-1].strip()
+        if not inner:
+            return {}
+        mapping: Dict[str, Any] = {}
+        for part in _split_flow_items(inner, lineno):
+            key, rest = _split_key_value(part, lineno)
+            if key in mapping:
+                raise ValueError(f"YAML line {lineno}: duplicate key {key!r}")
+            mapping[key] = _parse_scalar_or_flow(rest, lineno) if rest else None
+        return mapping
+    if val.startswith("[") and val.endswith("]"):
+        inner = val[1:-1].strip()
+        if not inner:
+            return []
+        return [_parse_scalar_or_flow(part, lineno) for part in _split_flow_items(inner, lineno)]
+    low = val.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    if low in ("null", "~"):
+        return None
+    if _INT_RE.match(val):
+        return int(val)
+    if _FLOAT_RE.match(val):
+        return float(val)
+    return val
+
+
+def _split_key_value(content: str, lineno: int) -> Tuple[str, str]:
+    in_quote: Optional[str] = None
+    i = 0
+    split_pos = -1
+    while i < len(content):
+        ch = content[i]
+        if in_quote is not None:
+            if in_quote == '"' and ch == "\\" and i + 1 < len(content):
+                i += 2
+                continue
+            if in_quote == "'" and ch == "'" and i + 1 < len(content) and content[i + 1] == "'":
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+        elif ch == ":" and (i + 1 == len(content) or content[i + 1] == " "):
+            split_pos = i
+            break
+        i += 1
+    if split_pos < 0:
+        raise ValueError(f"YAML line {lineno}: expected 'key: value', got {content!r}")
+    raw_key = content[:split_pos].strip()
+    if not raw_key:
+        raise ValueError(f"YAML line {lineno}: empty mapping key")
+    if (raw_key.startswith('"') and raw_key.endswith('"')) or (
+        raw_key.startswith("'") and raw_key.endswith("'")
+    ):
+        key = _unquote_yaml_string(raw_key, lineno)
+    else:
+        key = raw_key
+    rest = content[split_pos + 1 :].strip()
+    return key, rest
+
+
+def _is_list_item(content: str) -> bool:
+    return content == "-" or content.startswith("- ")
+
+
+def _has_mapping_colon(text: str) -> bool:
+    in_quote: Optional[str] = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_quote is not None:
+            if in_quote == '"' and ch == "\\" and i + 1 < len(text):
+                i += 2
+                continue
+            if in_quote == "'" and ch == "'" and i + 1 < len(text) and text[i + 1] == "'":
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+        elif ch == ":" and (i + 1 == len(text) or text[i + 1] == " "):
+            return True
+        i += 1
+    return False
+
+
+def _parse_nested_value(
+    tokens: List[_YamlLine], idx: int, parent_indent: int
+) -> Tuple[Any, int]:
+    if idx >= len(tokens):
+        return {}, idx
+    nxt = tokens[idx]
+    if nxt.indent > parent_indent:
+        return _parse_block(tokens, idx, nxt.indent)
+    if nxt.indent == parent_indent and _is_list_item(nxt.content):
+        return _parse_list(tokens, idx, parent_indent)
+    return {}, idx
+
+
+def _parse_list(
+    tokens: List[_YamlLine], idx: int, list_indent: int
+) -> Tuple[List[Any], int]:
+    items: List[Any] = []
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok.indent < list_indent:
+            break
+        if tok.indent > list_indent:
+            raise ValueError(
+                f"YAML line {tok.lineno}: unexpected indentation ({tok.indent} > {list_indent})"
+            )
+        if not _is_list_item(tok.content):
+            break
+
+        raw_after_dash = tok.content[1:]
+        leading_spaces = len(raw_after_dash) - len(raw_after_dash.lstrip(" "))
+        rest = raw_after_dash.strip()
+        idx += 1
+
+        if not rest:
+            if idx < len(tokens) and tokens[idx].indent > list_indent:
+                val, idx = _parse_block(tokens, idx, tokens[idx].indent)
+            else:
+                val = None
+            items.append(val)
+            continue
+
+        if _has_mapping_colon(rest):
+            item_indent = list_indent + 1 + leading_spaces
+            key, val_str = _split_key_value(rest, tok.lineno)
+            entry: Dict[str, Any] = {}
+            if val_str:
+                entry[key] = _parse_scalar_or_flow(val_str, tok.lineno)
+            else:
+                entry[key], idx = _parse_nested_value(tokens, idx, item_indent)
+            if idx < len(tokens) and tokens[idx].indent == item_indent and not _is_list_item(tokens[idx].content):
+                more, idx = _parse_mapping(tokens, idx, item_indent)
+                for mkey, mval in more.items():
+                    if mkey in entry:
+                        raise ValueError(f"YAML line {tok.lineno}: duplicate key {mkey!r}")
+                    entry[mkey] = mval
+            items.append(entry)
+            continue
+
+        items.append(_parse_scalar_or_flow(rest, tok.lineno))
+    return items, idx
+
+
+def _parse_mapping(
+    tokens: List[_YamlLine], idx: int, map_indent: int
+) -> Tuple[Dict[str, Any], int]:
+    mapping: Dict[str, Any] = {}
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok.indent < map_indent:
+            break
+        if tok.indent > map_indent:
+            raise ValueError(
+                f"YAML line {tok.lineno}: unexpected indentation ({tok.indent} > {map_indent})"
+            )
+        if _is_list_item(tok.content):
+            break
+        key, rest = _split_key_value(tok.content, tok.lineno)
+        if key in mapping:
+            raise ValueError(f"YAML line {tok.lineno}: duplicate key {key!r}")
+        idx += 1
+        if rest:
+            mapping[key] = _parse_scalar_or_flow(rest, tok.lineno)
+        else:
+            mapping[key], idx = _parse_nested_value(tokens, idx, map_indent)
+    return mapping, idx
+
+
+def _parse_block(
+    tokens: List[_YamlLine], idx: int, indent: int
+) -> Tuple[Any, int]:
+    if _is_list_item(tokens[idx].content):
+        return _parse_list(tokens, idx, indent)
+    return _parse_mapping(tokens, idx, indent)
+
+
+def _parse_bands_yaml(text: str) -> Dict[str, Any]:
+    """Parse bands.yaml into a Python dict using pure stdlib."""
+    tokens = _tokenize_yaml(text)
+    if not tokens:
+        raise ValueError("bands.yaml is empty")
+    if tokens[0].indent != 0:
+        raise ValueError(f"YAML line {tokens[0].lineno}: top-level entry must start at column 0")
+    root, next_idx = _parse_block(tokens, 0, 0)
+    if next_idx < len(tokens):
+        tok = tokens[next_idx]
+        raise ValueError(f"YAML line {tok.lineno}: unexpected indentation ({tok.indent})")
+    if not isinstance(root, dict):
+        raise ValueError("bands.yaml top-level must be a mapping")
+    return root
+
+
+# ---------------------------------------------------------------------------
+# Config normalization & validation
+# ---------------------------------------------------------------------------
+
+
+def _normalize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ValueError("bands.yaml must parse to a mapping")
+    raw_defaults = raw.get("defaults")
+    if raw_defaults is None:
+        defaults: Dict[str, Any] = {}
+    elif isinstance(raw_defaults, dict):
+        defaults = dict(raw_defaults)
+    else:
+        raise ValueError("bands.yaml 'defaults' must be a mapping")
+
+    if "metrics" not in raw:
+        raise ValueError("bands.yaml must define 'metrics'")
+    raw_metrics = raw["metrics"]
+    normalized_metrics: List[Dict[str, Any]] = []
+
+    if isinstance(raw_metrics, dict):
+        for name, body in raw_metrics.items():
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError(f"Metric name must be a non-empty string, got {name!r}")
+            if not isinstance(body, dict):
+                raise ValueError(f"Metric {name!r} configuration must be a mapping")
+            entry = dict(body)
+            entry["name"] = name.strip()
+            if not entry.get("direction"):
+                if "lower_threshold_3sigma" in entry and "upper_threshold_3sigma" not in entry:
+                    entry["direction"] = "lower"
+                else:
+                    entry["direction"] = "upper"
+            normalized_metrics.append(entry)
+    elif isinstance(raw_metrics, list):
+        for idx, item in enumerate(raw_metrics):
+            if not isinstance(item, dict):
+                raise ValueError(f"metrics[{idx}] must be a mapping")
+            name = item.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError(f"metrics[{idx}] is missing a non-empty 'name'")
+            normalized_metrics.append(dict(item))
+    else:
+        raise ValueError("bands.yaml 'metrics' must be a list or mapping")
+
+    return {
+        "version": str(raw.get("version") or "1.0.0"),
+        "defaults": defaults,
+        "metrics": normalized_metrics,
+    }
+
+
+def _build_detector_and_validate(
+    cfg: Dict[str, Any], detector_cls: Any
+) -> Any:
+    defaults = cfg["defaults"]
+    default_sigma = defaults.get("sigma")
+    min_pts = defaults.get("min_baseline_points", 7)
+    detector = detector_cls(default_sigma=default_sigma, min_baseline_points=min_pts)
+    for metric_cfg in cfg["metrics"]:
+        merged = dict(metric_cfg)
+        merged["defaults"] = defaults
+        detector.evaluate(0.0, [], merged)
+    return detector
+
+
+# ---------------------------------------------------------------------------
+# JSON / CSV telemetry ingestion
+# ---------------------------------------------------------------------------
+
+
+def _parse_iso_timestamp(raw_ts: str, label: str) -> datetime:
+    cleaned = raw_ts.strip()
+    if cleaned.endswith("Z"):
+        cleaned = cleaned[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise ValueError(f"{label}: invalid ISO-8601 timestamp {raw_ts!r}") from exc
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _split_records_by_metric(
+    records_by_metric: Dict[str, List[Tuple[Optional[str], float, int]]],
+    source_label: str,
+) -> Dict[str, Tuple[List[float], float]]:
+    series: Dict[str, Tuple[List[float], float]] = {}
+    for metric_name, entries in records_by_metric.items():
+        if all(ts is not None and ts != "" for ts, _, _ in entries):
+            entries = sorted(
+                entries,
+                key=lambda item: (_parse_iso_timestamp(str(item[0]), source_label), item[2]),
+            )
+        values = [item[1] for item in entries]
+        series[metric_name] = (values[:-1], values[-1])
+    return series
+
+
+def _parse_json_series(text: str, source_label: str) -> Dict[str, Tuple[List[float], float]]:
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{source_label}: invalid JSON ({exc.msg})") from exc
+
+    if isinstance(payload, dict):
+        series: Dict[str, Tuple[List[float], float]] = {}
+        for metric_name, entry in payload.items():
+            if not isinstance(metric_name, str) or not metric_name.strip():
+                raise ValueError(f"{source_label}: metric key must be a non-empty string")
+            if isinstance(entry, dict):
+                if "current" not in entry or "baseline" not in entry:
+                    raise ValueError(
+                        f"{source_label}: metric {metric_name!r} must include 'current' and 'baseline'"
+                    )
+                cur = _validate_finite_number(entry["current"], f"{metric_name}.current")
+                raw_base = entry["baseline"]
+                if not isinstance(raw_base, list):
+                    raise ValueError(f"{source_label}: {metric_name}.baseline must be a list")
+                base = [
+                    _validate_finite_number(val, f"{metric_name}.baseline[{i}]")
+                    for i, val in enumerate(raw_base)
+                ]
+                series[metric_name.strip()] = (base, cur)
+            elif isinstance(entry, list):
+                if not entry:
+                    raise ValueError(f"{source_label}: series for {metric_name!r} cannot be empty")
+                pts = [
+                    _validate_finite_number(val, f"{metric_name}[{i}]")
+                    for i, val in enumerate(entry)
+                ]
+                series[metric_name.strip()] = (pts[:-1], pts[-1])
+            else:
+                raise ValueError(
+                    f"{source_label}: metric {metric_name!r} entry must be an object or array"
+                )
+        return series
+
+    if isinstance(payload, list):
+        if not payload:
+            raise ValueError(f"{source_label}: JSON record array is empty")
+        grouped: Dict[str, List[Tuple[Optional[str], float, int]]] = {}
+        for idx, rec in enumerate(payload):
+            if not isinstance(rec, dict):
+                raise ValueError(f"{source_label}: record[{idx}] must be a JSON object")
+            mname = rec.get("metric")
+            if not isinstance(mname, str) or not mname.strip():
+                raise ValueError(f"{source_label}: record[{idx}] is missing non-empty 'metric'")
+            if "value" not in rec:
+                raise ValueError(f"{source_label}: record[{idx}] is missing 'value'")
+            val = _validate_finite_number(rec["value"], f"record[{idx}].value")
+            ts_raw = rec.get("timestamp")
+            ts: Optional[str] = None
+            if ts_raw is not None:
+                if not isinstance(ts_raw, str):
+                    raise ValueError(f"{source_label}: record[{idx}].timestamp must be a string")
+                ts = ts_raw.strip() or None
+            grouped.setdefault(mname.strip(), []).append((ts, val, idx))
+        return _split_records_by_metric(grouped, source_label)
+
+    raise ValueError(f"{source_label}: top-level JSON must be an object or array")
+
+
+def _parse_csv_series(text: str, source_label: str) -> Dict[str, Tuple[List[float], float]]:
+    lines = text.splitlines()
+    if not lines:
+        raise ValueError(f"{source_label}: CSV file is empty")
+    reader = csv.reader(lines)
+    try:
+        header = next(reader)
+    except StopIteration as exc:
+        raise ValueError(f"{source_label}: CSV file is empty") from exc
+
+    if "metric" not in header or "value" not in header:
+        raise ValueError(
+            f"{source_label}: CSV header must contain lowercase 'metric' and 'value' columns"
+        )
+    if len(set(header)) != len(header):
+        raise ValueError(f"{source_label}: CSV header contains duplicate columns")
+
+    metric_idx = header.index("metric")
+    value_idx = header.index("value")
+    ts_idx = header.index("timestamp") if "timestamp" in header else None
+
+    grouped: Dict[str, List[Tuple[Optional[str], float, int]]] = {}
+    row_count = 0
+    for row_num, row in enumerate(reader, start=2):
+        if not row or all(not cell.strip() for cell in row):
+            continue
+        if len(row) != len(header):
+            raise ValueError(
+                f"{source_label}:{row_num}: expected {len(header)} CSV columns, got {len(row)}"
+            )
+        row_count += 1
+        mname = row[metric_idx].strip()
+        if not mname:
+            raise ValueError(f"{source_label}:{row_num}: empty 'metric' value")
+        val_raw = row[value_idx].strip()
+        try:
+            fval = float(val_raw)
+        except ValueError as exc:
+            raise ValueError(
+                f"{source_label}:{row_num}: non-numeric 'value' {val_raw!r}"
+            ) from exc
+        if not math.isfinite(fval):
+            raise ValueError(f"{source_label}:{row_num}: non-finite 'value' {val_raw!r}")
+        ts: Optional[str] = None
+        if ts_idx is not None:
+            ts_cell = row[ts_idx].strip()
+            ts = ts_cell or None
+        grouped.setdefault(mname, []).append((ts, fval, row_count))
+
+    if row_count == 0:
+        raise ValueError(f"{source_label}: CSV contains no data rows")
+    return _split_records_by_metric(grouped, source_label)
+
+
+def _detect_format(path: Path, fmt: str, text: str) -> str:
+    if fmt in ("json", "csv"):
+        return fmt
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        return "json"
+    if suffix == ".csv":
+        return "csv"
+    stripped = text.lstrip()
+    if stripped.startswith("{") or stripped.startswith("["):
+        return "json"
+    return "csv"
+
+
+def _load_series(path: Path, fmt: str) -> Dict[str, Tuple[List[float], float]]:
+    if not path.is_file():
+        raise ValueError(f"Telemetry input file not found: {path}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Failed to read {path}: {exc}") from exc
+    resolved_fmt = _detect_format(path, fmt, text)
+    if resolved_fmt == "json":
+        return _parse_json_series(text, str(path))
+    return _parse_csv_series(text, str(path))
+
+
+def _load_source_for_metric(path: Path, metric_name: str) -> Tuple[List[float], float]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Failed to read {path}: {exc}") from exc
+    resolved_fmt = _detect_format(path, "auto", text)
+    if resolved_fmt == "json":
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{path}: invalid JSON ({exc.msg})") from exc
+        if isinstance(payload, dict) and "current" in payload and "baseline" in payload:
+            return _parse_json_series(json.dumps({metric_name: payload}), str(path))[metric_name]
+        if isinstance(payload, list) and payload and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in payload):
+            return _parse_json_series(json.dumps({metric_name: payload}), str(path))[metric_name]
+        parsed = _parse_json_series(text, str(path))
+    else:
+        parsed = _parse_csv_series(text, str(path))
+    if metric_name not in parsed:
+        raise ValueError(f"{path}: metric {metric_name!r} not found in source file")
+    return parsed[metric_name]
+
+
+# ---------------------------------------------------------------------------
+# Stage 1 incident intent drafting
+# ---------------------------------------------------------------------------
+
+
+def _draft_incident_intent(
+    *,
+    output_dir: Path,
+    metric_cfg: Dict[str, Any],
+    result: Any,
+    defaults: Dict[str, Any],
+    input_ref: str,
+) -> Path:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    now_utc = datetime.now(timezone.utc)
+    date_str = now_utc.strftime("%Y-%m-%d")
+    detected_at = now_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    metric_slug = re.sub(r"[^a-z0-9]+", "-", result.metric_name.lower()).strip("-") or "metric"
+    base_slug = f"incident-{metric_slug}"
+
+    sigma_cfg = _resolve_sigma(
+        (
+            defaults.get("sigma") if isinstance(defaults, dict) else None,
+            metric_cfg.get("sigma"),
+        )
+    )
+    direction = _normalize_direction(metric_cfg.get("direction"))
+    relevant_z = (
+        result.z_score
+        if direction == "upper"
+        else (-result.z_score if direction == "lower" else abs(result.z_score))
+    )
+    severity_raw = str(metric_cfg.get("severity") or "high").lower()
+    sev_map = {"critical": "SEV-1", "high": "SEV-2", "medium": "SEV-3", "low": "SEV-3"}
+    sev_label = sev_map.get(severity_raw, "SEV-2")
+    unit = str(metric_cfg.get("unit") or "units")
+    source_label = str(metric_cfg.get("source") or "telemetry")
+
+    for suffix_idx in itertools.count(1):
+        slug = base_slug if suffix_idx == 1 else f"{base_slug}-{suffix_idx}"
+        candidate = output_dir / f"{date_str}-{slug}-intent.md"
+        content = (
+            "---\n"
+            f"slug: {slug}\n"
+            "kind: intent\n"
+            "status: proposed\n"
+            "---\n\n"
+            f"# Intent: Incident Anomaly Remediation ({result.metric_name})\n\n"
+            "**Trigger Source**: Automated Control Band Breach (`check-control-bands.py`)  \n"
+            f"**Severity**: {sev_label}  \n"
+            f"**Detected At**: {detected_at}  \n"
+            "**Drafted By**: `check-control-bands.py`  \n\n"
+            "---\n\n"
+            "## 1. Anomaly & Breached Metric\n\n"
+            f"- **Metric**: `{result.metric_name}`\n"
+            f"- **Current Value**: `{result.current_value:.4g}` ({unit})\n"
+            f"- **Baseline Mean**: `{result.mean:.4g}`\n"
+            f"- **Baseline Stddev**: `{result.stddev:.4g}`\n"
+            f"- **Observed Z-Score**: `{result.z_score:.2f}` (relevant `{relevant_z:.2f}` >= `sigma.act` `{sigma_cfg['act']:.2f}`)\n"
+            f"- **Control Threshold**: `sigma.act = {sigma_cfg['act']:.2f}` (direction: `{direction}`)\n"
+            f"- **Time Window**: `{date_str}` evaluation snapshot\n\n"
+            "---\n\n"
+            "## 2. Automated Root-Cause Diagnosis\n\n"
+            f"- **Affected Endpoints / Subsystems**: `{source_label}`\n"
+            f"- **Observed Error Signatures**: Control-band `Tier.ACT` breach (`{result.message}`)\n"
+            "- **Suspected Cause**: Pending operator triage for "
+            f"`{result.metric_name}` deviation from baseline mean `{result.mean:.4g}` to `{result.current_value:.4g}`.\n"
+            f"- **Diagnostic Evidence / Trace Links**: `{input_ref}`\n\n"
+            "---\n\n"
+            "## 3. Proposed Remediation Outcome\n\n"
+            f"- **Immediate Fix**: Triage `{result.metric_name}` breach and restore values within `sigma.log` (`{sigma_cfg['log']:.2f}`).\n"
+            "- **Long-term Guardrail**: Add automated regression coverage and verify `bands.yaml` calibration.\n\n"
+            "---\n\n"
+            "## 4. Constraints & Safety Checks\n\n"
+            "- [ ] Verify telemetry integrity and rule out benign collection artifacts.\n"
+            "- [ ] Preserve backward compatibility and rollback paths during remediation.\n"
+            "- [ ] Add permanent regression test or monitoring guardrail before closure.\n\n"
+            "---\n\n"
+            "## 5. Triage & Lifecycle Handover\n\n"
+            "- **On-Call Engineer Action**: [ ] Fix Now (Escalate to Stage 2a `docs/specs/`) | [ ] Schedule | [ ] Dismiss False Positive\n"
+            "- **Assigned To**: maintainer\n"
+            f"- **Next Artifact**: `docs/specs/[YYYY-MM-DD]-{slug}-design.md`\n\n"
+            "---\n\n"
+            "## 6. Out of Scope\n\n"
+            "- Automated production code patching or unreviewed threshold suppression without human triage.\n"
+            "- Altering unrelated metrics or historical baseline records.\n"
+        )
+        try:
+            fd = os.open(str(candidate), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            continue
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(content)
+        except Exception:
+            candidate.unlink(missing_ok=True)
+            raise
+        return candidate
+    raise RuntimeError("unreachable")
+
+
+# ---------------------------------------------------------------------------
+# CLI Entrypoint
+# ---------------------------------------------------------------------------
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Evaluate operational metrics against Stage 6 control bands."
+    )
+    parser.add_argument("--repo-root", default=None, help="Repository root path")
+    parser.add_argument("--config", default=None, help="Path to bands.yaml")
+    parser.add_argument("--input", default=None, help="Telemetry series input file (JSON or CSV)")
+    parser.add_argument(
+        "--format",
+        choices=("auto", "json", "csv"),
+        default="auto",
+        help="Input file format (default: auto)",
+    )
+    parser.add_argument(
+        "--draft-incident",
+        action="store_true",
+        help="Draft non-clobbering Stage 1 incident intent(s) on Tier.ACT breaches",
+    )
+    parser.add_argument(
+        "--output-dir",
+        default=None,
+        help="Directory for drafted incident intents (default: <repo-root>/docs/intent)",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON summary")
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    repo_root = (
+        Path(args.repo_root).resolve() if args.repo_root else _resolve_repo_root(__file__)
+    )
+    if not repo_root.is_dir():
+        print(f"check-control-bands: ERROR: repo root does not exist: {repo_root}", file=sys.stderr)
+        return 2
+
+    if args.config:
+        bands_file = Path(args.config)
+    else:
+        bands_file = repo_root / ".sdlc" / "bands.yaml"
+        if not bands_file.exists():
+            bands_file = repo_root / "bands.yaml"
+    if not bands_file.is_file():
+        print(f"check-control-bands: ERROR: config not found: {bands_file}", file=sys.stderr)
+        return 2
+
+    try:
+        raw_cfg = _parse_bands_yaml(bands_file.read_text(encoding="utf-8"))
+        cfg = _normalize_config(raw_cfg)
+        detector_cls, tier_enum = _load_band_detector_symbols(repo_root)
+        detector = _build_detector_and_validate(cfg, detector_cls)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        print(f"check-control-bands: ERROR: invalid bands config ({bands_file}): {exc}", file=sys.stderr)
+        return 2
+
+    defaults = cfg["defaults"]
+    metrics_list: List[Dict[str, Any]] = cfg["metrics"]
+    evaluations: List[Tuple[Dict[str, Any], Any, str]] = []
+
+    if args.input:
+        try:
+            series_map = _load_series(Path(args.input), args.format)
+        except ValueError as exc:
+            print(f"check-control-bands: ERROR: {exc}", file=sys.stderr)
+            return 2
+
+        matched = [m for m in metrics_list if m["name"] in series_map]
+        if not matched:
+            print(
+                f"check-control-bands: ERROR: input {args.input} contains zero metrics matching {bands_file}",
+                file=sys.stderr,
+            )
+            return 2
+        for metric_cfg in matched:
+            baseline_pts, current_val = series_map[metric_cfg["name"]]
+            merged_cfg = dict(metric_cfg)
+            merged_cfg["defaults"] = defaults
+            try:
+                res = detector.evaluate(current_val, baseline_pts, merged_cfg)
+            except ValueError as exc:
+                print(f"check-control-bands: ERROR: {exc}", file=sys.stderr)
+                return 2
+            evaluations.append((metric_cfg, res, str(args.input)))
+    else:
+        existing_sources: List[Tuple[Dict[str, Any], Path]] = []
+        for metric_cfg in metrics_list:
+            raw_src = metric_cfg.get("source")
+            if isinstance(raw_src, str) and raw_src.strip():
+                src_path = Path(raw_src.strip())
+                resolved_src = src_path if src_path.is_absolute() else (repo_root / src_path)
+                if resolved_src.is_file():
+                    existing_sources.append((metric_cfg, resolved_src))
+
+        if existing_sources:
+            for metric_cfg, src_path in existing_sources:
+                try:
+                    baseline_pts, current_val = _load_source_for_metric(src_path, metric_cfg["name"])
+                    merged_cfg = dict(metric_cfg)
+                    merged_cfg["defaults"] = defaults
+                    res = detector.evaluate(current_val, baseline_pts, merged_cfg)
+                except ValueError as exc:
+                    print(f"check-control-bands: ERROR: {exc}", file=sys.stderr)
+                    return 2
+                evaluations.append((metric_cfg, res, str(src_path)))
+        else:
+            self_check_metrics = metrics_list if metrics_list else [{"name": "control_band_self_check"}]
+            for metric_cfg in self_check_metrics:
+                merged_cfg = dict(metric_cfg)
+                merged_cfg["defaults"] = defaults
+                min_pts = merged_cfg.get("min_baseline_points") or defaults.get("min_baseline_points", 7)
+                n_pts = max(7, int(min_pts))
+                synthetic_baseline = [10.0 + ((i % 3) - 1) * 0.5 for i in range(n_pts)]
+                baseline_mean = sum(synthetic_baseline) / len(synthetic_baseline)
+                res = detector.evaluate(baseline_mean, synthetic_baseline, merged_cfg)
+                evaluations.append((metric_cfg, res, "self-check"))
+
+    actionable_breaches: List[Tuple[Dict[str, Any], Any, str]] = []
+    for metric_cfg, res, ref in evaluations:
+        action_on_act = str(metric_cfg.get("action_on_act") or "")
+        if res.tier == tier_enum.ACT and action_on_act != "log_only":
+            actionable_breaches.append((metric_cfg, res, ref))
+
+    drafted_intents: List[str] = []
+    if args.draft_incident and actionable_breaches:
+        out_dir = Path(args.output_dir) if args.output_dir is not None else (repo_root / "docs" / "intent")
+        for metric_cfg, res, ref in actionable_breaches:
+            draft_path = _draft_incident_intent(
+                output_dir=out_dir,
+                metric_cfg=metric_cfg,
+                result=res,
+                defaults=defaults,
+                input_ref=ref,
+            )
+            try:
+                drafted_intents.append(draft_path.resolve().relative_to(repo_root).as_posix())
+            except ValueError:
+                drafted_intents.append(str(draft_path))
+
+    passed = len(actionable_breaches) == 0
+    if args.json:
+        payload = {
+            "schema_version": "1.0.0",
+            "config_path": str(bands_file),
+            "version": cfg["version"],
+            "defaults": defaults,
+            "results": [
+                {
+                    "metric_name": res.metric_name,
+                    "current_value": res.current_value,
+                    "mean": res.mean,
+                    "stddev": res.stddev,
+                    "z_score": res.z_score,
+                    "tier": res.tier.value,
+                    "action": res.action,
+                    "action_required": res.action_required,
+                    "message": res.message,
+                }
+                for _, res, _ in evaluations
+            ],
+            "breaches": [res.metric_name for _, res, _ in actionable_breaches],
+            "drafted_intents": drafted_intents,
+            "passed": passed,
+        }
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"Stage 6 Control Bands ({bands_file.name}, v{cfg['version']}):")
+        for _, res, _ in evaluations:
+            print(
+                f"  - {res.metric_name}: current={res.current_value:.4g} "
+                f"mean={res.mean:.4g} stddev={res.stddev:.4g} z={res.z_score:.2f} "
+                f"tier={res.tier.value.upper()} ({res.message})"
+            )
+        for draft in drafted_intents:
+            print(f"  Drafted incident intent: {draft}")
+        if passed:
+            print("  All evaluated control bands nominal.")
+        else:
+            print(f"  Actionable Tier.ACT breach(es): {len(actionable_breaches)}")
+
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
 SDLC_EMBED_EOF
 chmod +x "${SDLC_SCRIPTS_REL}/check-control-bands.py"
 
@@ -16587,6 +19128,36 @@ if not summary_only:
         if tty_in is not None:
             tty_in.close()
 
+    manifest_override_bytes: bytes | None = None
+    run_evals_action = next((k for k, r, *_ in actions if r == "evals/run_evals.py"), None)
+    if run_evals_action in ("SKIP (user-owned)", "WARN+SKIP (modified)"):
+        for idx, (kind, rel, ownership, src_path, dst_path, rec_sha) in enumerate(actions):
+            if rel == "evals/manifest.json" and kind == "UPDATE":
+                old_bytes = _read_effective_bytes(rel)
+                new_bytes = src_path.read_bytes()
+                try:
+                    old_obj = json.loads(old_bytes.decode("utf-8")) if old_bytes is not None else None
+                    new_obj = json.loads(new_bytes.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    old_obj = None
+                    new_obj = None
+                if isinstance(old_obj, dict) and isinstance(new_obj, dict) and "grader_validation" in old_obj:
+                    new_obj["grader_validation"] = old_obj["grader_validation"]
+                    merged_bytes = (json.dumps(new_obj, indent=2) + "\n").encode("utf-8")
+                    norm_old = normalize_eval_manifest(old_bytes) if old_bytes is not None else None
+                    norm_merged = normalize_eval_manifest(merged_bytes)
+                    if old_bytes == merged_bytes or (norm_old is not None and norm_old == norm_merged):
+                        actions[idx] = ("UNCHANGED", rel, ownership, src_path, dst_path, sha256_bytes(old_bytes or b""))
+                    else:
+                        manifest_override_bytes = merged_bytes
+                        upstream_copies.append((rel, src_path, rec_sha or sha256_bytes(new_bytes)))
+                        upstream_copy_rels.add(rel)
+                        advisories.append(
+                            "[ADVISORY] evals/manifest.json preserved existing grader_validation to match customized evals/run_evals.py; "
+                            "merge upstream grader_validation from __UPSTREAM_REF__:evals/manifest.json when upgrading evals/run_evals.py"
+                        )
+                break
+
     counts = {"CREATE": 0, "UPDATE": 0, "UNCHANGED": 0, "WARN+SKIP (modified)": 0, "SKIP (user-owned)": 0}
     for kind, rel, ownership, src_path, dst_path, _ in actions:
         counts[kind] += 1
@@ -16633,7 +19204,10 @@ if not summary_only:
             elif kind == "UPDATE":
                 _backup(rel)
                 dst_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_path, dst_path)
+                if rel == "evals/manifest.json" and manifest_override_bytes is not None:
+                    dst_path.write_bytes(manifest_override_bytes)
+                else:
+                    shutil.copy2(src_path, dst_path)
                 mutated = True
                 if rel == "evals/eval-config.json":
                     eval_cfg_changed = True
@@ -17148,7 +19722,11 @@ if _is_preserved(".gitignore"):
             if updated and not updated.endswith("\n"):
                 updated += "\n"
             updated += "\n# SDLC updater backups\n.sdlc/.backup/\n"
-        _commit_phase_c(".gitignore", text, updated, "normalize .claude/* symlink rules and exclude .sdlc/.backup/")
+        if "evals/last-results.json" not in updated:
+            if updated and not updated.endswith("\n"):
+                updated += "\n"
+            updated += "\n# Ephemeral AI eval history\nevals/last-results.json\n"
+        _commit_phase_c(".gitignore", text, updated, "normalize .claude/* symlink rules and exclude .sdlc/.backup/ and evals/last-results.json")
 
 if layout == "tidy" and _is_preserved("Makefile"):
     text = _read_preserved_text("Makefile", "Makefile tidy path migration")

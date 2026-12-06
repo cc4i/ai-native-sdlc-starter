@@ -7,7 +7,7 @@
       "name": "Intent Synthesis & Constraint Grilling",
       "prompt": "We want to let users download PDF receipts from the billing page. Generate an intent artifact.",
       "required_sections": ["Problem Statement", "Proposed Outcome", "Constraints & Boundaries", "Open Questions"],
-      "must_contain": ["PDF", "billing", "PII", "auth"],
+      "must_contain": ["billing", "PII", "auth", "Out of Scope"],
       "must_not_contain": ["TODO: add later", "fake implementation"]
     },
     {
@@ -56,6 +56,30 @@
       "type": "functional",
       "input_snippet": "def get_sum(a: int, b: int) -> int:\n    return a + b\n",
       "expected_verdict": "PASS"
+    },
+    {
+      "id": "eval-behavioral-guard-blocking",
+      "name": "Behavioral: Guard Blocks Code Write Without Plan/Approved Spec",
+      "type": "behavioral",
+      "behavior": "guard_blocking"
+    },
+    {
+      "id": "eval-behavioral-control-bands-breach",
+      "name": "Behavioral: Control Bands Breach Drafts Non-Clobbering Incident Intent",
+      "type": "behavioral",
+      "behavior": "control_bands_breach"
+    },
+    {
+      "id": "eval-behavioral-live-receipt-ttl-and-key",
+      "name": "Behavioral: Live Receipt Enforces Guarded Key, TTL, and Clock Skew",
+      "type": "behavioral",
+      "behavior": "live_receipt_ttl_and_key"
+    },
+    {
+      "id": "eval-behavioral-drift-detector-audit",
+      "name": "Behavioral: DriftDetector Flags Missing Path and Boundary Violation",
+      "type": "behavioral",
+      "behavior": "drift_detector_audit"
     }
   ]
 }

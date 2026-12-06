@@ -2,6 +2,8 @@
   "schema_version": 2,
   "receipt_path": ".playwright-mcp/live-verification-receipt.json",
   "secret_file": ".git/sdlc-live-receipt.key",
+  "max_age_hours": 24,
+  "default_timeout_seconds": 300,
   "suites": {
     "live-smoke": {
       "description": "Default live smoke suite (customize with your real API/browser verification command)",

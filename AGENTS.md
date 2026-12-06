@@ -28,7 +28,9 @@ This is the single rulebook for every coding agent in this repository: Google An
 | `make typecheck` | Run `mypy src scripts` against `mypy-baseline.json` via `scripts/mypy_ratchet.py`. |
 | `make doctor` | Run read-only workspace health diagnostics (`scripts/sdlc_doctor.py`; supports `ARGS='--json --strict'`, `python3` >= 3.9). |
 | `make clean` | Remove temporary build, test, lint, and type caches while preserving `.venv`. |
-| `make eval` | AI regression evals with integrity lock. |
+| `make eval` | AI regression evals with integrity lock, behavioral fixtures, and gitignored `evals/last-results.json`. |
+| `make check-bands` | Evaluate Stage 6 statistical control bands against `bands.yaml` (`scripts/check-control-bands.py`, `--input`, `--draft-incident`). |
+| `make drift` | Deterministic Stage 6 spec-vs-code drift audit (`ai-sdlc drift --json --strict`), honoring `boundaries.json`. |
 | `make new-intent TITLE="..."` | Scaffold a dated intent from the template. |
 | `make review-pr` | Deterministic secret and AST scan of the branch diff. `ai-sdlc review-pr --spec <spec>` (`python3 -m ai_sdlc.cli`) adds spec compliance; `--semantic` or `--provider` (with an API key) adds an LLM review. |
 | `python3 scripts/agent_surfaces.py check` | Fails when skills, subagents, hooks, adapters, or this matrix drift. |
@@ -45,7 +47,7 @@ This is the single rulebook for every coding agent in this repository: Google An
 | **3. Build** | Plan approved | `tdd`; `verifier-loop` after each increment; `secure-api-design` if touching API/auth | `engineer` | TDD, branch-first, no shortcuts, no secrets | Guard: no edits to `code_prefixes` paths without an approved/in-progress plan and zero draft specs; no commits or pushes on `main`; no `git add -A`, `commit -a`, `--no-verify`. Git pre-commit: active plan + zero draft specs for staged code paths, then `make verify-fast` | Build checkboxes complete (the Ship box stays open), tests green |
 | **4. Test** | Every increment; before claiming done | `verifier-loop` | `verifier` (fresh context) | `make verify` exits 0 | Git pre-commit: `make verify-fast`; git pre-push: `make eval`; CI `ci.yml` | `verifier` verdict `pass` |
 | **5. Deploy** | Branch ready for PR | `pr-review`; `adversarial-review` (diff pass) | `verifier` | `REVIEW.md` severities | CI `ci.yml` (`ai-review`, `docs`, `verify`); guard blocks `gh pr merge --squash/--rebase/-s/-r` | `pr-review` ticks the Ship box and stamps `status: shipped` + `shipped: <sha>` on the branch, then PR merged with `--merge` |
-| **6. Maintain** | Post-merge, refactor, metric anomaly | `drift-report`; `intent-capture` (incident) | `verifier`; `product-owner` (incident intent) | — | CI evals; manual `python3 scripts/check-control-bands.py` | Spec amendment or new intent |
+| **6. Maintain** | Post-merge, refactor, metric anomaly | `drift-report`; `intent-capture` (incident) | `verifier`; `product-owner` (incident intent) | — | CI evals; `make check-bands` (`python3 scripts/check-control-bands.py`); `make drift` (`ai-sdlc drift`) | Spec amendment or new intent |
 
 ---
 

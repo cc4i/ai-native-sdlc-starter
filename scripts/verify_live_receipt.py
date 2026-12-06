@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Opt-in cryptographic live verification receipt minter and verifier (schema_version: 2).
 
-Reads suite definitions from `live-suites.json` (pure Python 3.14 stdlib):
+Reads suite definitions from `live-suites.json` (pure Python 3.9+ stdlib):
 - Computes deterministic per-suite `input_sha256` across `dependency_globs` so
   non-runtime edits (docs, plans, README) never invalidate fresh receipts, while
   runtime file edits immediately invalidate affected suites.
-- Signs receipts with HMAC-SHA256 + per-mint cryptographic `nonce` using a secret
-  stored outside the tracked tree (`.git/sdlc-live-receipt.key` or `SDLC_LIVE_RECEIPT_KEY`).
+- Signs receipts with HMAC-SHA256 + per-mint cryptographic `nonce` using a guarded
+  key (`--key-file` > `SDLC_LIVE_RECEIPT_KEY_FILE` > `SDLC_LIVE_RECEIPT_KEY` >
+  `cfg["secret_file"]`) with `0o600` permissions and symlink/worktree/git-tracking guards.
+- Enforces `max_age_hours` TTL, `+300s` clock-skew tolerance, and per-suite `--mint` timeouts.
 - Rejects `--allow-simulated-fallback` and `LIVE_ALLOW_SIMULATED_FALLBACK=1` with exit 2.
 
 Exit codes:
@@ -23,9 +25,11 @@ import fnmatch
 import hashlib
 import hmac
 import json
+import math
 import os
 import pathlib
 import secrets
+import stat
 import subprocess
 import sys
 import time
@@ -43,6 +47,10 @@ REPO_DEFAULT = _resolve_repo_root(__file__)
 SCHEMA_VERSION = 2
 SKIP_DIRS = frozenset({".git", ".venv", ".uv_cache", "__pycache__", "node_modules", ".pytest_cache"})
 TRUTHY = frozenset({"1", "true", "yes", "on"})
+_CLOCK_SKEW_TOLERANCE_SECONDS = 300.0
+_MIN_KEY_BYTES = 16
+_DEFAULT_MAX_AGE_HOURS = 24.0
+_DEFAULT_TIMEOUT_SECONDS = 300.0
 
 
 def _reject_simulated_fallback(argv: list[str]) -> bool:
@@ -100,27 +108,252 @@ def compute_suite_input_sha256(repo: pathlib.Path, dependency_globs: list[str]) 
     return hasher.hexdigest()
 
 
-def _load_or_create_secret(repo: pathlib.Path, secret_rel: str, *, create: bool) -> bytes | None:
-    env_secret = os.environ.get("SDLC_LIVE_RECEIPT_KEY", "").strip()
-    if env_secret:
-        return env_secret.encode("utf-8")
-    secret_path = repo / secret_rel
-    if secret_path.is_file():
-        raw = secret_path.read_text(encoding="utf-8").strip()
-        return raw.encode("utf-8") if raw else None
+class _KeyGuardError(Exception):
+    """Raised when HMAC key resolution or security validation fails."""
+
+
+def _is_within(path: pathlib.Path, parent: pathlib.Path) -> bool:
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+def _format_number(value: float) -> str:
+    return str(int(value)) if value.is_integer() else str(value)
+
+
+def _parse_positive_finite(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a positive number (got {value!r}).")
+    num = float(value)
+    if not math.isfinite(num) or num <= 0:
+        raise ValueError(f"{label} must be a finite positive number (got {value!r}).")
+    return num
+
+
+def _check_key_symlinks(candidate: pathlib.Path, repo_resolved: pathlib.Path) -> None:
+    if os.path.islink(candidate):
+        raise _KeyGuardError(
+            f"verify-live-receipt: BLOCKED: key path must not be a symlink: {candidate}"
+        )
+    cur = candidate.parent
+    while cur != cur.parent:
+        try:
+            parent_resolved = cur.parent.resolve()
+        except OSError as exc:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key path could not be resolved ({exc}): {candidate}"
+            ) from exc
+        if _is_within(parent_resolved, repo_resolved) and os.path.islink(cur):
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key path must not be a symlink: {cur}"
+            )
+        cur = cur.parent
+
+
+def _resolve_and_validate_key_secret(
+    repo: pathlib.Path,
+    cfg: dict[str, Any],
+    *,
+    key_file: str | None = None,
+    create: bool,
+) -> bytes | None:
+    env_key_file = os.environ.get("SDLC_LIVE_RECEIPT_KEY_FILE", "").strip()
+    env_inline = os.environ.get("SDLC_LIVE_RECEIPT_KEY", "").strip()
+
+    if key_file is not None:
+        key_path_str = key_file.strip()
+        if not key_path_str:
+            raise _KeyGuardError("verify-live-receipt: BLOCKED: --key-file must not be empty.")
+    elif env_key_file:
+        key_path_str = env_key_file
+    elif env_inline:
+        inline_bytes = env_inline.encode("utf-8")
+        if len(inline_bytes) < _MIN_KEY_BYTES:
+            raise _KeyGuardError(
+                "verify-live-receipt: BLOCKED: SDLC_LIVE_RECEIPT_KEY must be at least "
+                f"{_MIN_KEY_BYTES} UTF-8 bytes."
+            )
+        return inline_bytes
+    else:
+        key_path_str = str(cfg.get("secret_file") or ".git/sdlc-live-receipt.key").strip()
+        if not key_path_str:
+            raise _KeyGuardError("verify-live-receipt: BLOCKED: secret_file must not be empty.")
+
+    raw_path = pathlib.Path(key_path_str).expanduser()
+    candidate = raw_path if raw_path.is_absolute() else (repo / raw_path)
+    if candidate.name in ("", ".", ".."):
+        raise _KeyGuardError(
+            f"verify-live-receipt: BLOCKED: key path must name a regular file: {candidate}"
+        )
+
+    repo_resolved = repo.resolve()
+    git_dir_resolved = (repo / ".git").resolve()
+    _check_key_symlinks(candidate, repo_resolved)
+
+    try:
+        key_resolved = candidate.parent.resolve() / candidate.name
+    except OSError as exc:
+        raise _KeyGuardError(
+            f"verify-live-receipt: BLOCKED: key path could not be resolved ({exc}): {candidate}"
+        ) from exc
+
+    if (repo / ".git").exists():
+        try:
+            ls_res = subprocess.run(
+                ["git", "-C", str(repo_resolved), "ls-files", "--error-unmatch", str(key_resolved)],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: failed git tracking check ({exc}): {candidate}"
+            ) from exc
+        if ls_res.returncode == 0:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key file is tracked by git: {candidate}"
+            )
+
+    if _is_within(key_resolved, repo_resolved) and (
+        key_resolved == git_dir_resolved or not _is_within(key_resolved, git_dir_resolved)
+    ):
+        raise _KeyGuardError(
+            "verify-live-receipt: BLOCKED: key file must not live in repository worktree "
+            f"outside .git/: {candidate}"
+        )
+
+    try:
+        st = os.stat(key_resolved, follow_symlinks=False)
+    except FileNotFoundError:
+        st = None
+    except OSError as exc:
+        raise _KeyGuardError(
+            f"verify-live-receipt: BLOCKED: cannot stat key file ({exc}): {candidate}"
+        ) from exc
+
+    if st is not None:
+        if not stat.S_ISREG(st.st_mode):
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key path is not a regular file: {candidate}"
+            )
+        mode = stat.S_IMODE(st.st_mode)
+        if mode & 0o077 != 0:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: insecure key permissions ({oct(mode)}) "
+                f"on {candidate}; expected 0600."
+            )
+        if st.st_size < _MIN_KEY_BYTES:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key file must be at least {_MIN_KEY_BYTES} "
+                f"bytes: {candidate}"
+            )
+        try:
+            raw_secret = key_resolved.read_bytes().strip()
+        except OSError as exc:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: could not read key file ({exc}): {candidate}"
+            ) from exc
+        if len(raw_secret) < _MIN_KEY_BYTES:
+            raise _KeyGuardError(
+                f"verify-live-receipt: BLOCKED: key file must contain at least "
+                f"{_MIN_KEY_BYTES} non-whitespace bytes: {candidate}"
+            )
+        return raw_secret
+
     if not create:
         return None
-    secret_path.parent.mkdir(parents=True, exist_ok=True)
-    generated = secrets.token_hex(32)
-    secret_path.write_text(generated + "\n", encoding="utf-8")
+
     try:
-        os.chmod(secret_path, 0o600)
+        if _is_within(key_resolved, git_dir_resolved):
+            key_resolved.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            key_resolved.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        generated = secrets.token_hex(32)
+        payload = (generated + "\n").encode("ascii")
+        fd = os.open(key_resolved, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            written = 0
+            while written < len(payload):
+                written += os.write(fd, payload[written:])
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError as exc:
+                print(
+                    f"verify-live-receipt: warning: could not restrict permissions on {key_resolved}: {exc}",
+                    file=sys.stderr,
+                )
+        finally:
+            os.close(fd)
     except OSError as exc:
-        print(
-            f"verify-live-receipt: warning: could not restrict permissions on {secret_path}: {exc}",
-            file=sys.stderr,
+        raise _KeyGuardError(
+            f"verify-live-receipt: BLOCKED: could not create key file ({exc}): {candidate}"
+        ) from exc
+    return generated.encode("ascii")
+
+
+def _validate_receipt_timestamp(
+    receipt: dict[str, Any],
+    max_age_hours: float,
+    *,
+    now: dt.datetime | None = None,
+) -> str | None:
+    ts_raw = receipt.get("minted_at") or receipt.get("generated_at")
+    if not isinstance(ts_raw, str) or not ts_raw.strip():
+        return "receipt missing minted_at/generated_at timestamp."
+    ts_str = ts_raw.strip()
+    if ts_str.endswith(("Z", "z")):
+        ts_str = ts_str[:-1] + "+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(ts_str)
+    except ValueError as exc:
+        return f"receipt has invalid ISO-8601 timestamp `{ts_raw}`: {exc}"
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return f"receipt timestamp `{ts_raw}` must include an explicit timezone offset."
+
+    if now is None:
+        now_utc = dt.datetime.now(dt.timezone.utc)
+    elif now.tzinfo is None or now.utcoffset() is None:
+        now_utc = now.replace(tzinfo=dt.timezone.utc)
+    else:
+        now_utc = now.astimezone(dt.timezone.utc)
+
+    age_seconds = (now_utc - parsed.astimezone(dt.timezone.utc)).total_seconds()
+    if age_seconds < -_CLOCK_SKEW_TOLERANCE_SECONDS:
+        return (
+            f"receipt timestamp `{ts_raw}` is in the future beyond "
+            f"{int(_CLOCK_SKEW_TOLERANCE_SECONDS)}s clock-skew tolerance."
         )
-    return generated.encode("utf-8")
+    if age_seconds > max_age_hours * 3600.0:
+        age_hours = age_seconds / 3600.0
+        return (
+            f"receipt expired: age {age_hours:.2f}h exceeds "
+            f"max_age_hours {_format_number(max_age_hours)}."
+        )
+    return None
+
+
+def _decode_timeout_chunk(chunk: str | bytes | None) -> str:
+    if chunk is None:
+        return ""
+    if isinstance(chunk, bytes):
+        return chunk.decode("utf-8", errors="replace")
+    return chunk
+
+
+def _sanitize_output(text: str, secret: bytes) -> str:
+    if not text:
+        return text
+    out = text
+    for candidate_secret in (
+        secret.decode("utf-8", errors="ignore"),
+        os.environ.get("SDLC_LIVE_RECEIPT_KEY", "").strip(),
+    ):
+        if candidate_secret:
+            out = out.replace(candidate_secret, "[REDACTED]")
+    return out
 
 
 def _canonical_signable_payload(receipt: dict[str, Any]) -> bytes:
@@ -174,6 +407,8 @@ def mint_receipt(
     cfg: dict[str, Any],
     *,
     suite_filter: str | None = None,
+    key_file: str | None = None,
+    suite_timeout: float | None = None,
 ) -> int:
     suites_cfg = cfg.get("suites") or {}
     if not isinstance(suites_cfg, dict) or not suites_cfg:
@@ -186,10 +421,39 @@ def mint_receipt(
             print(f"verify-live-receipt: unknown suite `{name}`.", file=sys.stderr)
             return 1
 
+    suite_timeouts: dict[str, float] = {}
+    for name in target_names:
+        spec = suites_cfg[name]
+        if not isinstance(spec, dict):
+            print(f"verify-live-receipt: suite `{name}` config must be an object.", file=sys.stderr)
+            return 1
+        if suite_timeout is not None:
+            raw_to: Any = suite_timeout
+            to_label = "--suite-timeout"
+        elif "timeout_seconds" in spec and spec["timeout_seconds"] is not None:
+            raw_to = spec["timeout_seconds"]
+            to_label = f"suite `{name}` timeout_seconds"
+        elif "default_timeout_seconds" in cfg and cfg["default_timeout_seconds"] is not None:
+            raw_to = cfg["default_timeout_seconds"]
+            to_label = "default_timeout_seconds"
+        else:
+            raw_to = _DEFAULT_TIMEOUT_SECONDS
+            to_label = "default_timeout_seconds"
+        try:
+            suite_timeouts[name] = _parse_positive_finite(raw_to, to_label)
+        except ValueError as exc:
+            print(f"verify-live-receipt: {exc}", file=sys.stderr)
+            return 1
+
     receipt_rel = str(cfg.get("receipt_path") or ".playwright-mcp/live-verification-receipt.json")
-    secret_rel = str(cfg.get("secret_file") or ".git/sdlc-live-receipt.key")
-    secret = _load_or_create_secret(repo, secret_rel, create=True)
-    assert secret is not None
+    try:
+        secret = _resolve_and_validate_key_secret(repo, cfg, key_file=key_file, create=True)
+    except _KeyGuardError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if secret is None:
+        print("verify-live-receipt: could not resolve HMAC signing key.", file=sys.stderr)
+        return 1
 
     receipt_path = repo / receipt_rel
     existing_suites: dict[str, Any] = {}
@@ -214,13 +478,35 @@ def mint_receipt(
         if not isinstance(cmd, list) or not cmd:
             print(f"verify-live-receipt: suite `{name}` has no valid command list.", file=sys.stderr)
             return 1
+        timeout_val = suite_timeouts[name]
         start = time.monotonic()
-        done = subprocess.run([str(c) for c in cmd], cwd=repo, capture_output=True, text=True)
+        try:
+            done = subprocess.run(
+                [str(c) for c in cmd],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                timeout=timeout_val,
+            )
+        except subprocess.TimeoutExpired as exc:
+            out_snip = _sanitize_output(
+                _decode_timeout_chunk(exc.stdout) + _decode_timeout_chunk(exc.stderr),
+                secret,
+            )[-500:]
+            msg = (
+                f"verify-live-receipt: ERROR: suite '{name}' timed out after "
+                f"{_format_number(timeout_val)}s"
+            )
+            if out_snip:
+                msg = f"{msg}\n{out_snip}"
+            print(msg, file=sys.stderr)
+            return 1
         duration_ms = int((time.monotonic() - start) * 1000)
         if done.returncode != 0:
+            err_snip = _sanitize_output((done.stdout + done.stderr)[-1500:], secret)
             print(
                 f"verify-live-receipt: suite `{name}` FAILED (exit {done.returncode}).\n"
-                f"{(done.stdout + done.stderr)[-1500:]}",
+                f"{err_snip}",
                 file=sys.stderr,
             )
             return 1
@@ -256,11 +542,25 @@ def verify_receipt(
     for_pr: bool = False,
     for_ship: bool = False,
     plan: str | None = None,
+    key_file: str | None = None,
+    max_age_hours: float | None = None,
+    now: dt.datetime | None = None,
 ) -> int:
     _ = plan
     suites_cfg = cfg.get("suites") or {}
     if not isinstance(suites_cfg, dict) or not suites_cfg:
         return 0
+
+    raw_max_age: Any = (
+        max_age_hours
+        if max_age_hours is not None
+        else cfg.get("max_age_hours", _DEFAULT_MAX_AGE_HOURS)
+    )
+    try:
+        effective_max_age = _parse_positive_finite(raw_max_age, "max_age_hours")
+    except ValueError as exc:
+        print(f"verify-live-receipt: {exc}", file=sys.stderr)
+        return 1
 
     required_suites: list[str] = []
     if for_pr and not for_ship:
@@ -289,6 +589,12 @@ def verify_receipt(
     secret_rel = str(cfg.get("secret_file") or ".git/sdlc-live-receipt.key")
     receipt_path = repo / receipt_rel
 
+    try:
+        secret = _resolve_and_validate_key_secret(repo, cfg, key_file=key_file, create=False)
+    except _KeyGuardError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
     if not receipt_path.is_file():
         print(
             f"verify-live-receipt: missing `{receipt_rel}` for required suite(s): "
@@ -297,10 +603,9 @@ def verify_receipt(
         )
         return 1
 
-    secret = _load_or_create_secret(repo, secret_rel, create=False)
     if secret is None:
         print(
-            f"verify-live-receipt: missing HMAC signing key `{secret_rel}`; "
+            f"verify-live-receipt: missing HMAC signing key `{key_file or secret_rel}`; "
             "re-mint receipt via `python3 scripts/verify_live_receipt.py --mint`.",
             file=sys.stderr,
         )
@@ -327,6 +632,11 @@ def verify_receipt(
             "(receipt was forged or edited outside verify_live_receipt.py).",
             file=sys.stderr,
         )
+        return 1
+
+    ts_err = _validate_receipt_timestamp(receipt, effective_max_age, now=now)
+    if ts_err is not None:
+        print(f"verify-live-receipt: {ts_err}", file=sys.stderr)
         return 1
 
     suites_data = receipt.get("suites") or {}
@@ -374,6 +684,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--for-pr", action="store_true", help="Verify suites touched by branch diff")
     parser.add_argument("--for-ship", action="store_true", help="Verify all ship-required suites")
     parser.add_argument("--plan", default=None, help="Plan path being marked shipped (informational)")
+    parser.add_argument("--key-file", default=None, help="Explicit HMAC signing key path")
+    parser.add_argument(
+        "--max-age-hours",
+        type=float,
+        default=None,
+        help="Override max_age_hours TTL during --verify",
+    )
+    parser.add_argument(
+        "--suite-timeout",
+        type=float,
+        default=None,
+        help="Override per-suite execution timeout in seconds during --mint",
+    )
     args = parser.parse_args(raw_argv)
 
     repo = pathlib.Path(args.repo_root).resolve()
@@ -396,8 +719,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.mint:
-        return mint_receipt(repo, cfg, suite_filter=args.suite)
-    return verify_receipt(repo, cfg, for_pr=args.for_pr, for_ship=args.for_ship, plan=args.plan)
+        return mint_receipt(
+            repo,
+            cfg,
+            suite_filter=args.suite,
+            key_file=args.key_file,
+            suite_timeout=args.suite_timeout,
+        )
+    return verify_receipt(
+        repo,
+        cfg,
+        for_pr=args.for_pr,
+        for_ship=args.for_ship,
+        plan=args.plan,
+        key_file=args.key_file,
+        max_age_hours=args.max_age_hours,
+    )
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ from ai_sdlc import __version__
 from ai_sdlc.agent.review_agent import ReviewAgent
 from ai_sdlc.models.review import ReviewReport, Severity, Verdict
 from ai_sdlc.tools.diff_parser import DiffParser, _normalize_diff_path
+from ai_sdlc.tools.drift_detector import DriftDetector
 from ai_sdlc.tools.github_publisher import GitHubReviewPublisher
 from ai_sdlc.tools.spec_matcher import discover_branch_spec
 
@@ -266,7 +267,68 @@ def main() -> None:
         help="GitHub owner/repo slug (defaults to GITHUB_REPOSITORY environment variable)",
     )
 
+    # 3. Deterministic Stage 6 spec-vs-code drift audit command
+    drift_parser = subparsers.add_parser(
+        "drift", help="Audit approved specs against live code and architectural boundaries"
+    )
+    drift_parser.add_argument(
+        "--repo-root",
+        default=".",
+        help="Repository root directory (default: current directory)",
+    )
+    drift_parser.add_argument(
+        "--guard-config",
+        default=None,
+        help="Path to guard config JSON (defaults to sdlc-guard.json or .sdlc/guard.json)",
+    )
+    drift_parser.add_argument(
+        "--format",
+        choices=["markdown", "text", "json"],
+        default="markdown",
+        help="Output format (default: markdown)",
+    )
+    drift_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON drift report (overrides --format)",
+    )
+    drift_parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit with code 1 when drift errors are found",
+    )
+    drift_parser.add_argument(
+        "--fail-on-warnings",
+        action="store_true",
+        help="Treat warnings as failures under --strict (exit 1 when summary.total > 0)",
+    )
+
     args = parser.parse_args()
+
+    if args.command == "drift":
+        try:
+            detector = DriftDetector(
+                repo_root=args.repo_root,
+                guard_config=args.guard_config,
+            )
+            drift_report = detector.scan(
+                strict=bool(args.strict),
+                fail_on_warnings=bool(args.fail_on_warnings),
+            )
+        except (OSError, ValueError) as exc:
+            print(f"drift: ERROR: {exc}", file=sys.stderr)
+            sys.exit(2)
+
+        if args.json or args.format == "json":
+            print(json.dumps(drift_report.to_dict(), indent=2))
+        elif args.format == "text":
+            print(drift_report.to_text())
+        else:
+            print(drift_report.to_markdown())
+
+        if args.strict and not drift_report.passed:
+            sys.exit(1)
+        sys.exit(0)
 
     provider: Optional[str] = getattr(args, "provider", None)
     if getattr(args, "use_gemini", False):

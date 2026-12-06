@@ -3,7 +3,7 @@
 # Enforce project-local UV cache to avoid touching external environment or ~/.cache
 export UV_CACHE_DIR ?= $(CURDIR)/.uv_cache
 
-.PHONY: default all help init install-hooks verify verify-fast build-bootstrap test lint typecheck eval format doctor new-intent review-pr release release-push release-remote audit clean
+.PHONY: default all help init install-hooks verify verify-fast build-bootstrap test lint typecheck eval check-bands format doctor new-intent drift review-pr release release-push release-remote audit clean
 
 default: help
 
@@ -21,9 +21,11 @@ help:
 	@echo "  make lint           - Run syntax & code style linters"
 	@echo "  make typecheck      - Run mypy static type ratchet against src and scripts"
 	@echo "  make eval           - Run continuous AI regression evaluation suite"
+	@echo "  make check-bands    - Evaluate Stage 6 statistical control bands (bands.yaml)"
 	@echo "  make format         - Format codebase according to project standards"
 	@echo "  make doctor         - Run read-only workspace health diagnostics (supports ARGS='--json --strict')"
 	@echo "  make new-intent     - Scaffold a new Stage 1 intent artifact (Usage: make new-intent TITLE='...')"
+	@echo "  make drift          - Run deterministic Stage 6 spec-vs-code drift audit"
 	@echo "  make review-pr      - Run AI code review on current branch diff against main"
 	@echo "  make release        - Cut and tag a new release locally (Usage: make release VERSION=v1.X.X)"
 	@echo "  make release-push   - Cut, tag, and push release tag (Usage: make release-push VERSION=v1.X.X)"
@@ -95,6 +97,9 @@ doctor:
 eval:
 	@python3 ./evals/run_evals.py
 
+check-bands:
+	@PYTHONPATH="$${PYTHONPATH:+$${PYTHONPATH}:}src" python3 ./scripts/check-control-bands.py
+
 format:
 	@echo "✨ Formatting codebase..."
 	@if command -v uv >/dev/null 2>&1; then \
@@ -108,6 +113,9 @@ new-intent:
 		exit 1; \
 	fi
 	@bash ./scripts/new-intent.sh "$(TITLE)"
+
+drift:
+	@PYTHONPATH="$${PYTHONPATH:+$${PYTHONPATH}:}src" python3 -m ai_sdlc.cli drift
 
 review-pr:
 	@PYTHONPATH="$${PYTHONPATH:+$${PYTHONPATH}:}src" python3 -m ai_sdlc.cli review-pr --base origin/main

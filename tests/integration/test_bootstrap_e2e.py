@@ -539,6 +539,12 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertIn(".superpowers/", gitignore)
             self.assertIn(".playwright-mcp/", gitignore)
             self.assertIn(".sdlc/.backup/", gitignore)
+            self.assertIn("evals/last-results.json", gitignore)
+
+            bands_text = (target / ".sdlc" / "bands.yaml").read_text(encoding="utf-8")
+            self.assertIn('version: "2.0.0"', bands_text)
+            self.assertIn("defaults:", bands_text)
+            self.assertIn("sigma:", bands_text)
 
             self.assertEqual(
                 json.loads((target / ".sdlc" / "boundaries.json").read_text(encoding="utf-8")),
@@ -550,6 +556,9 @@ class TestBootstrapE2E(unittest.TestCase):
 
             eval_res = _run(["make", "eval"], target)
             self.assertEqual(eval_res.returncode, 0, eval_res.stdout + eval_res.stderr)
+            self.assertTrue((target / "evals" / "last-results.json").is_file())
+            git_porcelain = _run(["git", "status", "--porcelain"], target)
+            self.assertNotIn("evals/last-results.json", git_porcelain.stdout)
 
             # Option B check_docs_chain.py must fail on a new spec missing Mermaid diagrams
             bad_spec = target / "docs" / "specs" / "2026-12-02-missing-mermaid-design.md"
@@ -1655,6 +1664,7 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertNotIn(".claude/commands", gi_text)
             self.assertNotIn("!.claude/skills/", gi_text)
             self.assertIn(".sdlc/.backup/", gi_text)
+            self.assertIn("evals/last-results.json", gi_text)
             self.assertEqual(_run(["make", "verify"], target).returncode, 0)
 
             backups_before = sorted((target / ".sdlc" / ".backup").iterdir())

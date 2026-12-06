@@ -33,6 +33,7 @@ import argparse
 import datetime
 import fnmatch
 import json
+import math
 import re
 import shlex
 import subprocess
@@ -73,6 +74,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "enable_affected_tests_gate": False,
     "enable_live_receipt_gate": False,
     "live_receipt_path": ".playwright-mcp/live-verification-receipt.json",
+    "live_receipt_max_age_hours": 24,
 }
 
 EM_DASH = "\u2014"
@@ -94,7 +96,7 @@ _FILE_MAP_SECTION = re.compile(
 )
 _BACKTICK_TOKEN = re.compile(r"`([^`]+)`")
 _SAFE_RECEIPT_READ_CMD = re.compile(
-    r"\A\s*(?:python3?\s+\S*verify_live_receipt\.py(?:\s+[^>|;&`\n]*)?|"
+    r"\A\s*(?:(?:[^\s>|;&`]+/)?python(?:\d+(?:\.\d+)*)?\s+\S*verify_live_receipt\.py(?:\s+[^>|;&`\n]*)?|"
     r"(?:cat|jq|ls|stat)\s+[^>|;&`\n]*|"
     r"git\s+(?:commit|log|diff|show|status|grep)\b[^>|;&`]*)\s*\Z",
     re.DOTALL,
@@ -3188,6 +3190,23 @@ def _resolve_gate_script(repo_root: Path, script_rel: str) -> Path | None:
     return script
 
 
+def _validated_live_receipt_max_age_hours(cfg: dict[str, Any]) -> tuple[str | None, str | None]:
+    raw = cfg.get("live_receipt_max_age_hours", 24)
+    if (
+        isinstance(raw, bool)
+        or not isinstance(raw, (int, float))
+        or not math.isfinite(float(raw))
+        or float(raw) <= 0
+    ):
+        return None, (
+            f"SDLC Policy Violation: invalid live_receipt_max_age_hours (`{raw!r}`); "
+            "must be a finite positive number."
+        )
+    val = float(raw)
+    arg = str(int(val)) if val.is_integer() else str(val)
+    return arg, None
+
+
 def _run_gate_script(
     repo_root: Path, script_rel: str, extra_args: list[str] | None = None, timeout: float = 10.0
 ) -> tuple[int, str]:
@@ -3424,12 +3443,24 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
                 f"reported chain violations.\n{out[-1200:]}"
             )
         if cfg.get("enable_live_receipt_gate"):
+            max_age_arg, max_age_err = _validated_live_receipt_max_age_hours(cfg)
+            if max_age_err is not None or max_age_arg is None:
+                return _deny(
+                    max_age_err or "SDLC Policy Violation: invalid live_receipt_max_age_hours."
+                )
             code, out = _run_gate_script(
                 repo_root,
                 "scripts/verify_live_receipt.py",
-                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+                [
+                    "--repo-root",
+                    str(repo_root),
+                    "--verify",
+                    "--for-pr",
+                    "--max-age-hours",
+                    max_age_arg,
+                ],
             )
-            if code == 1:
+            if code != 0:
                 return _deny(
                     "SDLC Policy Violation: live verification receipt check failed before commit.\n"
                     f"{out[-1200:]}"
@@ -3452,12 +3483,24 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
                 f"reported chain violations.\n{out[-1200:]}"
             )
         if cfg.get("enable_live_receipt_gate"):
+            max_age_arg, max_age_err = _validated_live_receipt_max_age_hours(cfg)
+            if max_age_err is not None or max_age_arg is None:
+                return _deny(
+                    max_age_err or "SDLC Policy Violation: invalid live_receipt_max_age_hours."
+                )
             code, out = _run_gate_script(
                 repo_root,
                 "scripts/verify_live_receipt.py",
-                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+                [
+                    "--repo-root",
+                    str(repo_root),
+                    "--verify",
+                    "--for-pr",
+                    "--max-age-hours",
+                    max_age_arg,
+                ],
             )
-            if code == 1:
+            if code != 0:
                 return _deny(
                     "SDLC Policy Violation: live verification receipt check failed before push.\n"
                     f"{out[-1200:]}"
@@ -3465,12 +3508,24 @@ def check_bash(command: str, repo_root: Path, cfg: dict[str, Any]) -> dict[str, 
 
     if has_pr_create:
         if cfg.get("enable_live_receipt_gate"):
+            max_age_arg, max_age_err = _validated_live_receipt_max_age_hours(cfg)
+            if max_age_err is not None or max_age_arg is None:
+                return _deny(
+                    max_age_err or "SDLC Policy Violation: invalid live_receipt_max_age_hours."
+                )
             code, out = _run_gate_script(
                 repo_root,
                 "scripts/verify_live_receipt.py",
-                ["--repo-root", str(repo_root), "--verify", "--for-pr"],
+                [
+                    "--repo-root",
+                    str(repo_root),
+                    "--verify",
+                    "--for-pr",
+                    "--max-age-hours",
+                    max_age_arg,
+                ],
             )
-            if code == 1:
+            if code != 0:
                 return _deny(
                     f"SDLC Policy Violation: live verification receipt check failed.\n{out[-1200:]}"
                 )
@@ -3647,12 +3702,26 @@ def check_write(
             if not marking_shipped and edits is not None:
                 marking_shipped = any(bool(_STATUS_SHIPPED_LINE.search(repl)) for _, repl in edits)
             if marking_shipped:
+                max_age_arg, max_age_err = _validated_live_receipt_max_age_hours(cfg)
+                if max_age_err is not None or max_age_arg is None:
+                    return _deny(
+                        max_age_err or "SDLC Policy Violation: invalid live_receipt_max_age_hours."
+                    )
                 code, out = _run_gate_script(
                     repo_root,
                     "scripts/verify_live_receipt.py",
-                    ["--repo-root", str(repo_root), "--verify", "--for-ship", "--plan", rel],
+                    [
+                        "--repo-root",
+                        str(repo_root),
+                        "--verify",
+                        "--for-ship",
+                        "--plan",
+                        rel,
+                        "--max-age-hours",
+                        max_age_arg,
+                    ],
                 )
-                if code == 1:
+                if code != 0:
                     return _deny(
                         "SDLC Policy Violation: cannot mark plan `status: shipped` without a valid "
                         f"live verification receipt.\n{out[-1200:]}"
