@@ -125,6 +125,7 @@ class TestRepositoryWorkflows(unittest.TestCase):
 
     def test_compat_py39_job(self):
         job = _load("ci.yml")["jobs"]["compat-py39"]
+        self.assertEqual(job["runs-on"], "ubuntu-24.04")
         setup = [s for s in job["steps"] if s.get("uses") == "actions/setup-python@v7"]
         self.assertEqual(len(setup), 1)
         self.assertEqual(str(setup[0]["with"]["python-version"]), "3.9")

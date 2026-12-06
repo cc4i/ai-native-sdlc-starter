@@ -72,6 +72,7 @@ _NOT_A_PATH = re.compile(
     | ^docs/reviews/00X-
     | ^docs/intent/000-   # only validated if repo has it; real files resolve
     | ^\.sdlc/\.backup/   # gitignored updater snapshots created lazily
+    | ^evals/last-results\.json$  # gitignored eval run output written lazily
     """,
     re.X,
 )

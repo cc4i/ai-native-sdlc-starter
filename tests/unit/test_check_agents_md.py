@@ -169,6 +169,14 @@ class TestCheckAgentsMd(unittest.TestCase):
                 if expected_rc == 0:
                     self.assertIn("Python 3.14 consistent", without_toml.stdout)
 
+    def test_gitignored_eval_last_results_path_allowed_when_missing(self):
+        (self.repo / "evals").mkdir()
+        (self.repo / "AGENTS.md").write_text(
+            "# AGENTS\nRuns `evals/last-results.json`.\n", encoding="utf-8"
+        )
+        res = self._run()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
