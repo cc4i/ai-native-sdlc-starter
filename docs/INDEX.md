@@ -29,7 +29,7 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 |---|---|---|---|
 | [2026-12-06-closed-loop-stage6-and-evals-intent.md](intent/2026-12-06-closed-loop-stage6-and-evals-intent.md) | intent | accepted | - |
 | [2026-12-06-closed-loop-stage6-and-evals-design.md](specs/2026-12-06-closed-loop-stage6-and-evals-design.md) | spec | approved | - |
-| [2026-12-06-closed-loop-stage6-and-evals-plan.md](plans/2026-12-06-closed-loop-stage6-and-evals-plan.md) | plan | draft | - |
+| [2026-12-06-closed-loop-stage6-and-evals-plan.md](plans/2026-12-06-closed-loop-stage6-and-evals-plan.md) | plan | in-progress | - |
 
 ## concise-readme
 

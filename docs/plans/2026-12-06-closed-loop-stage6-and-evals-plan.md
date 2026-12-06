@@ -1,9 +1,9 @@
 ---
 slug: closed-loop-stage6-and-evals
 kind: plan
-status: draft
-# approved_by: <human name>  (set with status: approved, only on explicit human instruction)
-# approved_on: YYYY-MM-DD
+status: in-progress
+approved_by: Maintainer
+approved_on: 2026-12-06
 parent: docs/specs/2026-12-06-closed-loop-stage6-and-evals-design.md
 ---
 
@@ -12,6 +12,7 @@ parent: docs/specs/2026-12-06-closed-loop-stage6-and-evals-design.md
 **Linked Spec**: [`2026-12-06-closed-loop-stage6-and-evals-design.md`](../specs/2026-12-06-closed-loop-stage6-and-evals-design.md)  
 **Author**: Phase 6 Architect (`p6-architect`)  
 **Date**: 2026-12-06  
+**Approval**: Approved by Maintainer on 2026-12-06 (explicit chat instruction)  
 
 ---
 
