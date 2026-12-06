@@ -676,10 +676,7 @@ def _persist_results(results_path: Path, run_record: dict[str, Any]) -> None:
         tmp_path = None
     finally:
         if tmp_path is not None:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
+            Path(tmp_path).unlink(missing_ok=True)
 
 
 def _resolve_cli_path(raw: str, root: Path) -> Path:
