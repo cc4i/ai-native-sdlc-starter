@@ -104,8 +104,8 @@ This plan delivers all 4 user stories, Scenarios 1.1-4.3, and §3.1-§3.4 contra
 
 ### Execution Group 0: Pre-Flight Coordination (Sequential)
 
-- [ ] **0.1**: Verify branch `feat/adopt-foreign-sdlc-polish`, approved spec `docs/specs/2026-12-07-adopt-foreign-sdlc-polish-design.md` (`status: approved`, `approved_by: Maintainer`, `approved_on: 2026-12-07`), and promoted/active plan `docs/plans/2026-12-07-adopt-foreign-sdlc-polish-plan.md` (`status: approved` -> `status: in-progress`).
-- [ ] **0.2**: Edit `sdlc-guard.json` to set `"enable_stop_gate": false` transiently before spawning parallel `share`-workspace workers (restored in Track C).
+- [x] **0.1**: Verify branch `feat/adopt-foreign-sdlc-polish`, approved spec `docs/specs/2026-12-07-adopt-foreign-sdlc-polish-design.md` (`status: approved`, `approved_by: Maintainer`, `approved_on: 2026-12-07`), and promoted/active plan `docs/plans/2026-12-07-adopt-foreign-sdlc-polish-plan.md` (`status: approved` -> `status: in-progress`).
+- [x] **0.2**: Edit `sdlc-guard.json` to set `"enable_stop_gate": false` transiently before spawning parallel `share`-workspace workers (restored in Track C).
 
 ---
 
@@ -114,7 +114,7 @@ This plan delivers all 4 user stories, Scenarios 1.1-4.3, and §3.1-§3.4 contra
 **Owned paths (100% disjoint)**: `scripts/bootstrap/engine/constants.py`, `scripts/bootstrap/engine/inspect_repo.py`, `tests/unit/test_bootstrap_engine.py`.
 
 1. **Red: Author Track A Unit Tests**:
-   - [ ] **A1**: In `tests/unit/test_bootstrap_engine.py`, preserve **all 12 existing `(char)` tests verbatim**:
+   - [x] **A1**: In `tests/unit/test_bootstrap_engine.py`, preserve **all 12 existing `(char)` tests verbatim**:
      - `TestConstants`: `test_constants_and_resolvers`
      - `TestCorpus`: `test_load_corpus_from_file_and_pyz_and_known_upstream`
      - `TestInspectRepo`: `test_provenance_classification_priority_with_foreign_before_review_only`, `test_detect_stacks_polyglot_order_and_toml_multiline_parser`, `test_inherited_root_stamps_gitignore_case_symlinks_and_unspeced`
@@ -128,11 +128,11 @@ This plan delivers all 4 user stories, Scenarios 1.1-4.3, and §3.1-§3.4 contra
      - `inspect_claude_guard(repo)` read-only `ast.parse` extraction (confirming zero import/execution via top-level side-effect marker in fixture) for `PROTECTED` / `PROTECTED_PATHS` (including `frozenset`/`set`/`tuple`/`list` wrappers, deduplicated preserving order), `EM_DASH`, `_COAUTHOR` / `COAUTHOR` (`str` and `re.compile(...)`), `LIVE_RECEIPT_REL`, and `def check_live_receipt*` (`FunctionDef` / `AsyncFunctionDef`), plus non-literal dynamic fallback (`dynamic_flags`) and `SyntaxError` / `UnicodeDecodeError` (`parse_error`, zero silent swallows).
 
 2. **Green: Implement Constants & Static Inspection Helpers**:
-   - [ ] **A2**: Update `scripts/bootstrap/engine/constants.py` to define `RETIRED_SDLC_AGENTS` (exact 23 stems per Spec §3.4.3), `SDLC_AGENT_HINT_KEYWORDS` (exact 17 substrings per Spec §3.4.3), and `CLAUDE_GUARD_HOOK_CMD` (exact cwd-safe shell command per Spec §3.4.2).
-   - [ ] **A3**: Update `scripts/bootstrap/engine/inspect_repo.py` to define `ClaudeGuardInspection` (frozen dataclass per Spec §3.3.3), `custom_docs_chain_exempts_roadmap(repo)` (Spec §3.4.1), `inspect_claude_guard(repo, *, git_tracked=None)` (Spec §3.4.4, `ast.parse` only, explicit `except (OSError, UnicodeDecodeError, SyntaxError) as exc:` with zero `AST-004` silent swallow), and append `roadmap_exempted`, `has_antigravity_hooks`, `has_claude_guard`, and `claude_guard` with backward-compatible defaults to `RepoInspection` populated in `inspect_repo()`. Keep `_detect_custom_skills` and `_detect_custom_agents` untouched.
+   - [x] **A2**: Update `scripts/bootstrap/engine/constants.py` to define `RETIRED_SDLC_AGENTS` (exact 23 stems per Spec §3.4.3), `SDLC_AGENT_HINT_KEYWORDS` (exact 17 substrings per Spec §3.4.3), and `CLAUDE_GUARD_HOOK_CMD` (exact cwd-safe shell command per Spec §3.4.2).
+   - [x] **A3**: Update `scripts/bootstrap/engine/inspect_repo.py` to define `ClaudeGuardInspection` (frozen dataclass per Spec §3.3.3), `custom_docs_chain_exempts_roadmap(repo)` (Spec §3.4.1), `inspect_claude_guard(repo, *, git_tracked=None)` (Spec §3.4.4, `ast.parse` only, explicit `except (OSError, UnicodeDecodeError, SyntaxError) as exc:` with zero `AST-004` silent swallow), and append `roadmap_exempted`, `has_antigravity_hooks`, `has_claude_guard`, and `claude_guard` with backward-compatible defaults to `RepoInspection` populated in `inspect_repo()`. Keep `_detect_custom_skills` and `_detect_custom_agents` untouched.
 
 3. **Refactor & Track A Scoped Verify (do NOT run `make verify` or `build_bootstrap.py --check`)**:
-   - [ ] **A4**: Clean up types/docstrings for Python 3.9+ compatibility and run scoped checks with isolated `/tmp/*-polish-a` directories:
+   - [x] **A4**: Clean up types/docstrings for Python 3.9+ compatibility and run scoped checks with isolated `/tmp/*-polish-a` directories:
      - `mkdir -p /tmp/pytest-polish-a /tmp/ruff-polish-a /tmp/mypy-polish-a`
      - `TMPDIR=/tmp/pytest-polish-a .venv/bin/pytest -o cache_dir=/tmp/pytest-polish-a/cache --basetemp=/tmp/pytest-polish-a/tmp tests/unit/test_bootstrap_engine.py`
      - `.venv/bin/ruff check --cache-dir /tmp/ruff-polish-a scripts/bootstrap/engine/constants.py scripts/bootstrap/engine/inspect_repo.py tests/unit/test_bootstrap_engine.py`
@@ -146,17 +146,17 @@ This plan delivers all 4 user stories, Scenarios 1.1-4.3, and §3.1-§3.4 contra
 **Owned paths (100% disjoint)**: `.agents/agents/product-owner.md`, `.codex/agents/product-owner.toml`, `.github/agents/product-owner.agent.md`, `scripts/bootstrap/templates/AGENTS.md`, `scripts/bootstrap/templates/README.md`, `.agents/skills/adopt-sdlc/SKILL.md`, `tests/unit/test_multi_tool_directives.py`.
 
 1. **Red: Author Surface, Template & Skill Contract Tests**:
-   - [ ] **B1**: In `tests/unit/test_multi_tool_directives.py`, preserve **all 29 existing `(char)` tests verbatim**:
+   - [x] **B1**: In `tests/unit/test_multi_tool_directives.py`, preserve **all 29 existing `(char)` tests verbatim**:
      - `test_agent_surfaces_check_passes`, `test_directive_files_and_retired_surfaces`, `test_core_sdlc_rules_live_in_agents_md`, `test_trigger_and_tool_matrices`, `test_skill_catalog`, `test_former_commands_absorbed_into_skills`, `test_subagent_catalog_and_claude_symlinks`, `test_generated_adapters_present`, `test_guard_wired_for_hook_capable_harnesses`, `test_dsh_directives`, `test_uv_cache_isolation_in_scripts_and_makefile`, `test_verify_runs_agent_surfaces_check`, `test_tier1_verifier_tdd_skill_lessons_and_gitignore`, `test_spec_template_and_authoring_guides_require_mermaid_diagrams`, `test_egm_native_primitives_and_repo_enablement`, `test_v2_bounded_convergence_and_clean_native_reviewer_references`, `test_companion_plugin_registry`, `test_rule2_human_instructed_approval_text`, `test_engineer_never_stamps_shipped`, `test_plan_template_has_ship_group_and_stamp_comments`, `test_spec_template_sign_off_mirrors_front_matter`, `test_pr_review_stamps_shipped_with_ship_box`, `test_every_skill_has_guardrail_sections`, `test_secure_api_checklist_ids_and_owasp_coverage`, `test_bug_fix_skill_contract`, `test_tdd_description_no_longer_claims_bug_entry`, `test_layout_token_sources_present`, `test_adopt_sdlc_skill_contract`, `test_polyglot_scaffold_templates`.
      Extend `test_adopt_sdlc_skill_contract` (preserving `<= 600` words, `description <= 1024`, `## Do NOT use when` + `## Output checklist` bullets, zero `LEGACY_TOKENS`, zero Rule 10 unknown phrases, literal `scripts/` and `` `sdlc-guard.json` ``, zero forbidden `.sdlc/scripts/` / `.sdlc/guard.json` / `@SDLC_SCRIPTS_REL@` / `@GUARD_CFG_REL@` literals) to assert `.claude/` consolidation, retired vs bespoke triage (`custom-agent-sdlc-check`), `_agents/*.json` pruning, `00-ROADMAP.md` skip, hook deduplication, and deferred `` `sdlc-guard.json` `` instructions; add assertions confirming bare `00-ROADMAP.md` citations (zero `docs/plans/00-ROADMAP.md`) across `.agents/agents/product-owner.md`, `.codex/agents/product-owner.toml`, `.github/agents/product-owner.agent.md`, `scripts/bootstrap/templates/AGENTS.md`, and `scripts/bootstrap/templates/README.md` (with line 3 badge target `(docs/plans/README.md)`).
 
 2. **Green: Update Surfaces, Templates & `adopt-sdlc` Skill**:
-   - [ ] **B2**: Update `.agents/agents/product-owner.md` lines 3, 14, and 21 to cite `00-ROADMAP.md (when present)` per Spec §3.4.1, and regenerate `.codex/agents/product-owner.toml` and `.github/agents/product-owner.agent.md` via `python3 scripts/agent_surfaces.py sync --tools codex,copilot`.
-   - [ ] **B3**: Update `scripts/bootstrap/templates/AGENTS.md` line 100 (`; milestones in \`00-ROADMAP.md\` (when present).`) and `scripts/bootstrap/templates/README.md` line 3 (`(docs/plans/README.md)`) and line 38 (`` (`00-ROADMAP.md` when present). ``).
-   - [ ] **B4**: Update `.agents/skills/adopt-sdlc/SKILL.md` steps 2-4 and checklist per Spec §3.4.3 (`<= 600` words, zero `LEGACY_TOKENS`, zero Rule 10 unknown `` `<name>` subagent `` / `` `<name>` skill `` phrases, retaining `scripts/` and `` `sdlc-guard.json` ``, zero forbidden `.sdlc/*` / `@..._REL@` strings).
+   - [x] **B2**: Update `.agents/agents/product-owner.md` lines 3, 14, and 21 to cite `00-ROADMAP.md (when present)` per Spec §3.4.1, and regenerate `.codex/agents/product-owner.toml` and `.github/agents/product-owner.agent.md` via `python3 scripts/agent_surfaces.py sync --tools codex,copilot`.
+   - [x] **B3**: Update `scripts/bootstrap/templates/AGENTS.md` line 100 (`; milestones in \`00-ROADMAP.md\` (when present).`) and `scripts/bootstrap/templates/README.md` line 3 (`(docs/plans/README.md)`) and line 38 (`` (`00-ROADMAP.md` when present). ``).
+   - [x] **B4**: Update `.agents/skills/adopt-sdlc/SKILL.md` steps 2-4 and checklist per Spec §3.4.3 (`<= 600` words, zero `LEGACY_TOKENS`, zero Rule 10 unknown `` `<name>` subagent `` / `` `<name>` skill `` phrases, retaining `scripts/` and `` `sdlc-guard.json` ``, zero forbidden `.sdlc/*` / `@..._REL@` strings).
 
 3. **Refactor & Track B Scoped Verify (do NOT run `make verify`, `build_bootstrap.py --check`, or `test_bootstrap_embed_parity.py`)**:
-   - [ ] **B5**: Run scoped Track B verification with isolated `/tmp/*-polish-b` caches:
+   - [x] **B5**: Run scoped Track B verification with isolated `/tmp/*-polish-b` caches:
      - `mkdir -p /tmp/pytest-polish-b /tmp/ruff-polish-b`
      - `python3 scripts/agent_surfaces.py check`
      - `TMPDIR=/tmp/pytest-polish-b .venv/bin/pytest -o cache_dir=/tmp/pytest-polish-b/cache --basetemp=/tmp/pytest-polish-b/tmp tests/unit/test_multi_tool_directives.py tests/unit/test_docs_alignment.py tests/unit/test_readme_cleanliness.py`
@@ -169,10 +169,10 @@ This plan delivers all 4 user stories, Scenarios 1.1-4.3, and §3.1-§3.4 contra
 **Precondition**: Tracks A and B merged cleanly.
 
 1. **Join Check & Cleanup**:
-   - [ ] **C1**: Run join verification `python3 scripts/check_agents_md.py && python3 scripts/agent_surfaces.py check && python3 scripts/check_docs_chain.py`, and remove `/tmp/pytest-polish-a /tmp/ruff-polish-a /tmp/mypy-polish-a /tmp/pytest-polish-b /tmp/ruff-polish-b`.
+   - [x] **C1**: Run join verification `python3 scripts/check_agents_md.py && python3 scripts/agent_surfaces.py check && python3 scripts/check_docs_chain.py`, and remove `/tmp/pytest-polish-a /tmp/ruff-polish-a /tmp/mypy-polish-a /tmp/pytest-polish-b /tmp/ruff-polish-b`.
 
 2. **Red: Author Adopt, Update, Parity & E2E Tests**:
-   - [ ] **C2**: Update unit, parity, and E2E suites while preserving all existing `(char)` tests verbatim:
+   - [x] **C2**: Update unit, parity, and E2E suites while preserving all existing `(char)` tests verbatim:
      - `tests/unit/test_bootstrap_adopt_and_update.py` (**preserve all 16 `(char)` tests**: `TestCliExitContract` 4, `TestAdoptEngine` 9, `TestUpdateEngineSafety` 3): add/extend Story 1-4 tests per Spec §3.4.5 covering:
        - `00-ROADMAP.md` skipped (`not force`) + upstream backup + `roadmap-incompatible-docs-chain` conflict vs emitted when exempted/`gates`/`--force`;
        - `_agents/hooks.json` deduplication (`existing-antigravity-hooks` `info` + `abort_agents` `.agents/hooks.json` suppression);
@@ -184,21 +184,21 @@ This plan delivers all 4 user stories, Scenarios 1.1-4.3, and §3.1-§3.4 contra
      - `tests/integration/test_bootstrap_e2e.py` (**preserve all 57 `(char)` E2E tests**): update/extend `test_adopt_codahive_shaped_polyglot_foreign_sdlc_audit_and_apply` (reflecting `.claude/agents/verifier.md` catalog replacement while retaining bespoke non-catalog `.claude/agents/<bespoke>.md` moves and `../.claude/hooks/guard.py` assertion) and add Spec §3.4.5 E2E assertions covering skipped `00-ROADMAP.md`, zero `_CITATION`/`check_agents_md` `00-ROADMAP.md` errors on emitted `AGENTS.md`/`README.md`, deferred `.sdlc/guard.json`, `PreToolUse`-only cwd-safe `.agents/hooks.json` tested from both repo root and `.agents/` plus repeat `--adopt` & `--update` non-corruption, `_agents/hooks.json` deduplication, `.claude/{skills,agents}` symlink consolidation + `RETIRED_SDLC_AGENTS` removal + `.DS_Store` safety + `_agents/{skills,agents}.json` pruning, `_agents/rules/*` preservation, and `abort_agents=True` protection.
 
 3. **Green: Implement Hook, Update, Adopt, Guard Restore & Packer Updates**:
-   - [ ] **C3**: Update `scripts/bootstrap/engine/update.py`:
+   - [x] **C3**: Update `scripts/bootstrap/engine/update.py`:
      - `_render_hooks_for_claude_guard`: parse JSON via `json.loads` (returning `(None, upstream)` if parse fails or top-level is not `dict`), remove `"Stop"`, set `"command"` on every hook entry under `PreToolUse` to `CLAUDE_GUARD_HOOK_CMD`, and serialize as 2-space indented JSON ending with `"\n"`.
      - `_handle_surfaces_without_gates_hooks`: when `exact_regular_file(target, "_agents/hooks.json")` and `not force`, skip `.agents/hooks.json`, queue upstream snapshot + emit `[ADVISORY]`; else when `has_claude_guard`, always render `rewritten` (never pass unrewritten `agent_guard.py` `src_path` through), write `rewritten` + upstream snapshot + `[ADVISORY]` when `not exists_on_disk or force`, or silently emit `(rel, rewritten_file)` when `exists_on_disk and not force` so repeat `--adopt` (`UNCHANGED`), pristine older `guard.py` `--update` (`UPDATE`), and customized `.agents/hooks.json` (`WARN+SKIP`/`SKIP (user-owned)`) all work cleanly; retain `.claude/settings.json` deferral behavior.
      - `_execute_update` Phase B: skip writing `docs/plans/00-ROADMAP.md` when `"gates" not in active_set`, `not force`, `not custom_docs_chain_exempts_roadmap(target)`, and `dst_bytes is None` (queue upstream snapshot + `[ADVISORY]`); skip creating `.sdlc/guard.json` / `sdlc-guard.json` when `"gates" not in active_set`, `exact_regular_file(target, ".claude/hooks/guard.py", git_tracked=tracked)`, `not force`, and `dst_bytes is None` (queue upstream snapshot + `[ADVISORY]`). Keep `MANAGED_LEGACY_AGENTS` `_pristine()` preservation intact.
-   - [ ] **C4**: Update `scripts/bootstrap/engine/adopt.py`:
+   - [x] **C4**: Update `scripts/bootstrap/engine/adopt.py`:
      - `recommend_components(inspection)`: use `inspection.has_claude_guard or exact_regular_file(inspection.target, ".claude/hooks/guard.py")` when deciding `"gates"`.
      - `build_auto_baseline_guard(inspection, *, with_live_gate=False)`: inherit `protected_paths`, `forbid_em_dash`, `forbid_coauthored_by`, `enable_live_receipt_gate` (`bool(with_live_gate or inspection.claude_guard.enable_live_receipt_gate)`), and `live_receipt_path` (defaulting to `".playwright-mcp/live-verification-receipt.json"`), keeping exact 26 keys.
      - `_collect_conflicts(inspection: RepoInspection, recommended_components: Sequence[str] | None = None)` + `build_audit_report` passing `rec_components`: enforce mutually exclusive skill/agent conflict codes, emit `roadmap-incompatible-docs-chain` / `existing-antigravity-hooks` / `dormant-guard-config-deferred` only when `"gates" not in rec_set`, plus `guard-ast-dynamic`, `redundant-agents-pointer`, and `invalid-agents-pointer`.
      - `run_adopt`: guard `abort_agents` `.agents/hooks.json` `[MANUAL MIGRATION]` check with `and not exact_regular_file(resolved, "_agents/hooks.json")`; run `.claude/{skills,agents}` consolidation before `staged_files` and `staged_symlinks` when `"surfaces" in active_set` and `not abort_agents` (`CATALOG_*` backup+replace, `RETIRED_SDLC_AGENTS` backup+remove, bespoke move with `check_write_safety` + `SDLC_AGENT_HINT_KEYWORDS` `[ADVISORY]`, `.DS_Store` ignore/safe cleanup, symlink-to-dir safe skip, `if not dry_run:` on differing backups, `mutated = True` on live mutations, `_agents/rules/*` untouched, `../.agents/{skills,agents}` symlink creation + `files_map` entry, `_agents/{skills,agents}.json` backup+prune/retire strictly after symlink consolidation succeeds or would succeed under `--dry-run`); skip unexempted `docs/plans/00-ROADMAP.md` and dormant `.sdlc/guard.json` when `"gates" not in active_set` and `not force`; mirror `update.py:1981-1984` after the `staged_symlinks` loop (`if not dry_run and not abort_agents and "surfaces" in active_set:`) for `#62` Nit repeat `--adopt` symlink manifest retention; adjust `Next steps` item 1 when `.sdlc/guard.json` was deferred.
-   - [ ] **C5**: Restore `"enable_stop_gate": true` in `sdlc-guard.json`.
-   - [ ] **C6**: Update `docs/FEATURE-MAP.md` (Section 3 Standalone Project Bootstrapper) to document foreign-SDLC polish behaviors (`00-ROADMAP.md` skip & bare citations, `_agents/hooks.json` dedup & cwd-safe `PreToolUse`-only `.agents/hooks.json`, `.claude/` -> `.agents/` consolidation + `RETIRED_SDLC_AGENTS` + `_agents/*.json` pruning, AST-inherited & deferred `.sdlc/guard.json`), keeping existing `Verified against` stamp (`07aa686`) unchanged until Ship.
-   - [ ] **C7**: Rebuild `bootstrap.sh` via `make build-bootstrap` (`python3 scripts/build_bootstrap.py build`) and regenerate `docs/INDEX.md` via `python3 scripts/generate_docs_index.py`.
+   - [x] **C5**: Restore `"enable_stop_gate": true` in `sdlc-guard.json`.
+   - [x] **C6**: Update `docs/FEATURE-MAP.md` (Section 3 Standalone Project Bootstrapper) to document foreign-SDLC polish behaviors (`00-ROADMAP.md` skip & bare citations, `_agents/hooks.json` dedup & cwd-safe `PreToolUse`-only `.agents/hooks.json`, `.claude/` -> `.agents/` consolidation + `RETIRED_SDLC_AGENTS` + `_agents/*.json` pruning, AST-inherited & deferred `.sdlc/guard.json`), keeping existing `Verified against` stamp (`07aa686`) unchanged until Ship.
+   - [x] **C7**: Rebuild `bootstrap.sh` via `make build-bootstrap` (`python3 scripts/build_bootstrap.py build`) and regenerate `docs/INDEX.md` via `python3 scripts/generate_docs_index.py`.
 
 4. **Refactor, Full Verification, Impl Commit, Corpus Refresh & Re-Verify**:
-   - [ ] **C8**: Run full pre-commit verification suite:
+   - [x] **C8**: Run full pre-commit verification suite:
      - `make verify`
      - `CI=true make verify`
      - `make eval`
@@ -208,7 +208,7 @@ This plan delivers all 4 user stories, Scenarios 1.1-4.3, and §3.1-§3.4 contra
      - `python3 scripts/build_bootstrap.py --check`
      - `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`
      - `/usr/bin/python3 -m py_compile scripts/bootstrap/engine/*.py && /usr/bin/python3 bootstrap.sh --help`
-   - [ ] **C9**: Stage explicit paths (`git add -- <explicit paths>`) and commit implementation commit `<impl_sha>` on `feat/adopt-foreign-sdlc-polish` (`docs/FEATURE-MAP.md` updated in this branch). Then run `python3 scripts/build_bootstrap.py refresh-corpus && python3 scripts/build_bootstrap.py build`, re-run `make verify`, `CI=true make verify`, `make eval`, `make doctor`, `python3 scripts/build_bootstrap.py --check`, and `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, tick Group 0 + Track A-C + Section 5 checkboxes (`status: in-progress`, leaving `- [ ] **Ship**` unticked), regenerate `docs/INDEX.md`, and commit `scripts/bootstrap/corpus.json`, `bootstrap.sh`, `docs/INDEX.md`, and `docs/plans/2026-12-07-adopt-foreign-sdlc-polish-plan.md` with explicit `git add -- <paths>`.
+   - [x] **C9**: Stage explicit paths (`git add -- <explicit paths>`) and commit implementation commit `<impl_sha>` on `feat/adopt-foreign-sdlc-polish` (`docs/FEATURE-MAP.md` updated in this branch). Then run `python3 scripts/build_bootstrap.py refresh-corpus && python3 scripts/build_bootstrap.py build`, re-run `make verify`, `CI=true make verify`, `make eval`, `make doctor`, `python3 scripts/build_bootstrap.py --check`, and `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`, tick Group 0 + Track A-C + Section 5 checkboxes (`status: in-progress`, leaving `- [ ] **Ship**` unticked), regenerate `docs/INDEX.md`, and commit `scripts/bootstrap/corpus.json`, `bootstrap.sh`, `docs/INDEX.md`, and `docs/plans/2026-12-07-adopt-foreign-sdlc-polish-plan.md` with explicit `git add -- <paths>`.
 
 ---
 
@@ -240,9 +240,9 @@ This plan delivers all 4 user stories, Scenarios 1.1-4.3, and §3.1-§3.4 contra
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **P1**: `python3 scripts/generate_docs_index.py && python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits `0` after final corpus commit.
-- [ ] **P2**: `python3 scripts/build_bootstrap.py --check` and `python3 scripts/agent_surfaces.py check` exit `0`, with `38/14/38 = 90` embeds unchanged and zero `_CITATION` hits across all 40 `baseline`+`surfaces` embeds.
-- [ ] **P3**: `make verify` and `CI=true make verify` (`ruff`, `mypy_ratchet.py`, diff `check_todos.py` anti-shortcut gate, docs/index/directive/surface/boundary/feature-map checks, and full unit + integration pytest suites including all `62` preserved `(char)` unit tests across modified unit suites, all `57` preserved `(char)` E2E tests in `tests/integration/test_bootstrap_e2e.py`, and all new Story 1-4 tests) exit `0`.
-- [ ] **P4**: `make eval`, `make doctor`, `make drift`, and `make review-pr` exit `0`.
-- [ ] **P5**: `/usr/bin/python3 -m py_compile scripts/bootstrap/engine/*.py` and `/usr/bin/python3 bootstrap.sh --help` exit `0` on Python 3.9+.
-- [ ] **P6**: Zero anti-shortcut violations (`check_todos.py`), zero workstation home paths in tracked docs/configs, and zero nonexistent dated `docs/` citations.
+- [x] **P1**: `python3 scripts/generate_docs_index.py && python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits `0` after final corpus commit.
+- [x] **P2**: `python3 scripts/build_bootstrap.py --check` and `python3 scripts/agent_surfaces.py check` exit `0`, with `38/14/38 = 90` embeds unchanged and zero `_CITATION` hits across all 40 `baseline`+`surfaces` embeds.
+- [x] **P3**: `make verify` and `CI=true make verify` (`ruff`, `mypy_ratchet.py`, diff `check_todos.py` anti-shortcut gate, docs/index/directive/surface/boundary/feature-map checks, and full unit + integration pytest suites including all `62` preserved `(char)` unit tests across modified unit suites, all `57` preserved `(char)` E2E tests in `tests/integration/test_bootstrap_e2e.py`, and all new Story 1-4 tests) exit `0`.
+- [x] **P4**: `make eval`, `make doctor`, `make drift`, and `make review-pr` exit `0`.
+- [x] **P5**: `/usr/bin/python3 -m py_compile scripts/bootstrap/engine/*.py` and `/usr/bin/python3 bootstrap.sh --help` exit `0` on Python 3.9+.
+- [x] **P6**: Zero anti-shortcut violations (`check_todos.py`), zero workstation home paths in tracked docs/configs, and zero nonexistent dated `docs/` citations.
