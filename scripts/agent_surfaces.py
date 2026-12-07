@@ -109,6 +109,7 @@ AGENT_WORD_CAP = 600
 DESCRIPTION_CHAR_CAP = 1024
 CATALOG_SKILLS = frozenset(
     {
+        "adopt-sdlc",
         "adversarial-review",
         "bug-fix",
         "drift-report",

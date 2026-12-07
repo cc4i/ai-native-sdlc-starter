@@ -23,6 +23,14 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 | [2026-12-03-bounded-validation-loops-design.md](specs/2026-12-03-bounded-validation-loops-design.md) | spec | approved | - |
 | [2026-12-03-bounded-validation-loops-plan.md](plans/2026-12-03-bounded-validation-loops-plan.md) | plan | shipped | d444c40 |
 
+## brownfield-adopt-and-updater-safety
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-06-brownfield-adopt-and-updater-safety-intent.md](intent/2026-12-06-brownfield-adopt-and-updater-safety-intent.md) | intent | accepted | - |
+| [2026-12-06-brownfield-adopt-and-updater-safety-design.md](specs/2026-12-06-brownfield-adopt-and-updater-safety-design.md) | spec | approved | - |
+| [2026-12-07-brownfield-adopt-and-updater-safety-plan.md](plans/2026-12-07-brownfield-adopt-and-updater-safety-plan.md) | plan | in-progress | - |
+
 ## closed-loop-stage6-and-evals
 
 | Artifact | Kind | Status | Shipped |

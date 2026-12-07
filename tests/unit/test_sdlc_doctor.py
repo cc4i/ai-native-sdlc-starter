@@ -502,6 +502,153 @@ class TestSdlcDoctor(unittest.TestCase):
         sec_findings = SecretScannerTool().scan(source, str(DOCTOR_SCRIPT))
         self.assertEqual(sec_findings, [])
 
+    def test_polyglot_stack_detection_and_supported_stacks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, tempfile.TemporaryDirectory() as bin_dir:
+            repo = Path(tmpdir)
+            _create_healthy_repo(repo, layout="legacy", stack="generic", copy_scripts=True)
+            (repo / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+            (repo / "package.json").write_text('{"name": "demo"}\n', encoding="utf-8")
+
+            # Provide git, python3, and all polyglot python+typescript tools on PATH
+            git_path = shutil.which("git")
+            self.assertIsNotNone(git_path)
+            Path(bin_dir, "git").symlink_to(git_path)
+            Path(bin_dir, "python3").symlink_to(sys.executable)
+            for tool in ("uv", "pytest", "ruff", "mypy", "node", "npm", "tsc"):
+                stub = Path(bin_dir) / tool
+                stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                stub.chmod(0o755)
+
+            res = _run(
+                [sys.executable, str(DOCTOR_SCRIPT), "--repo", str(repo), "--json"],
+                repo,
+                env_override={"PATH": bin_dir},
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            payload = json.loads(res.stdout)
+            self.assertEqual(payload["stack"], "polyglot")
+            self.assertTrue(payload["ok"])
+            by_id = {c["id"]: c for c in payload["checks"]}
+            self.assertEqual(by_id["toolchain"]["status"], "pass")
+
+            # Tidy manifest with explicit stack=polyglot and detected_stacks
+            repo_tidy = Path(tmpdir) / "tidy-poly"
+            _create_healthy_repo(repo_tidy, layout="tidy", stack="polyglot", copy_scripts=True)
+            (repo_tidy / ".sdlc" / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "layout": "tidy",
+                        "stack": "polyglot",
+                        "detected_stacks": ["python", "typescript"],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (repo_tidy / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+            (repo_tidy / "package.json").write_text('{"name": "demo"}\n', encoding="utf-8")
+            res_tidy = _run(
+                [sys.executable, str(DOCTOR_SCRIPT), "--repo", str(repo_tidy), "--json"],
+                repo_tidy,
+                env_override={"PATH": bin_dir},
+            )
+            self.assertEqual(res_tidy.returncode, 0, res_tidy.stdout + res_tidy.stderr)
+            payload_tidy = json.loads(res_tidy.stdout)
+            self.assertEqual(payload_tidy["stack"], "polyglot")
+            self.assertTrue(payload_tidy["ok"])
+            self.assertEqual(
+                {c["id"]: c for c in payload_tidy["checks"]}["toolchain"]["status"],
+                "pass",
+            )
+
+    def test_polyglot_toolchain_warns_when_any_active_manifest_tool_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, tempfile.TemporaryDirectory() as bin_dir:
+            git_path = shutil.which("git")
+            self.assertIsNotNone(git_path)
+            Path(bin_dir, "git").symlink_to(git_path)
+            Path(bin_dir, "python3").symlink_to(sys.executable)
+            env_min = {"PATH": bin_dir}
+
+            # Polyglot with manifests -> warn
+            repo_pop = Path(tmpdir) / "poly-pop"
+            _create_healthy_repo(repo_pop, layout="tidy", stack="polyglot", copy_scripts=True)
+            (repo_pop / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+            (repo_pop / "package.json").write_text('{"name": "demo"}\n', encoding="utf-8")
+            res_pop = _run(
+                [sys.executable, str(DOCTOR_SCRIPT), "--repo", str(repo_pop), "--json"],
+                repo_pop,
+                env_override=env_min,
+            )
+            self.assertEqual(res_pop.returncode, 0, res_pop.stdout + res_pop.stderr)
+            by_id_pop = {c["id"]: c for c in json.loads(res_pop.stdout)["checks"]}
+            self.assertEqual(by_id_pop["toolchain"]["status"], "warn")
+
+            # Polyglot without manifests -> info
+            repo_empty = Path(tmpdir) / "poly-empty"
+            _create_healthy_repo(repo_empty, layout="tidy", stack="polyglot", copy_scripts=True)
+            res_empty = _run(
+                [sys.executable, str(DOCTOR_SCRIPT), "--repo", str(repo_empty), "--json"],
+                repo_empty,
+                env_override=env_min,
+            )
+            self.assertEqual(res_empty.returncode, 0, res_empty.stdout + res_empty.stderr)
+            by_id_empty = {c["id"]: c for c in json.loads(res_empty.stdout)["checks"]}
+            self.assertEqual(by_id_empty["toolchain"]["status"], "info")
+
+    def test_guard_config_accepts_allow_inherited_root_stamps_and_validates_docs_index_unspeced(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = Path(tmpdir)
+            script_dir = _create_healthy_repo(repo, layout="tidy", stack="generic", copy_scripts=True)
+            (repo / ".sdlc" / "guard.json").write_text(
+                json.dumps(
+                    {
+                        "code_prefixes": ["src/"],
+                        "allow_inherited_root_stamps": True,
+                        "docs_index_unspeced": [{"name": "Legacy Auth", "path": "src/auth/"}],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            res_gen = _run(
+                [sys.executable, "-B", str(script_dir / "generate_docs_index.py"), "--repo", str(repo)],
+                repo,
+            )
+            self.assertEqual(res_gen.returncode, 0, res_gen.stdout + res_gen.stderr)
+            res_ok = _run([sys.executable, str(DOCTOR_SCRIPT), "--repo", str(repo), "--json"], repo)
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+            by_id_ok = {c["id"]: c for c in json.loads(res_ok.stdout)["checks"]}
+            self.assertEqual(by_id_ok["guard_config"]["status"], "pass")
+
+            for label, bad_cfg in (
+                (
+                    "bad_allow_inherited",
+                    {"code_prefixes": ["src/"], "allow_inherited_root_stamps": "yes"},
+                ),
+                ("unspeced_not_list", {"code_prefixes": ["src/"], "docs_index_unspeced": "bad"}),
+                (
+                    "unspeced_empty_name",
+                    {"code_prefixes": ["src/"], "docs_index_unspeced": [{"name": "", "path": "src/"}]},
+                ),
+                (
+                    "unspeced_missing_path",
+                    {"code_prefixes": ["src/"], "docs_index_unspeced": [{"name": "Auth"}]},
+                ),
+            ):
+                with self.subTest(case=label):
+                    (repo / ".sdlc" / "guard.json").write_text(
+                        json.dumps(bad_cfg) + "\n", encoding="utf-8"
+                    )
+                    res_bad = _run(
+                        [sys.executable, str(DOCTOR_SCRIPT), "--repo", str(repo), "--json"], repo
+                    )
+                    self.assertEqual(res_bad.returncode, 1, res_bad.stdout + res_bad.stderr)
+                    by_id_bad = {c["id"]: c for c in json.loads(res_bad.stdout)["checks"]}
+                    self.assertEqual(by_id_bad["guard_config"]["status"], "fail")
+
 
 if __name__ == "__main__":
     unittest.main()

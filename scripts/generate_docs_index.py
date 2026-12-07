@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import argparse
 import collections
+import json
 import pathlib
 import sys
+from typing import Any
 
 
 def _resolve_repo_root(script_file: str | pathlib.Path) -> pathlib.Path:
@@ -132,7 +134,53 @@ def _has_legacy_plans(docs: pathlib.Path) -> bool:
     )
 
 
-def render(docs: pathlib.Path) -> str:
+def _load_docs_index_unspeced(repo: pathlib.Path) -> tuple[list[dict[str, str]], str | None]:
+    cfg_path = repo / ".sdlc" / "guard.json"
+    if not cfg_path.is_file():
+        cfg_path = repo / "sdlc-guard.json"
+    if not cfg_path.is_file():
+        return [], None
+    rel = cfg_path.relative_to(repo).as_posix()
+    try:
+        loaded: Any = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [], f"{rel}: invalid JSON ({exc})"
+    if not isinstance(loaded, dict):
+        return [], f"{rel}: guard config must be a JSON object"
+    if "docs_index_unspeced" not in loaded:
+        return [], None
+    raw = loaded["docs_index_unspeced"]
+    if not isinstance(raw, list):
+        return [], f"{rel}: 'docs_index_unspeced' must be a list of {{\"name\", \"path\"}} objects"
+    entries: list[dict[str, str]] = []
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            return [], f"{rel}: 'docs_index_unspeced[{idx}]' must be a JSON object"
+        name = item.get("name")
+        path = item.get("path")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or "\n" in name
+            or "\r" in name
+            or not isinstance(path, str)
+            or not path.strip()
+            or "\n" in path
+            or "\r" in path
+        ):
+            return (
+                [],
+                f"{rel}: 'docs_index_unspeced[{idx}]' must contain non-empty single-line 'name' and 'path' strings",
+            )
+        entries.append({"name": name.strip(), "path": path.strip()})
+    return entries, None
+
+
+def render(docs: pathlib.Path, *, unspeced: list[dict[str, str]] | None = None) -> str:
+    if unspeced is None:
+        unspeced, err = _load_docs_index_unspeced(docs.parent)
+        if err is not None:
+            raise ValueError(err)
     by_slug = collect(docs)
     lines = [
         "# Artifact Index",
@@ -170,6 +218,17 @@ def render(docs: pathlib.Path) -> str:
     if not by_slug:
         lines += ["_No YAML-front-matter initiatives recorded yet._", ""]
 
+    if unspeced:
+        lines += [
+            "## Shipped without any artifact",
+            "",
+            "| Initiative | Entry point |",
+            "|---|---|",
+        ]
+        for entry in unspeced:
+            lines.append(f"| {entry['name']} | `{entry['path']}` |")
+        lines.append("")
+
     return "\n".join(lines)
 
 
@@ -182,7 +241,11 @@ def main(argv: list[str] | None = None) -> int:
     repo = pathlib.Path(args.repo).resolve()
     docs = repo / "docs"
     index_path = docs / "INDEX.md"
-    rendered = render(docs)
+    unspeced, cfg_err = _load_docs_index_unspeced(repo)
+    if cfg_err is not None:
+        print(f"docs-index: {cfg_err}")
+        return 1
+    rendered = render(docs, unspeced=unspeced)
 
     if args.check:
         current = index_path.read_text(encoding="utf-8") if index_path.exists() else ""

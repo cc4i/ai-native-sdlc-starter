@@ -2,7 +2,7 @@
 # ==============================================================================
 # update-sdlc.sh - Safe Repository SDLC Updater Wrapper
 # ==============================================================================
-# Invokes upstream bootstrap.sh in --update mode against the current repository.
+# Invokes upstream bootstrap.sh in --update mode (or --adopt mode when --adopt is passed) against the current repository.
 # Resolves both .sdlc/scripts/ (tidy layout) and scripts/ (legacy layout).
 # Remote sources are fetched over HTTPS only and verified with SHA-256 before
 # they run: a --sha256 pin, or the release's sibling SHA256SUMS file.
@@ -31,6 +31,7 @@ TAG_ARG=""
 SHA256_PIN="${SDLC_BOOTSTRAP_SHA256:-}"
 CHECKSUM_URL=""
 ALLOW_UNVERIFIED=false
+ACTION="--update"
 PASS_ARGS=()
 TEMP_DIR=""
 
@@ -56,6 +57,12 @@ Options:
   --sha256=<hex64>      Require this SHA-256 for bootstrap.sh (skips SHA256SUMS lookup)
   --checksum-url=<url>  Fetch SHA256SUMS from this https:// URL instead of the source's directory
   --allow-unverified    Run a remote bootstrap.sh without SHA-256 verification (prints a warning)
+  --adopt               Run bootstrap.sh in brownfield --adopt mode (default: --update)
+  --audit               Run read-only brownfield preflight audit (requires --adopt)
+  --json                Emit machine-readable sdlc-adopt-audit/v1 JSON (with --adopt --audit)
+  --components=<csv>    Select adoption components (baseline,surfaces,gates,ci,all)
+  --activate-hooks      Configure git core.hooksPath to .githooks when eligible
+  --no-hooks            Leave git core.hooksPath unchanged
   --dry-run             Preview CREATE/UPDATE/SKIP classification and JSON advisories only
   --interactive         Prompt [y/N/d] on locally modified managed files
   --force               Force overwrite modified managed files after backup (never overwrites user-owned)
@@ -65,7 +72,7 @@ Options:
   --with-eval-integrity Enable Tier 3 eval SHA-256 lock & grader meta-validation
   --no-ci               Do not generate .github/workflows/sdlc-ci.yml
   --with-ci             Re-enable the generated CI workflow
-  --stack=<stack>       Override detected tech stack (python|typescript|go|rust|generic)
+  --stack=<stack>       Override detected tech stack (python|typescript|go|rust|polyglot|generic)
   --name=<name>         Override detected project name
   --yes, -y             Skip the setup wizard and accept defaults
   --keep-layout         Keep a legacy root layout instead of migrating to .sdlc/
@@ -115,7 +122,10 @@ while [ $# -gt 0 ]; do
         --allow-unverified)
             ALLOW_UNVERIFIED=true
             ;;
-        --dry-run|--interactive|--force|--tools=*|--install-plugins=*|--with-live-gate|--with-eval-integrity|--no-ci|--with-ci|--stack=*|--name=*|--yes|-y|--keep-layout)
+        --adopt)
+            ACTION="--adopt"
+            ;;
+        --dry-run|--interactive|--force|--audit|--json|--components=*|--activate-hooks|--no-hooks|--tools=*|--install-plugins=*|--with-live-gate|--with-eval-integrity|--no-ci|--with-ci|--stack=*|--name=*|--yes|-y|--keep-layout)
             PASS_ARGS+=("$1")
             ;;
         *)
@@ -247,9 +257,9 @@ fi
 cd "${ROOT_DIR}"
 set +e
 if [ ${#PASS_ARGS[@]} -gt 0 ]; then
-    bash "$BOOTSTRAP_FILE" "$ROOT_DIR" --update "${PASS_ARGS[@]}"
+    bash "$BOOTSTRAP_FILE" "$ROOT_DIR" "$ACTION" "${PASS_ARGS[@]}"
 else
-    bash "$BOOTSTRAP_FILE" "$ROOT_DIR" --update
+    bash "$BOOTSTRAP_FILE" "$ROOT_DIR" "$ACTION"
 fi
 rc=$?
 set -e

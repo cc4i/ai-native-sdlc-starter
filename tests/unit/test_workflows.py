@@ -215,6 +215,28 @@ class TestRepositoryWorkflows(unittest.TestCase):
         )
         self.assertEqual(release["permissions"], {"contents": "write"})
 
+    def test_sdlc_ci_templates_use_pr_diff_nul_safe_docs_home_path_check(self):
+        templates_dir = REPO_ROOT / "scripts" / "bootstrap" / "templates"
+        for stack in ("python", "typescript", "go", "rust", "generic", "polyglot"):
+            tpl_path = templates_dir / f"sdlc-ci.{stack}.yml"
+            with self.subTest(template=tpl_path.name):
+                self.assertTrue(tpl_path.is_file())
+                wf = yaml.safe_load(tpl_path.read_text(encoding="utf-8"))
+                docs_steps = wf["jobs"]["docs"]["steps"]
+                checkout = docs_steps[0]
+                self.assertEqual(checkout["uses"], "actions/checkout@v7")
+                self.assertEqual(checkout["with"]["fetch-depth"], 0)
+                leak_step = next(
+                    s for s in docs_steps if s.get("name") == "Check Personal Agent Config & Home-Path Leaks"
+                )
+                self.assertIn("GITHUB_BASE_REF", leak_step["env"])
+                self.assertIn("GITHUB_EVENT_BEFORE", leak_step["env"])
+                run_body = leak_step["run"]
+                self.assertIn("docs_files=()", run_body)
+                self.assertIn("mapfile -d '' docs_files", run_body)
+                self.assertIn('if [ "${#docs_files[@]}" -gt 0 ]; then', run_body)
+                self.assertIn("-- .claude .agents .codex .github/agents;", run_body)
+
 
 if __name__ == "__main__":
     unittest.main()

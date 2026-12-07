@@ -36,7 +36,8 @@ try:
 except ImportError:
     _TOML_MODULE = None
 
-SUPPORTED_STACKS = ("python", "typescript", "go", "rust", "generic")
+SUPPORTED_STACKS = ("python", "typescript", "go", "rust", "polyglot", "generic")
+_LANG_STACKS = ("python", "typescript", "go", "rust")
 
 KNOWN_GUARD_BOOL_FLAGS = (
     "require_plan_before_code",
@@ -52,6 +53,7 @@ KNOWN_GUARD_BOOL_FLAGS = (
     "enable_live_receipt_gate",
     "require_spec_mermaid",
     "require_spec_alternatives",
+    "allow_inherited_root_stamps",
 )
 
 COMPANION_DIRS = (
@@ -141,23 +143,33 @@ def detect_layout(repo: pathlib.Path, manifest: dict[str, Any]) -> str:
     return "tidy"
 
 
-def detect_stack(repo: pathlib.Path, manifest: dict[str, Any]) -> str:
-    """Resolve stack from .sdlc/manifest.json or repository language manifests."""
-    manifest_stack = str(manifest.get("stack") or "").strip().lower()
-    if manifest_stack in SUPPORTED_STACKS:
-        return manifest_stack
-    if (repo / "package.json").is_file() or (repo / "tsconfig.json").is_file():
-        return "typescript"
+def _detect_manifest_stacks(repo: pathlib.Path) -> list[str]:
+    stacks: list[str] = []
     if (
         (repo / "requirements.txt").is_file()
         or (repo / "pyproject.toml").is_file()
         or (repo / "Pipfile").is_file()
     ):
-        return "python"
+        stacks.append("python")
+    if (repo / "package.json").is_file() or (repo / "tsconfig.json").is_file():
+        stacks.append("typescript")
     if (repo / "go.mod").is_file():
-        return "go"
+        stacks.append("go")
     if (repo / "Cargo.toml").is_file():
-        return "rust"
+        stacks.append("rust")
+    return stacks
+
+
+def detect_stack(repo: pathlib.Path, manifest: dict[str, Any]) -> str:
+    """Resolve stack from .sdlc/manifest.json or repository language manifests."""
+    manifest_stack = str(manifest.get("stack") or "").strip().lower()
+    if manifest_stack in SUPPORTED_STACKS:
+        return manifest_stack
+    stacks = _detect_manifest_stacks(repo)
+    if len(stacks) >= 2:
+        return "polyglot"
+    if len(stacks) == 1:
+        return stacks[0]
     return "generic"
 
 
@@ -375,12 +387,42 @@ def _check_guard_config(repo: pathlib.Path) -> dict[str, str]:
                 f"{rel}: '{flag}' must be a boolean",
                 f"Set '{flag}' to true or false in {rel}.",
             )
+    if "docs_index_unspeced" in data and not _valid_docs_index_unspeced(data["docs_index_unspeced"]):
+        return _make_check(
+            "guard_config",
+            "Guard Config",
+            "fail",
+            f"{rel}: 'docs_index_unspeced' must be a list of {{\"name\", \"path\"}} objects with non-empty strings",
+            f"Fix 'docs_index_unspeced' entries in {rel}.",
+        )
     return _make_check(
         "guard_config",
         "Guard Config",
         "pass",
         f"{rel} valid ({len(code_prefixes)} code_prefixes)",
     )
+
+
+def _valid_docs_index_unspeced(raw: Any) -> bool:
+    if not isinstance(raw, list):
+        return False
+    for item in raw:
+        if not isinstance(item, dict):
+            return False
+        name = item.get("name")
+        path = item.get("path")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or "\n" in name
+            or "\r" in name
+            or not isinstance(path, str)
+            or not path.strip()
+            or "\n" in path
+            or "\r" in path
+        ):
+            return False
+    return True
 
 
 def _has_tool(repo: pathlib.Path, tool: str, *, check_venv: bool = False, check_node: bool = False) -> bool:
@@ -391,17 +433,9 @@ def _has_tool(repo: pathlib.Path, tool: str, *, check_venv: bool = False, check_
     return shutil.which(tool) is not None
 
 
-def _check_toolchain(repo: pathlib.Path, stack: str) -> dict[str, str]:
-    core_missing = [tool for tool in ("git", "python3") if shutil.which(tool) is None]
-    if core_missing:
-        return _make_check(
-            "toolchain",
-            "Stack Toolchain",
-            "fail",
-            f"Missing core executable(s): {', '.join(core_missing)}",
-            "Install git and python3 on PATH.",
-        )
-
+def _inspect_single_stack_toolchain(
+    repo: pathlib.Path, stack: str
+) -> tuple[bool, list[str], str]:
     manifest_exists = False
     missing_stack: list[str] = []
     hint = ""
@@ -438,6 +472,92 @@ def _check_toolchain(repo: pathlib.Path, stack: str) -> dict[str, str]:
         if shutil.which("cargo") is None:
             missing_stack.append("cargo")
         hint = "Install Rust and Cargo via rustup (https://rustup.rs/)."
+
+    return manifest_exists, missing_stack, hint
+
+
+def _resolve_polyglot_stacks(
+    repo: pathlib.Path, manifest: dict[str, Any] | None
+) -> list[str]:
+    manifest_stacks: list[str] = []
+    raw = (manifest or {}).get("detected_stacks")
+    if isinstance(raw, list):
+        for item in raw:
+            name = str(item or "").strip().lower()
+            if name in _LANG_STACKS and name not in manifest_stacks:
+                manifest_stacks.append(name)
+    disk_stacks = _detect_manifest_stacks(repo)
+    if not manifest_stacks:
+        return disk_stacks
+    combined = list(manifest_stacks)
+    for name in disk_stacks:
+        if name not in combined:
+            combined.append(name)
+    return combined
+
+
+def _check_toolchain(
+    repo: pathlib.Path, stack: str, manifest: dict[str, Any] | None = None
+) -> dict[str, str]:
+    core_missing = [tool for tool in ("git", "python3") if shutil.which(tool) is None]
+    if core_missing:
+        return _make_check(
+            "toolchain",
+            "Stack Toolchain",
+            "fail",
+            f"Missing core executable(s): {', '.join(core_missing)}",
+            "Install git and python3 on PATH.",
+        )
+
+    if stack == "polyglot":
+        active_stacks = _resolve_polyglot_stacks(repo, manifest)
+        if not active_stacks:
+            return _make_check(
+                "toolchain",
+                "Stack Toolchain",
+                "info",
+                "stack=polyglot (no language manifest yet): git and python3 available",
+                "Add language manifests (pyproject.toml, package.json, go.mod, Cargo.toml).",
+            )
+        warn_parts: list[str] = []
+        info_parts: list[str] = []
+        hints: list[str] = []
+        for sub_stack in active_stacks:
+            manifest_exists, missing_sub, sub_hint = _inspect_single_stack_toolchain(
+                repo, sub_stack
+            )
+            if missing_sub:
+                part = f"{sub_stack} ({', '.join(missing_sub)})"
+                if manifest_exists:
+                    warn_parts.append(part)
+                else:
+                    info_parts.append(part)
+                if sub_hint and sub_hint not in hints:
+                    hints.append(sub_hint)
+        if warn_parts:
+            return _make_check(
+                "toolchain",
+                "Stack Toolchain",
+                "warn",
+                f"stack=polyglot: missing tool(s): {'; '.join(warn_parts)}",
+                " ".join(hints),
+            )
+        if info_parts:
+            return _make_check(
+                "toolchain",
+                "Stack Toolchain",
+                "info",
+                f"stack=polyglot (no language manifest yet for some stacks): missing optional tool(s): {'; '.join(info_parts)}",
+                " ".join(hints),
+            )
+        return _make_check(
+            "toolchain",
+            "Stack Toolchain",
+            "pass",
+            f"stack=polyglot ({', '.join(active_stacks)}): git, python3, and stack tools available",
+        )
+
+    manifest_exists, missing_stack, hint = _inspect_single_stack_toolchain(repo, stack)
 
     if missing_stack:
         if manifest_exists:
@@ -564,7 +684,7 @@ def run_doctor(repo: pathlib.Path, *, strict: bool = False) -> tuple[dict[str, A
         _check_python_version(resolved_repo),
         _check_git_hooks(resolved_repo),
         _check_guard_config(resolved_repo),
-        _check_toolchain(resolved_repo, stack),
+        _check_toolchain(resolved_repo, stack, manifest),
         _check_subprocess_gate(
             check_id="docs_chain",
             name="Docs Chain",

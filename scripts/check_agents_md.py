@@ -17,10 +17,13 @@ Exit codes: 0 clean, 1 claims no longer hold.
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
+from typing import Any
 
 try:
     import tomllib as _toml
@@ -170,6 +173,43 @@ def check_pyproject_pins(repo: pathlib.Path) -> tuple[str | None, list[str]]:
     return version, problems
 
 
+def _load_word_ceiling_from_guard(repo: pathlib.Path, problems: list[str]) -> int | None:
+    cfg_path = repo / ".sdlc" / "guard.json"
+    if not cfg_path.is_file():
+        cfg_path = repo / "sdlc-guard.json"
+    if not cfg_path.is_file():
+        return None
+    rel = cfg_path.relative_to(repo).as_posix()
+    try:
+        loaded: Any = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        problems.append(f"{rel}: invalid JSON ({exc})")
+        return None
+    if not isinstance(loaded, dict):
+        problems.append(f"{rel}: guard config must be a JSON object")
+        return None
+    if "agents_md_word_ceiling" not in loaded:
+        return None
+    raw = loaded["agents_md_word_ceiling"]
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+        return raw
+    problems.append(f"{rel}: agents_md_word_ceiling must be a positive integer")
+    return None
+
+
+def _is_symlink_to_exact(path: pathlib.Path, target_path: pathlib.Path) -> bool:
+    if not path.is_symlink():
+        return False
+    try:
+        raw_target = os.readlink(path)
+        return (
+            pathlib.Path(raw_target).name == target_path.name
+            and path.resolve() == target_path.resolve()
+        )
+    except OSError:
+        return False
+
+
 def check_case_tracked_directives(
     repo: pathlib.Path, required: tuple[str, ...]
 ) -> list[str]:
@@ -210,17 +250,56 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--word-ceiling",
         type=int,
-        default=DEFAULT_WORD_CEILING,
+        default=None,
         help="Maximum words allowed per primary directive file",
     )
     args = parser.parse_args(argv)
 
     repo = pathlib.Path(args.repo).resolve()
     problems: list[str] = []
-    top_level = {child.name for child in repo.iterdir() if child.is_dir()}
+    children = list(repo.iterdir())
+    actual_entries = {child.name for child in children}
+    top_level = {child.name for child in children if child.is_dir()}
 
-    files_to_check = [name for name in (*PRIMARY_DIRECTIVES, "README.md") if (repo / name).is_file()]
-    if not files_to_check:
+    actual_lower: dict[str, str] = {}
+    for entry_name in sorted(actual_entries):
+        actual_lower.setdefault(entry_name.lower(), entry_name)
+
+    case_mismatched: set[str] = set()
+    for name in PRIMARY_DIRECTIVES:
+        if name not in actual_entries and name.lower() in actual_lower:
+            found_name = actual_lower[name.lower()]
+            problems.append(f"{name} missing with exact case (found '{found_name}')")
+            case_mismatched.add(name)
+
+    cfg_ceiling = _load_word_ceiling_from_guard(repo, problems)
+    word_ceiling = (
+        args.word_ceiling
+        if args.word_ceiling is not None
+        else (cfg_ceiling if cfg_ceiling is not None else DEFAULT_WORD_CEILING)
+    )
+
+    def _points_to_case_mismatched_agents(name: str) -> bool:
+        if "AGENTS.md" not in case_mismatched:
+            return False
+        candidate = repo / name
+        if not candidate.is_symlink():
+            return False
+        mismatched_agents = repo / actual_lower["agents.md"]
+        try:
+            return candidate.resolve() == mismatched_agents.resolve()
+        except OSError:
+            return False
+
+    has_exact_agents_md = "AGENTS.md" in actual_entries and (repo / "AGENTS.md").is_file()
+    files_to_check = [
+        name
+        for name in (*PRIMARY_DIRECTIVES, "README.md")
+        if (name == "README.md" or name in actual_entries)
+        and (repo / name).is_file()
+        and not _points_to_case_mismatched_agents(name)
+    ]
+    if not files_to_check and not problems:
         print("check-agents-md: no directive or README.md files found")
         return 1
 
@@ -252,20 +331,29 @@ def main(argv: list[str] | None = None) -> int:
         # 3. Word ceiling on primary directives
         if name in PRIMARY_DIRECTIVES:
             words = len(text.split())
-            if words > args.word_ceiling:
+            if words > word_ceiling:
                 problems.append(
-                    f"{name}: {words} words exceeds ceiling of {args.word_ceiling}. "
+                    f"{name}: {words} words exceeds ceiling of {word_ceiling}. "
                     "Move deep invariants to skills and post-mortems to docs/references/lessons.md."
                 )
 
         # 4. Thin adapters defer to AGENTS.md instead of duplicating rules
-        if name in ADAPTER_DIRECTIVES and (repo / "AGENTS.md").is_file() and "AGENTS.md" not in text:
+        if (
+            name in ADAPTER_DIRECTIVES
+            and has_exact_agents_md
+            and "AGENTS.md" not in text
+            and not _is_symlink_to_exact(repo / name, repo / "AGENTS.md")
+        ):
             problems.append(
                 f"{name}: must reference AGENTS.md (single rulebook); keep only harness-specific notes here"
             )
 
     # 5. Exact case tracking in git
-    problems.extend(check_case_tracked_directives(repo, PRIMARY_DIRECTIVES))
+    directives_to_track_check = tuple(
+        name for name in PRIMARY_DIRECTIVES if name not in case_mismatched
+    )
+    if directives_to_track_check:
+        problems.extend(check_case_tracked_directives(repo, directives_to_track_check))
 
     if problems:
         print(f"check-agents-md: {len(problems)} problem(s)\n")

@@ -1,18 +1,22 @@
 """
 Parity between packed repository files and the copies embedded in bootstrap.sh
-(spec 2026-12-03-unify-agent-surfaces §3.9, spec 2026-12-04-bootstrap-packer-and-fast-ci §3.3.C).
+(spec 2026-12-03-unify-agent-surfaces §3.9, spec 2026-12-06-brownfield-adopt-and-updater-safety-design §3.4.1).
 The parity set is every "verbatim" and "tokenized" entry of scripts/bootstrap/embeds.json.
-Tokenized heredocs use layout tokens; substituting the legacy-layout values must reproduce the
-repository files byte for byte.
+Tokenized entries in payload/files/<id> use layout tokens; substituting the legacy-layout values
+must reproduce the repository files byte for byte.
 """
 
+from __future__ import annotations
+
+import io
 import json
-import re
 import subprocess
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 
+from scripts import build_bootstrap
 from scripts.agent_surfaces import LEGACY_PATHS
 
 REPO = Path(__file__).resolve().parent.parent.parent
@@ -24,13 +28,32 @@ LEGACY_TOKENS = {
     "@BANDS_CFG_REL@": "bands.yaml",
     "@REVIEW_REL@": "REVIEW.md",
 }
-_HEREDOC = re.compile(r"cat << 'SDLC_EMBED_EOF' > (\S+)\n(.*?)\nSDLC_EMBED_EOF\n", re.S)
+
+
+def _decoded_zip() -> tuple[list[dict], dict[str, bytes]]:
+    boot_text = BOOTSTRAP.read_text(encoding="utf-8")
+    parts = build_bootstrap.split_pyz(boot_text)
+    if parts is None:
+        raise AssertionError("bootstrap.sh is missing SDLC_PYZ_B64 zipapp block")
+    pyz_bytes = build_bootstrap.decode_pyz(parts[1])
+    if pyz_bytes is None:
+        raise AssertionError("bootstrap.sh contains invalid SDLC_PYZ_B64 base64")
+    with zipfile.ZipFile(io.BytesIO(pyz_bytes), "r") as zf:
+        embeds = json.loads(zf.read("payload/embeds.json").decode("utf-8"))
+        files = {
+            name: zf.read(name)
+            for name in zf.namelist()
+            if name.startswith("payload/files/")
+        }
+    return embeds, files
 
 
 def _embedded() -> dict[str, str]:
+    embeds, files = _decoded_zip()
     out: dict[str, str] = {}
-    for target, body in _HEREDOC.findall(BOOTSTRAP.read_text(encoding="utf-8")):
-        target = target.strip('"').replace("${SDLC_SCRIPTS_REL}", "scripts")
+    for entry in embeds:
+        target = _target_key(entry["target"])
+        body = files[f"payload/files/{entry['id']}"].decode("utf-8").rstrip("\n")
         out.setdefault(target, body)
     return out
 
@@ -58,23 +81,29 @@ def _apply_tokens(text: str, tokens: list[list[str]]) -> str:
 
 class TestBootstrapEmbedParity(unittest.TestCase):
     def test_parity_set_counts(self) -> None:
-        modes = [e["mode"] for e in _parity_set()]
+        all_embeds = json.loads(EMBEDS.read_text(encoding="utf-8"))["embeds"]
+        modes = [e["mode"] for e in all_embeds]
+        self.assertEqual(len(all_embeds), 90)
         self.assertEqual(modes.count("verbatim"), 38)
-        self.assertEqual(modes.count("tokenized"), 13)
+        self.assertEqual(modes.count("tokenized"), 14)
+        self.assertEqual(modes.count("template"), 38)
 
     def test_every_surface_file_is_embedded_identically(self) -> None:
-        embedded = _embedded()
+        packed_embeds, files = _decoded_zip()
+        packed_by_id = {e["id"]: e for e in packed_embeds}
         for entry in _parity_set():
             with self.subTest(id=entry["id"]):
-                key = _target_key(entry["target"])
-                self.assertIn(key, embedded, f"{entry['id']}: {key} is not embedded in bootstrap.sh")
-                body = embedded[key]
+                entry_id = entry["id"]
+                self.assertIn(entry_id, packed_by_id, f"{entry_id} missing from payload/embeds.json")
+                member = f"payload/files/{entry_id}"
+                self.assertIn(member, files, f"{member} missing from packed zipapp")
+                body = files[member].decode("utf-8").rstrip("\n")
                 repo_text = (REPO / entry["source"]).read_text(encoding="utf-8").rstrip("\n")
                 if entry["mode"] == "verbatim":
-                    self.assertEqual(body, repo_text, f"{entry['id']} drifted from bootstrap.sh")
+                    self.assertEqual(body, repo_text, f"{entry_id} drifted from bootstrap.sh")
                 else:
-                    self.assertEqual(body, _apply_tokens(repo_text, entry["tokens"]), f"{entry['id']} drifted")
-                    self.assertEqual(_legacy(body), repo_text, f"{entry['id']} legacy substitution drifted")
+                    self.assertEqual(body, _apply_tokens(repo_text, entry["tokens"]), f"{entry_id} drifted")
+                    self.assertEqual(_legacy(body), repo_text, f"{entry_id} legacy substitution drifted")
 
     def test_build_bootstrap_check_passes(self) -> None:
         res = subprocess.run(
@@ -86,16 +115,22 @@ class TestBootstrapEmbedParity(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout[-2000:] + res.stderr)
 
     def test_no_legacy_surface_heredocs_remain(self) -> None:
+        boot_text = BOOTSTRAP.read_text(encoding="utf-8")
+        self.assertNotIn("SDLC_EMBED_EOF", boot_text)
+        self.assertNotIn(": SDLC_EMBED ", boot_text)
         for target in _embedded():
             for legacy in LEGACY_PATHS:
                 self.assertFalse(target == legacy or target.startswith(legacy + "/"), target)
             self.assertFalse(target.startswith(".claude/agents/"), target)
 
     def test_embedded_rule_files_carry_matrix_and_import(self) -> None:
-        embedded = _embedded()
-        self.assertIn("## SDLC Trigger Matrix", embedded["AGENTS.md"])
-        self.assertEqual(embedded["CLAUDE.md"].splitlines()[0], "@AGENTS.md")
-        self.assertIn("AGENTS.md", embedded["DSH.md"])
+        _, files = _decoded_zip()
+        agents_md = files["payload/files/agents-md"].decode("utf-8")
+        claude_md = files["payload/files/claude-md"].decode("utf-8")
+        dsh_md = files["payload/files/dsh-md"].decode("utf-8")
+        self.assertIn("## SDLC Trigger Matrix", agents_md)
+        self.assertEqual(claude_md.splitlines()[0], "@AGENTS.md")
+        self.assertIn("AGENTS.md", dsh_md)
 
 
 if __name__ == "__main__":

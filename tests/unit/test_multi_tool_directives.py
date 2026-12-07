@@ -6,10 +6,20 @@ and DSH, generated Codex/Copilot adapters, and zero retired Gemini CLI / per-too
 
 import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.agent_surfaces import check, parse_front_matter, parse_matrix
+import yaml
+
+from scripts.agent_surfaces import (
+    CATALOG_SKILLS,
+    LEGACY_TOKENS,
+    check,
+    parse_front_matter,
+    parse_matrix,
+)
 
 SKILLS = (
     "intent-capture",
@@ -22,6 +32,7 @@ SKILLS = (
     "pr-review",
     "drift-report",
     "bug-fix",
+    "adopt-sdlc",
 )
 AGENTS = ("product-owner", "architect", "engineer", "verifier")
 LEGACY = (
@@ -103,7 +114,7 @@ class TestMultiToolDirectives(unittest.TestCase):
             self.assertIn(tool, agents_md)
 
     def test_skill_catalog(self):
-        """Exactly the 10 catalog skills exist, each with matching front matter."""
+        """Exactly the 11 catalog skills exist, each with matching front matter."""
         skills_dir = self.root_dir / ".agents" / "skills"
         self.assertTrue(skills_dir.is_dir() and not skills_dir.is_symlink())
         on_disk = sorted(p.name for p in skills_dir.iterdir() if p.is_dir())
@@ -464,6 +475,187 @@ class TestMultiToolDirectives(unittest.TestCase):
             content = self._read(rel)
             for token in forbidden:
                 self.assertNotIn(token, content, f"Verbatim embed {rel} must not contain {token!r}")
+
+    def test_adopt_sdlc_skill_contract(self):
+        """adopt-sdlc is cataloged, passes budgets/sections/tokens, and wires into 6. Maintain."""
+        self.assertIn("adopt-sdlc", CATALOG_SKILLS)
+        skill_path = self.root_dir / ".agents" / "skills" / "adopt-sdlc" / "SKILL.md"
+        self.assertTrue(skill_path.is_file(), "Missing .agents/skills/adopt-sdlc/SKILL.md")
+        text = skill_path.read_text(encoding="utf-8")
+        words = len(text.split())
+        self.assertLessEqual(words, 600, f"adopt-sdlc/SKILL.md has {words} words (cap 600)")
+        fields, _ = parse_front_matter(text)
+        self.assertIsNotNone(fields)
+        assert fields is not None
+        self.assertEqual(fields.get("name"), "adopt-sdlc")
+        desc = fields.get("description", "")
+        self.assertTrue(desc)
+        self.assertLessEqual(len(desc), 1024)
+        for heading in ("## Do NOT use when", "## Output checklist"):
+            self.assertIn(heading, text)
+            section = text.split(heading, 1)[1].split("\n## ", 1)[0]
+            self.assertTrue(
+                [ln for ln in section.splitlines() if ln.startswith("- ")],
+                f"adopt-sdlc/SKILL.md {heading!r} needs at least one '- ' item",
+            )
+        for token in LEGACY_TOKENS:
+            self.assertNotIn(token, text, f"adopt-sdlc/SKILL.md contains legacy token {token!r}")
+        self.assertIn("scripts/", text)
+        self.assertIn("`sdlc-guard.json`", text)
+        for forbidden in (".sdlc/scripts/", ".sdlc/guard.json", "@SDLC_SCRIPTS_REL@", "@GUARD_CFG_REL@"):
+            self.assertNotIn(forbidden, text)
+
+        for rel in ("AGENTS.md", "scripts/bootstrap/templates/AGENTS.md"):
+            doc = self._read(rel)
+            self.assertLess(len(doc.split()), 2500, f"{rel} exceeds 2500 words")
+            row_match = re.search(r"^\|\s*\*\*6\. Maintain\*\*[^\n]*$", doc, re.MULTILINE)
+            self.assertIsNotNone(row_match, f"{rel} missing 6. Maintain row")
+            assert row_match is not None
+            self.assertIn("`adopt-sdlc`", row_match.group(0), f"{rel} 6. Maintain missing adopt-sdlc")
+
+    def test_polyglot_scaffold_templates(self):
+        """Polyglot Makefile, verify.sh, and CI templates exist and honor polyglot contracts."""
+        tpl_dir = self.root_dir / "scripts" / "bootstrap" / "templates"
+        mk_path = tpl_dir / "Makefile.polyglot"
+        vf_path = tpl_dir / "verify.polyglot.sh"
+        ci_path = tpl_dir / "sdlc-ci.polyglot.yml"
+        for p in (mk_path, vf_path, ci_path):
+            self.assertTrue(p.is_file(), f"Missing template {p}")
+
+        mk = mk_path.read_text(encoding="utf-8")
+        self.assertIn("export UV_CACHE_DIR ?= $(CURDIR)/.uv_cache", mk)
+        for target in (
+            "all",
+            "help",
+            "init",
+            "install-hooks",
+            "verify",
+            "verify-fast",
+            "test",
+            "lint",
+            "format",
+            "eval",
+            "new-intent",
+            "audit",
+            "check-bands",
+            "doctor",
+            "update-sdlc",
+            "clean",
+        ):
+            self.assertRegex(mk, rf"\.PHONY:.*\b{re.escape(target)}\b")
+        self.assertIn('[ -d "tests" ]', mk)
+        self.assertIn("MYPY_RC", mk)
+        self.assertIn("node_modules", mk)
+        self.assertIn(".venv", mk)
+
+        vf = vf_path.read_text(encoding="utf-8")
+        sh_check = subprocess.run(["bash", "-n", str(vf_path)], capture_output=True, text=True)
+        self.assertEqual(sh_check.returncode, 0, sh_check.stderr)
+        for token in (
+            "UV_CACHE_DIR",
+            '[ -d "tests" ]',
+            "SDLC_VERIFY_CMD",
+            "MYPY_RC",
+            "gofmt",
+            "go vet",
+            "cargo fmt",
+            "cargo check",
+        ):
+            self.assertIn(token, vf)
+
+        with tempfile.TemporaryDirectory(prefix="polyglot_verify_") as td:
+            repo = Path(td)
+            (repo / ".sdlc" / "scripts").mkdir(parents=True)
+            vcopy = repo / ".sdlc" / "scripts" / "verify.sh"
+            vcopy.write_text(vf, encoding="utf-8")
+            (repo / "Makefile").write_text(
+                mk.replace("@SDLC_SCRIPTS_REL@", ".sdlc/scripts")
+                .replace("@BOUNDARIES_CFG_REL@", ".sdlc/boundaries.json")
+                .replace("@SURFACE_CFG_REL@", ".sdlc/surface.json")
+                .replace("@STACK@", "polyglot"),
+                encoding="utf-8",
+            )
+            (repo / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+            (repo / "package.json").write_text('{"scripts": {"test": "vitest"}}\n', encoding="utf-8")
+            (repo / ".venv").mkdir()
+            (repo / ".venv" / "keep.pyc").write_text("keep", encoding="utf-8")
+            (repo / "node_modules").mkdir()
+            (repo / "node_modules" / "keep.js").write_text("keep", encoding="utf-8")
+            (repo / "src" / "__pycache__").mkdir(parents=True)
+            (repo / "src" / "__pycache__" / "drop.pyc").write_text("drop", encoding="utf-8")
+            (repo / "src" / "drop.pyc").write_text("drop", encoding="utf-8")
+            (repo / ".pytest_cache").mkdir()
+            (repo / "dist").mkdir()
+
+            # Even with pyproject.toml present and no tests/ dir, SDLC_VERIFY_CMD runs without pytest collision.
+            res = subprocess.run(
+                ["bash", str(vcopy)],
+                cwd=str(repo),
+                env={**os.environ, "SDLC_VERIFY_CMD": "echo custom-polyglot-ok"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("custom-polyglot-ok", res.stdout)
+
+            # Without SDLC_VERIFY_CMD, verify.sh skips root pytest (no tests/) and interactive vitest watch mode.
+            clean_env = {k: v for k, v in os.environ.items() if k != "CI"}
+            res_default = subprocess.run(
+                ["bash", str(vcopy)],
+                cwd=str(repo),
+                env=clean_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_default.returncode, 0, res_default.stdout + res_default.stderr)
+            self.assertIn("No root tests/ directory", res_default.stdout)
+            self.assertIn("No non-watch TypeScript test script", res_default.stdout)
+
+            # make test skips root pytest without tests/ and skips interactive vitest watch mode.
+            mk_test = subprocess.run(
+                ["make", "test"], cwd=str(repo), env=clean_env, capture_output=True, text=True
+            )
+            self.assertEqual(mk_test.returncode, 0, mk_test.stdout + mk_test.stderr)
+            self.assertIn("No root tests/ directory", mk_test.stdout)
+            self.assertIn("No non-watch TypeScript test script", mk_test.stdout)
+
+            # make clean preserves .venv, node_modules, and .git while clearing caches.
+            (repo / ".git").mkdir()
+            (repo / ".git" / "keep.pyc").write_text("keep", encoding="utf-8")
+            mk_clean = subprocess.run(["make", "clean"], cwd=str(repo), capture_output=True, text=True)
+            self.assertEqual(mk_clean.returncode, 0, mk_clean.stdout + mk_clean.stderr)
+            self.assertTrue((repo / ".venv" / "keep.pyc").exists())
+            self.assertTrue((repo / "node_modules" / "keep.js").exists())
+            self.assertTrue((repo / ".git" / "keep.pyc").exists())
+            self.assertFalse((repo / "src" / "__pycache__").exists())
+            self.assertFalse((repo / "src" / "drop.pyc").exists())
+            self.assertFalse((repo / ".pytest_cache").exists())
+            self.assertFalse((repo / "dist").exists())
+
+        ci_text = ci_path.read_text(encoding="utf-8")
+        ci = yaml.safe_load(ci_text)
+        self.assertIn("docs", ci["jobs"])
+        self.assertIn("verify", ci["jobs"])
+        self.assertEqual(ci["jobs"]["docs"]["steps"][0]["with"]["fetch-depth"], 0)
+        self.assertEqual(ci["jobs"]["verify"]["steps"][0]["with"]["fetch-depth"], 0)
+        self.assertIn("docs_files=()", ci_text)
+        self.assertIn("GITHUB_BASE_REF", ci_text)
+        self.assertIn("GITHUB_EVENT_BEFORE", ci_text)
+        self.assertIn("mapfile -d '' docs_files", ci_text)
+        uses_list = [s.get("uses") for s in ci["jobs"]["verify"]["steps"] if "uses" in s]
+        for action in (
+            "actions/checkout@v7",
+            "actions/setup-python@v7",
+            "astral-sh/setup-uv@v7",
+            "actions/setup-node@v7",
+            "pnpm/action-setup@v6",
+            "actions/setup-go@v7",
+            "dtolnay/rust-toolchain@stable",
+        ):
+            self.assertIn(action, uses_list)
+        runs_list = [s.get("run", "") for s in ci["jobs"]["verify"]["steps"] if "run" in s]
+        self.assertTrue(any("make verify" in r for r in runs_list))
+        self.assertTrue(any("make eval" in r for r in runs_list))
 
 
 if __name__ == "__main__":

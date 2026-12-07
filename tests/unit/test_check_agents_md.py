@@ -2,6 +2,8 @@
 Bidirectional unit tests for directive & README verifier (scripts/check_agents_md.py).
 """
 
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -176,6 +178,105 @@ class TestCheckAgentsMd(unittest.TestCase):
         )
         res = self._run()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_apfs_exact_case_missing_agents_md_detected_before_reading(self):
+        with tempfile.TemporaryDirectory(prefix="apfs_case_test_") as tmpdir:
+            repo = Path(tmpdir)
+            _git(repo, "init", "-b", "main")
+            _git(repo, "config", "user.email", "test@example.com")
+            _git(repo, "config", "user.name", "Test")
+            # Lowercase agents.md with broken path + symlinked CLAUDE.md -> agents.md
+            (repo / "agents.md").write_text(
+                "# lowercase agents\nDoes not exist `src/phantom.py`.\n",
+                encoding="utf-8",
+            )
+            os.symlink("agents.md", repo / "CLAUDE.md")
+            (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+            _git(repo, "add", "agents.md", "CLAUDE.md", "README.md")
+            _git(repo, "commit", "-m", "init")
+
+            res = subprocess.run(
+                [sys.executable, str(CHECK_SCRIPT), "--repo", str(repo)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("AGENTS.md missing with exact case (found 'agents.md')", res.stdout)
+            self.assertNotIn("src/phantom.py", res.stdout)
+            self.assertNotIn("CLAUDE.md: must reference AGENTS.md", res.stdout)
+
+            # Even when agents.md is the sole uncommitted file, exact-case error is reported
+            solo_dir = Path(tmpdir) / "solo"
+            solo_dir.mkdir()
+            (solo_dir / "agents.md").write_text("# lowercase only\n", encoding="utf-8")
+            res_solo = subprocess.run(
+                [sys.executable, str(CHECK_SCRIPT), "--repo", str(solo_dir)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_solo.returncode, 1)
+            self.assertIn("AGENTS.md missing with exact case (found 'agents.md')", res_solo.stdout)
+
+    def test_symlinked_adapter_directive_pointing_to_agents_md_passes(self):
+        # AGENTS.md deliberately omits literal "AGENTS.md" substring
+        (self.repo / "AGENTS.md").write_text(
+            "# Root Directives\nUses Python 3.14 and `src/app.py`.\n", encoding="utf-8"
+        )
+        (self.repo / "CLAUDE.md").unlink()
+        (self.repo / "DSH.md").unlink()
+        os.symlink("AGENTS.md", self.repo / "CLAUDE.md")
+        os.symlink("AGENTS.md", self.repo / "DSH.md")
+        res_ok = self._run()
+        self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+
+        # Symlink pointing to a non-AGENTS file that does not mention AGENTS.md must still fail
+        (self.repo / "OTHER.md").write_text("# Other notes\nNo reference.\n", encoding="utf-8")
+        (self.repo / "CLAUDE.md").unlink()
+        os.symlink("OTHER.md", self.repo / "CLAUDE.md")
+        res_bad = self._run()
+        self.assertEqual(res_bad.returncode, 1)
+        self.assertIn("CLAUDE.md: must reference AGENTS.md", res_bad.stdout)
+
+    def test_agents_md_word_ceiling_from_guard_config_and_cli_override(self):
+        (self.repo / "AGENTS.md").write_text(
+            "# AGENTS\n" + ("word " * 3800) + "\n", encoding="utf-8"
+        )
+        # Default 2500 fails
+        res_default = self._run()
+        self.assertEqual(res_default.returncode, 1)
+        self.assertIn("exceeds ceiling of 2500", res_default.stdout)
+
+        # .sdlc/guard.json sets 4500 -> passes
+        (self.repo / ".sdlc").mkdir(exist_ok=True)
+        (self.repo / ".sdlc" / "guard.json").write_text(
+            json.dumps({"agents_md_word_ceiling": 4500}) + "\n", encoding="utf-8"
+        )
+        res_cfg = self._run()
+        self.assertEqual(res_cfg.returncode, 0, res_cfg.stdout + res_cfg.stderr)
+
+        # CLI --word-ceiling 2500 overrides guard.json (4500) -> fails
+        res_cli = self._run("--word-ceiling", "2500")
+        self.assertEqual(res_cli.returncode, 1)
+        self.assertIn("exceeds ceiling of 2500", res_cli.stdout)
+
+        # Fallback sdlc-guard.json also works when .sdlc/guard.json absent
+        (self.repo / ".sdlc" / "guard.json").unlink()
+        (self.repo / "sdlc-guard.json").write_text(
+            json.dumps({"agents_md_word_ceiling": 4500}) + "\n", encoding="utf-8"
+        )
+        res_legacy_cfg = self._run()
+        self.assertEqual(res_legacy_cfg.returncode, 0, res_legacy_cfg.stdout + res_legacy_cfg.stderr)
+
+    def test_invalid_agents_md_word_ceiling_config_fails_exit_1(self):
+        (self.repo / ".sdlc").mkdir(exist_ok=True)
+        for bad_val in (0, -5, True, False, "4500", 4500.5, None):
+            with self.subTest(value=bad_val):
+                (self.repo / ".sdlc" / "guard.json").write_text(
+                    json.dumps({"agents_md_word_ceiling": bad_val}) + "\n", encoding="utf-8"
+                )
+                res = self._run()
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("agents_md_word_ceiling", res.stdout)
 
 
 if __name__ == "__main__":

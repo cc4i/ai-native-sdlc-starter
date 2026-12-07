@@ -12,13 +12,18 @@ Each source must parse with ``ast.parse(feature_version=(3, 9))`` and must not u
 from __future__ import annotations
 
 import ast
+import io
 import re
 import unittest
+import zipfile
 from pathlib import Path
+
+from scripts import build_bootstrap
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO_ROOT / "scripts"
 TEMPLATES = SCRIPTS / "bootstrap" / "templates"
+ENGINE_DIR = SCRIPTS / "bootstrap" / "engine"
 TEMPLATE_SH = SCRIPTS / "bootstrap" / "template.sh"
 BOOTSTRAP_SH = REPO_ROOT / "bootstrap.sh"
 
@@ -159,15 +164,32 @@ class TestPy39Compatibility(unittest.TestCase):
         self.assertEqual(violations, [], "Python 3.9 incompatibilities:\n" + "\n".join(violations))
 
     def test_bootstrap_sources_are_py39_compatible(self):
-        for required in (TEMPLATES, TEMPLATE_SH, BOOTSTRAP_SH):
+        for required in (TEMPLATES, ENGINE_DIR, TEMPLATE_SH, BOOTSTRAP_SH):
             self.assertTrue(required.exists(), f"missing {required.relative_to(REPO_ROOT)}")
         violations = _scan_files(sorted(TEMPLATES.glob("*.py")))
+        engine_files = sorted(ENGINE_DIR.glob("*.py"))
+        self.assertGreaterEqual(len(engine_files), 12)
+        violations.extend(_scan_files(engine_files))
+
         for shell in (TEMPLATE_SH, BOOTSTRAP_SH):
-            heredocs = extract_py_heredocs(shell)
-            self.assertTrue(heredocs, f"no PY_* heredocs found in {shell.name}")
-            for name, first_line, body in heredocs:
-                label = f"{shell.relative_to(REPO_ROOT).as_posix()}[{name}]"
-                violations.extend(find_violations(body, label, line_offset=first_line - 1))
+            self.assertEqual(extract_py_heredocs(shell), [], f"unexpected legacy PY_* heredoc in {shell.name}")
+
+        boot_text = BOOTSTRAP_SH.read_text(encoding="utf-8")
+        parts = build_bootstrap.split_pyz(boot_text)
+        self.assertIsNotNone(parts, "bootstrap.sh is missing SDLC_PYZ_B64 zipapp block")
+        assert parts is not None
+        pyz_bytes = build_bootstrap.decode_pyz(parts[1])
+        self.assertIsNotNone(pyz_bytes, "bootstrap.sh has invalid SDLC_PYZ_B64 archive")
+        assert pyz_bytes is not None
+        py_members: list[str] = []
+        with zipfile.ZipFile(io.BytesIO(pyz_bytes), "r") as zf:
+            for name in sorted(zf.namelist()):
+                if name.endswith(".py"):
+                    py_members.append(name)
+                    source = zf.read(name).decode("utf-8")
+                    violations.extend(find_violations(source, f"bootstrap.sh[{name}]"))
+        self.assertIn("__main__.py", py_members)
+        self.assertIn("engine/cli.py", py_members)
         self.assertEqual(violations, [], "Python 3.9 incompatibilities:\n" + "\n".join(violations))
 
     def test_rules_detect_negative_fixtures(self):
