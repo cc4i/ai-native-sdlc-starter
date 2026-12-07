@@ -547,7 +547,7 @@ class TestManifestPluginsWizard(unittest.TestCase):
             os.environ["SDLC_BOOTSTRAP_PROG"] = "my-boot.sh"
             try:
                 buf = io.StringIO()
-                proceed = wizard.run_setup_wizard(state, stdout=buf)
+                proceed = wizard.run_setup_wizard(state, ci_env="", stdout=buf)
                 self.assertTrue(proceed)
                 self.assertEqual(state.stack, "polyglot")
                 cmd = wizard.print_equivalent_command(state, stdout=buf)
@@ -569,7 +569,7 @@ class TestManifestPluginsWizard(unittest.TestCase):
                     stack="generic",
                 )
                 buf2 = io.StringIO()
-                self.assertFalse(wizard.run_setup_wizard(abort_state, stdout=buf2))
+                self.assertFalse(wizard.run_setup_wizard(abort_state, ci_env="", stdout=buf2))
                 self.assertIn("Aborted. No files were written.", buf2.getvalue())
                 self.assertFalse(created_dir.exists())
 
