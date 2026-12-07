@@ -1,7 +1,8 @@
 ---
 slug: brownfield-adopt-and-updater-safety
 kind: plan
-status: in-progress
+status: shipped
+shipped: 07aa686
 approved_by: Maintainer
 approved_on: 2026-12-07
 parent: docs/specs/2026-12-06-brownfield-adopt-and-updater-safety-design.md
@@ -302,7 +303,7 @@ This plan delivers all 4 user stories, Scenarios 1.1–4.4, and §3.1–§3.4 co
      updates `docs/plans/00-ROADMAP.md` and `docs/FEATURE-MAP.md` `Verified against`,
      regenerates `docs/INDEX.md`, and opens/merges the PR via `gh pr merge --merge`. -->
 
-- [ ] **Ship**: Run Stage 5 `pr-review` (`make review-pr` + adversarial diff pass + fresh `verifier`), tick this Ship box, stamp `status: shipped` and `shipped: <sha>` in front matter, update `docs/plans/00-ROADMAP.md` and `docs/FEATURE-MAP.md` `Verified against` stamp, regenerate `docs/INDEX.md`, commit on branch, open PR, and merge via `gh pr merge --merge`.
+- [x] **Ship**: Run Stage 5 `pr-review` (`make review-pr` + adversarial diff pass + fresh `verifier`), tick this Ship box, stamp `status: shipped` and `shipped: <sha>` in front matter, update `docs/plans/00-ROADMAP.md` and `docs/FEATURE-MAP.md` `Verified against` stamp, regenerate `docs/INDEX.md`, commit on branch, open PR, and merge via `gh pr merge --merge`.
 
 ---
 

@@ -29,7 +29,7 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 |---|---|---|---|
 | [2026-12-06-brownfield-adopt-and-updater-safety-intent.md](intent/2026-12-06-brownfield-adopt-and-updater-safety-intent.md) | intent | accepted | - |
 | [2026-12-06-brownfield-adopt-and-updater-safety-design.md](specs/2026-12-06-brownfield-adopt-and-updater-safety-design.md) | spec | approved | - |
-| [2026-12-07-brownfield-adopt-and-updater-safety-plan.md](plans/2026-12-07-brownfield-adopt-and-updater-safety-plan.md) | plan | in-progress | - |
+| [2026-12-07-brownfield-adopt-and-updater-safety-plan.md](plans/2026-12-07-brownfield-adopt-and-updater-safety-plan.md) | plan | shipped | 07aa686 |
 
 ## closed-loop-stage6-and-evals
 
