@@ -671,8 +671,34 @@ def check_code_changes_have_plan(
     return len(changed_code)
 
 
+def _root_commits(repo: pathlib.Path) -> set[str]:
+    res = _git(repo, "rev-list", "--max-parents=0", "HEAD")
+    if res.returncode != 0:
+        return set()
+    return {line.strip() for line in res.stdout.splitlines() if line.strip()}
+
+
+def _is_unmodified_root_import(
+    repo: pathlib.Path, rel: str, root_commits: set[str]
+) -> bool:
+    if not root_commits:
+        return False
+    log_res = _git(repo, "log", "--follow", "--format=%H", "--", rel)
+    if log_res.returncode != 0:
+        return False
+    commits = [line.strip() for line in log_res.stdout.splitlines() if line.strip()]
+    if len(commits) != 1 or commits[0] not in root_commits:
+        return False
+    status_res = _git(repo, "status", "--porcelain", "--", rel)
+    return status_res.returncode == 0 and not status_res.stdout.strip()
+
+
 def check_shipped_commits(
-    artifacts: list[Artifact], repo: pathlib.Path, problems: list[str]
+    artifacts: list[Artifact],
+    repo: pathlib.Path,
+    problems: list[str],
+    *,
+    allow_inherited_root_stamps: bool = False,
 ) -> int:
     stamped = [a for a in artifacts if a.kind == "plan" and a.shipped]
     if not stamped:
@@ -698,10 +724,20 @@ def check_shipped_commits(
         else:
             verdicts[sha] = None
 
+    root_commits: set[str] | None = None
+    exempted = 0
     for plan in stamped:
         why = verdicts[str(plan.shipped)]
         if why is not None:
+            if allow_inherited_root_stamps and why == "is not a commit in this repository":
+                if root_commits is None:
+                    root_commits = _root_commits(repo)
+                if _is_unmodified_root_import(repo, plan.rel, root_commits):
+                    exempted += 1
+                    continue
             problems.append(f"{plan.rel}: shipped `{plan.shipped}` {why}")
+    if exempted > 0:
+        print(f"docs-chain: exempted {exempted} inherited root-commit shipped stamp(s)")
     return len(stamped)
 
 
@@ -761,7 +797,11 @@ def check_finished_plans_are_stamped(
 
 
 def check_plans_account_for_feature_map(
-    artifacts: list[Artifact], repo: pathlib.Path, problems: list[str]
+    artifacts: list[Artifact],
+    repo: pathlib.Path,
+    problems: list[str],
+    *,
+    feature_map_rule_from: str = "",
 ) -> int:
     """When docs/FEATURE-MAP.md exists, shipped plans must explicitly account for it."""
     feature_map_rel = "docs/FEATURE-MAP.md"
@@ -771,6 +811,10 @@ def check_plans_account_for_feature_map(
     for art in artifacts:
         if art.kind != "plan" or art.status != "shipped":
             continue
+        if feature_map_rule_from:
+            date_match = _DATED_PREFIX.match(art.name)
+            if not date_match or date_match.group(1) < feature_map_rule_from:
+                continue
         checked += 1
         text = (repo / art.rel).read_text(encoding="utf-8", errors="ignore")
         if feature_map_rel not in text:
@@ -798,7 +842,7 @@ def check_spec_mermaid_diagrams(
             continue
         if spec_mermaid_since:
             date_match = _DATED_PREFIX.match(art.name)
-            if date_match and date_match.group(1) < spec_mermaid_since:
+            if not date_match or date_match.group(1) < spec_mermaid_since:
                 continue
         checked += 1
         text = (repo / art.rel).read_text(encoding="utf-8", errors="ignore")
@@ -961,6 +1005,31 @@ def check_approval_stamps(
     return checked
 
 
+def _parse_guard_date(
+    guard_cfg: dict[str, Any],
+    key: str,
+    default: str,
+    guard_cfg_rel: str,
+    problems: list[str],
+) -> str:
+    if key not in guard_cfg:
+        return default
+    raw = guard_cfg.get(key)
+    if raw in (None, ""):
+        return ""
+    valid = False
+    if isinstance(raw, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        try:
+            datetime.date.fromisoformat(raw)
+            valid = True
+        except ValueError:
+            valid = False
+    if valid:
+        return str(raw)
+    problems.append(f"{guard_cfg_rel}: {key} must be YYYY-MM-DD or empty")
+    return ""
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify SDLC docs chain integrity.")
     parser.add_argument("--repo", default=str(REPO), help="Repository root path")
@@ -989,52 +1058,46 @@ def main(argv: list[str] | None = None) -> int:
     require_spec_mermaid = bool(
         guard_cfg.get("require_spec_mermaid", DEFAULT_REQUIRE_SPEC_MERMAID)
     )
-    spec_mermaid_since_raw = guard_cfg.get("spec_mermaid_since", DEFAULT_SPEC_MERMAID_SINCE)
-    spec_mermaid_since = (
-        str(spec_mermaid_since_raw)
-        if isinstance(spec_mermaid_since_raw, str)
-        else DEFAULT_SPEC_MERMAID_SINCE
-    )
     require_spec_alternatives = bool(
         guard_cfg.get("require_spec_alternatives", DEFAULT_REQUIRE_SPEC_ALTERNATIVES)
-    )
-    spec_alts_since_raw = guard_cfg.get(
-        "spec_alternatives_since", DEFAULT_SPEC_ALTERNATIVES_SINCE
-    )
-    spec_alternatives_since = (
-        str(spec_alts_since_raw)
-        if isinstance(spec_alts_since_raw, str)
-        else DEFAULT_SPEC_ALTERNATIVES_SINCE
     )
     code_prefixes = tuple(str(p) for p in (guard_cfg.get("code_prefixes") or DEFAULT_CODE_PREFIXES))
     protected_paths = tuple(str(p) for p in (guard_cfg.get("protected_paths") or ()))
     enforce_plan_file_boundary = bool(guard_cfg.get("enforce_plan_file_boundary", False))
     require_approval_stamp = bool(guard_cfg.get("require_approval_stamp", False))
+    allow_inherited_root_stamps = bool(guard_cfg.get("allow_inherited_root_stamps", False))
     guard_cfg_rel = ".sdlc/guard.json" if (repo / ".sdlc" / "guard.json").is_file() else "sdlc-guard.json"
-    since_raw = guard_cfg.get("approval_stamp_since", "")
-    approval_stamp_since = ""
     problems: list[str] = []
-    if since_raw not in (None, ""):
-        since_candidate = since_raw if isinstance(since_raw, str) else ""
-        since_valid = False
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since_candidate):
-            try:
-                datetime.date.fromisoformat(since_candidate)
-                since_valid = True
-            except ValueError:
-                since_valid = False
-        if since_valid:
-            approval_stamp_since = since_candidate
-        else:
-            problems.append(f"{guard_cfg_rel}: approval_stamp_since must be YYYY-MM-DD or empty")
+    spec_mermaid_since = _parse_guard_date(
+        guard_cfg, "spec_mermaid_since", DEFAULT_SPEC_MERMAID_SINCE, guard_cfg_rel, problems
+    )
+    spec_alternatives_since = _parse_guard_date(
+        guard_cfg, "spec_alternatives_since", DEFAULT_SPEC_ALTERNATIVES_SINCE, guard_cfg_rel, problems
+    )
+    feature_map_rule_from = _parse_guard_date(
+        guard_cfg, "feature_map_rule_from", "", guard_cfg_rel, problems
+    )
+    approval_stamp_since = _parse_guard_date(
+        guard_cfg, "approval_stamp_since", "", guard_cfg_rel, problems
+    )
 
     artifacts = read_artifacts(docs, repo, problems, legacy_max_number=legacy_max_number)
     rules = check_slug_consistency(artifacts, repo, problems)
-    commits = check_shipped_commits(artifacts, repo, problems)
+    commits = check_shipped_commits(
+        artifacts,
+        repo,
+        problems,
+        allow_inherited_root_stamps=allow_inherited_root_stamps,
+    )
     citations = check_citations(repo, problems)
     boxes = check_plan_checkboxes(artifacts, repo, problems)
     check_finished_plans_are_stamped(artifacts, repo, problems)
-    mapped = check_plans_account_for_feature_map(artifacts, repo, problems)
+    mapped = check_plans_account_for_feature_map(
+        artifacts,
+        repo,
+        problems,
+        feature_map_rule_from=feature_map_rule_from,
+    )
     spec_diagrams = check_spec_mermaid_diagrams(
         artifacts,
         repo,

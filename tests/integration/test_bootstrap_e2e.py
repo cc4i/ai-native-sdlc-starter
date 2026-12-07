@@ -2131,6 +2131,541 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertIn("[SDLC Verify - Go]", (target / ".sdlc" / "scripts" / "verify.sh").read_text(encoding="utf-8"))
             self.assertIn("setup-go@v7", (target / ".github" / "workflows" / "sdlc-ci.yml").read_text(encoding="utf-8"))
 
+    def _git_commit_fixture(self, repo: Path, message: str, *, allow_hook: bool = False) -> str:
+        cmd = ["git", "-C", str(repo)]
+        if not allow_hook:
+            cmd.extend(["-c", "core.hooksPath=/dev/null"])
+        cmd.extend(["commit", "-m", message])
+        res = _run(cmd, repo)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        sha = _run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"], repo)
+        self.assertEqual(sha.returncode, 0, sha.stdout + sha.stderr)
+        return sha.stdout.strip()
+
+    def _git_init_and_commit(self, repo: Path, message: str = "initial commit") -> str:
+        _run(["git", "init", "-b", "main", str(repo)], repo)
+        _run(["git", "-C", str(repo), "config", "user.name", "Test User"], repo)
+        _run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], repo)
+        _run(["git", "-C", str(repo), "add", "--", "."], repo)
+        return self._git_commit_fixture(repo, message)
+
+    def test_adopt_codahive_shaped_polyglot_foreign_sdlc_audit_and_apply(self) -> None:
+        gemini_doc = "GEM" + "INI.md"
+        home_sample = "/" + "Users" + "/olddev/workspace"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "codahive-app"
+            target.mkdir()
+            (target / "pyproject.toml").write_text(
+                '[project]\nname = "codahive"\nversion = "0.1.0"\nrequires-python = ">=3.11"\n'
+                'dependencies = [\n  "fastapi>=0.115",\n  "pydantic>=2.0",\n]\n\n'
+                '[tool.uv.workspace]\nmembers = [\n  "services/api",\n  "apps/worker",\n]\n',
+                encoding="utf-8",
+            )
+            (target / "package.json").write_text(
+                json.dumps(
+                    {
+                        "name": "codahive-web",
+                        "private": True,
+                        "workspaces": ["frontend/*"],
+                        "scripts": {"typecheck": "tsc --noEmit"},
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            for rel, body in {
+                "services/api/main.py": "def health() -> str:\n    return 'ok'\n",
+                "services/api/auth.py": "def token() -> str:\n    return 'tok'\n",
+                "apps/worker/job.py": "def run() -> None:\n    pass\n",
+                "frontend/web/src/app.tsx": "export const App = () => 'ok';\n",
+                ".gitignore": ".agents/\n.claude/*\n!.claude/skills/\n!.claude/agents/\n__pycache__/\n",
+                ".github/workflows/ci.yml": "name: Existing CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
+                "Makefile": "check:\n\techo existing custom make\n",
+                ".claude/hooks/guard.py": "#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n",
+                ".claude/skills/custom-skill/SKILL.md": "---\nname: custom-skill\ndescription: Custom repo skill.\n---\nBody\n",
+                ".claude/agents/verifier.md": "# Team Custom Verifier\n",
+                "scripts/check_docs_chain.py": "# custom docs chain checker\nprint('custom docs chain')\n",
+                "scripts/check_agents_md.py": "# custom agents checker\nprint('custom agents')\n",
+                "scripts/generate_docs_index.py": (
+                    "# custom index generator\n"
+                    'UNSPECED = [\n    {"name": "Legacy Auth", "path": "services/api/auth.py"},\n]\n'
+                ),
+                "docs/intent/2025-11-01-legacy-intent.md": (
+                    "---\n"
+                    "id: INT-2025-11-01-legacy\n"
+                    "slug: 2025-11-01-legacy\n"
+                    "kind: intent\n"
+                    "title: Legacy intent\n"
+                    "status: accepted\n"
+                    "---\n\n# Legacy Intent\n"
+                ),
+                "docs/plans/2025-11-01-legacy-plan.md": (
+                    "---\n"
+                    "id: PLAN-2025-11-01-legacy\n"
+                    "slug: 2025-11-01-legacy\n"
+                    "kind: plan\n"
+                    "title: Legacy shipped plan\n"
+                    "parent: none\n"
+                    "intent: 2025-11-01-legacy\n"
+                    "status: shipped\n"
+                    "shipped: deadbeef\n"
+                    "approved_by: Alice\n"
+                    "approved_on: 2025-11-01\n"
+                    "---\n\n# Legacy Plan\n\n## Build\n- [x] Done\n"
+                ),
+                "docs/notes/legacy-note.md": f"# Notes\nRun from `{home_sample}` historically.\n",
+                "docs/FEATURE-MAP.md": (
+                    "# Feature Map\n\n"
+                    "Verified against `abc1234` (2025-11-01).\n\n"
+                    "- Gate script reference: `scripts/check_docs_chain.py`\n"
+                ),
+            }.items():
+                p = target / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body, encoding="utf-8")
+            (target / ".claude" / "hooks" / "guard.py").chmod(0o755)
+            # 4,482-word lowercase agents.md + symlinks
+            (target / "agents.md").write_text("# Agents " + " ".join(["rule"] * 4480) + "\n", encoding="utf-8")
+            (target / "CLAUDE.md").symlink_to("agents.md")
+            (target / gemini_doc).symlink_to("agents.md")
+
+            root_sha = self._git_init_and_commit(target, "brownfield root import")
+            custom_script_sha = _sha(target / "scripts" / "check_docs_chain.py")
+            custom_ci_sha = _sha(target / ".github" / "workflows" / "ci.yml")
+            custom_make_sha = _sha(target / "Makefile")
+
+            # Verify check_agents_md.py exact-case diagnostic directly
+            case_res = _run([os.fspath(Path(os.sys.executable)), str(REPO_ROOT / "scripts" / "check_agents_md.py"), "--repo", str(target)], REPO_ROOT)
+            self.assertEqual(case_res.returncode, 1, case_res.stdout + case_res.stderr)
+            self.assertIn("AGENTS.md missing with exact case (found 'agents.md')", case_res.stdout + case_res.stderr)
+
+            # --update and --update --force must exit 2 cleanly on foreign-sdlc
+            for upd_args in (["--update", "--yes"], ["--update", "--force", "--yes"]):
+                upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), *upd_args], Path(tmpdir))
+                self.assertEqual(upd.returncode, 2, upd.stdout + upd.stderr)
+                self.assertIn("foreign-sdlc", upd.stdout + upd.stderr)
+                self.assertIn("--adopt --audit", upd.stdout + upd.stderr)
+                self.assertFalse((target / ".sdlc").exists())
+
+            # --adopt --audit --json outputs 19-key sdlc-adopt-audit/v1 cleanly without modifying files
+            audit = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--adopt", "--audit", "--json"], Path(tmpdir))
+            self.assertEqual(audit.returncode, 0, audit.stdout + audit.stderr)
+            self.assertFalse((target / ".sdlc").exists())
+            report = json.loads(audit.stdout)
+            self.assertEqual(report["schema_version"], "sdlc-adopt-audit/v1")
+            self.assertEqual(len(report), 19)
+            self.assertEqual(report["classification"], "foreign-sdlc")
+            self.assertEqual(report["detected_stacks"], ["python", "typescript"])
+            self.assertEqual(report["recommended_stack"], "polyglot")
+            self.assertEqual(report["recommended_components"], ["baseline", "surfaces"])
+            self.assertFalse(report["recommended_with_ci"])
+            self.assertTrue(report["gitignored_agents"])
+            self.assertIn("agents.md", report["case_mismatches"])
+            self.assertEqual(report["symlinked_directives"].get("CLAUDE.md"), "agents.md")
+            self.assertEqual(report["symlinked_directives"].get(gemini_doc), "agents.md")
+            stats = report["historical_stats"]
+            self.assertEqual(stats["inherited_root_stamps"], 1)
+            self.assertGreaterEqual(stats["unbaselined_docs_chain_errors"], 1)
+            self.assertEqual(stats["post_baseline_docs_chain_errors"], 0)
+            self.assertGreaterEqual(stats["agents_md_words"], 4482)
+            self.assertGreaterEqual(stats["home_path_hits_in_docs"], 1)
+            auto_guard = report["auto_baseline_guard"]
+            self.assertTrue(auto_guard["allow_inherited_root_stamps"])
+            self.assertEqual(auto_guard["agents_md_word_ceiling"], 5000)
+            self.assertEqual(auto_guard["docs_index_unspeced"], [{"name": "Legacy Auth", "path": "services/api/auth.py"}])
+            for prefix in ("agents.md", "services/", "services/api/", "apps/worker/", "frontend/"):
+                self.assertIn(prefix, auto_guard["code_prefixes"])
+            self.assertTrue(report["conflicts"])
+            for conflict in report["conflicts"]:
+                self.assertEqual(
+                    set(conflict.keys()),
+                    {"code", "severity", "path", "message", "resolution"},
+                    conflict,
+                )
+                self.assertIn(conflict["severity"], ("blocker", "warning", "info"))
+
+            # --adopt --dry-run writes nothing
+            dry = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--adopt", "--dry-run", "--yes"], Path(tmpdir))
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertFalse((target / ".sdlc").exists())
+
+            # --adopt --yes installs only baseline + surfaces, preserves custom files/case/symlinks
+            adopt = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--adopt", "--yes"], Path(tmpdir))
+            self.assertEqual(adopt.returncode, 0, adopt.stdout + adopt.stderr)
+            manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["stack"], "polyglot")
+            self.assertEqual(manifest["detected_stacks"], ["python", "typescript"])
+            self.assertEqual(manifest["components"], ["baseline", "surfaces"])
+            self.assertFalse(manifest["with_ci"])
+
+            root_entries = os.listdir(target)
+            self.assertIn("agents.md", root_entries)
+            self.assertNotIn("AGENTS.md", root_entries)
+            self.assertTrue((target / "CLAUDE.md").is_symlink())
+            self.assertEqual(os.readlink(target / "CLAUDE.md"), "agents.md")
+            self.assertTrue((target / gemini_doc).is_symlink())
+            self.assertEqual(os.readlink(target / gemini_doc), "agents.md")
+            self.assertEqual(_sha(target / "scripts" / "check_docs_chain.py"), custom_script_sha)
+            self.assertEqual(_sha(target / ".github" / "workflows" / "ci.yml"), custom_ci_sha)
+            self.assertEqual(_sha(target / "Makefile"), custom_make_sha)
+            self.assertFalse((target / ".github" / "workflows" / "sdlc-ci.yml").exists())
+            self.assertFalse((target / "docs" / "INDEX.md").exists())
+            hooks_path = subprocess.run(["git", "-C", str(target), "config", "--get", "core.hooksPath"], capture_output=True, text=True, check=False)
+            self.assertNotEqual(hooks_path.returncode, 0)
+
+            # .gitignore rewritten: .agents/hooks.json un-ignored and trailing-slash .claude/* negations normalized
+            gi_text = (target / ".gitignore").read_text(encoding="utf-8")
+            self.assertIn("!.agents/hooks.json", gi_text)
+            self.assertIn(".claude/*", gi_text)
+            self.assertIn("!.claude/skills\n", gi_text)
+            self.assertNotIn("!.claude/skills/\n", gi_text)
+            self.assertIn("!.claude/agents\n", gi_text)
+            self.assertNotIn("!.claude/agents/\n", gi_text)
+            self.assertIn(".sdlc/.backup/", gi_text)
+            chk_ign = subprocess.run(["git", "-C", str(target), "check-ignore", "-q", ".agents/hooks.json"], check=False)
+            self.assertNotEqual(chk_ign.returncode, 0)
+
+            # .agents/hooks.json wired to ../.claude/hooks/guard.py + upstream snapshot saved
+            hooks_text = (target / ".agents" / "hooks.json").read_text(encoding="utf-8")
+            self.assertIn("../.claude/hooks/guard.py", hooks_text)
+            self.assertTrue(list((target / ".sdlc" / ".backup").glob("*/upstream/.agents/hooks.json")))
+
+            # Subsequent --update --yes skips absent gates/ci cleanly and keeps moved_sdlc_scripts empty (does not rewrite docs/FEATURE-MAP.md)
+            _run(["git", "-C", str(target), "add", "--", "."], Path(tmpdir))
+            self._git_commit_fixture(target, "commit adopted surfaces")
+            upd_after = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd_after.returncode, 0, upd_after.stdout + upd_after.stderr)
+            self.assertFalse((target / ".github" / "workflows" / "sdlc-ci.yml").exists())
+            self.assertFalse((target / "docs" / "INDEX.md").exists())
+            self.assertEqual(_sha(target / "Makefile"), custom_make_sha)
+            self.assertIn("`scripts/check_docs_chain.py`", (target / "docs" / "FEATURE-MAP.md").read_text(encoding="utf-8"))
+            self.assertNotIn("`.sdlc/scripts/check_docs_chain.py`", (target / "docs" / "FEATURE-MAP.md").read_text(encoding="utf-8"))
+            _ = root_sha
+
+    def test_adopt_polyglot_brownfield_and_doctor_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "poly-service"
+            target.mkdir()
+            (target / "pyproject.toml").write_text(
+                '[project]\nname = "poly-service"\nversion = "0.1.0"\nrequires-python = ">=3.11"\ndependencies = [\n  "httpx>=0.27",\n]\n',
+                encoding="utf-8",
+            )
+            (target / "package.json").write_text(
+                '{\n  "name": "poly-ui",\n  "private": true,\n  "scripts": {\n    "typecheck": "tsc --noEmit"\n  }\n}\n',
+                encoding="utf-8",
+            )
+            (target / "src").mkdir()
+            (target / "src" / "main.py").write_text("print('hi')\n", encoding="utf-8")
+            self._git_init_and_commit(target)
+
+            adopt = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--adopt", "--yes", "--activate-hooks"], Path(tmpdir))
+            self.assertEqual(adopt.returncode, 0, adopt.stdout + adopt.stderr)
+            manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["stack"], "polyglot")
+            self.assertEqual(manifest["detected_stacks"], ["python", "typescript"])
+            self.assertEqual(manifest["components"], ["baseline", "surfaces", "gates", "ci"])
+            self.assertIn("[SDLC Verify - Polyglot]", (target / ".sdlc" / "scripts" / "verify.sh").read_text(encoding="utf-8"))
+            self.assertIn("pytest", (target / "Makefile").read_text(encoding="utf-8"))
+            self.assertIn("tsc", (target / "Makefile").read_text(encoding="utf-8"))
+            self.assertTrue((target / ".github" / "workflows" / "sdlc-ci.yml").is_file())
+
+            fake_bin = Path(tmpdir) / "fake_bin"
+            fake_bin.mkdir()
+            for tool in ("uv", "pytest", "ruff", "mypy", "node", "npm", "tsc"):
+                tool_path = fake_bin / tool
+                tool_path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                tool_path.chmod(0o755)
+
+            doc = _run(
+                [os.fspath(Path(os.sys.executable)), str(target / ".sdlc" / "scripts" / "sdlc_doctor.py"), "--json"],
+                target,
+                env_extra={"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"},
+            )
+            self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
+            report = json.loads(doc.stdout)
+            self.assertTrue(report["ok"], report)
+            self.assertEqual(report["stack"], "polyglot")
+            self.assertEqual(report["layout"], "tidy")
+            toolchain = next(c for c in report["checks"] if c["id"] == "toolchain")
+            self.assertEqual(toolchain["status"], "pass", toolchain)
+
+    def test_update_external_gitignore_aborts_moves_with_manual_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "ext-ignore"
+            init = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--name=ExtIgnore", "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+            _make_legacy_agent_layout(target, customize=True)
+            (target / ".claude" / "agents" / "verifier.md").write_text("# Custom External Verifier\n", encoding="utf-8")
+            (target / ".gitignore").write_text(".agents/\n.claude/*\n!.claude/skills/\n!.claude/agents/\n", encoding="utf-8")
+            ext_ignore = Path(tmpdir) / "global-gitignore"
+            ext_ignore.write_text(".agents/\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(target), "config", "core.excludesFile", str(ext_ignore)], check=True, capture_output=True)
+            _run(["git", "-C", str(target), "add", "-f", "--", "."], target)
+            self._git_commit_fixture(target, "legacy layout with external gitignore")
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            out = upd.stdout + upd.stderr
+            self.assertIn("[MANUAL MIGRATION]", out)
+            self.assertTrue((target / ".gemini" / "skills" / "team-style" / "SKILL.md").is_file())
+            self.assertTrue((target / ".claude" / "agents" / "verifier.md").is_file())
+            self.assertTrue((target / ".agents" / "skills").is_symlink())
+            self.assertFalse((target / ".agents" / "agents" / "verifier.md").exists())
+            gi_text = (target / ".gitignore").read_text(encoding="utf-8")
+            self.assertIn("!.agents/skills/", gi_text)
+            self.assertIn("!.claude/skills\n", gi_text)
+            self.assertNotIn("!.claude/skills/\n", gi_text)
+
+    def test_update_preserves_customized_legacy_verifier_with_upstream_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "custom-verifier"
+            init = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--name=CustomVerifier", "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+            _make_legacy_agent_layout(target, customize=True)
+            custom_verifier_text = "---\nname: verifier\n---\n# Team Custom Verifier\nStrict SQL invariance.\n"
+            (target / ".claude" / "agents" / "verifier.md").write_text(custom_verifier_text, encoding="utf-8")
+            _run(["git", "-C", str(target), "add", "--", "."], target)
+            self._git_commit_fixture(target, "customized legacy verifier")
+
+            upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            migrated = target / ".agents" / "agents" / "verifier.md"
+            self.assertTrue(migrated.is_file())
+            self.assertEqual(migrated.read_text(encoding="utf-8"), custom_verifier_text)
+            upstream_snaps = list((target / ".sdlc" / ".backup").glob("*/upstream/.agents/agents/verifier.md"))
+            self.assertEqual(len(upstream_snaps), 1, upd.stdout + upd.stderr)
+            self.assertNotEqual(upstream_snaps[0].read_text(encoding="utf-8"), custom_verifier_text)
+            self.assertIn("[ADVISORY]", upd.stdout + upd.stderr)
+            self.assertIn(".agents/agents/verifier.md", upd.stdout + upd.stderr)
+
+    def test_ratcheted_docs_chain_root_stamps_feature_map_rule_and_docs_index_unspeced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "ratchet-repo"
+            init = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--name=Ratchet", "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+            # Clear bootstrap git history to construct a single imported root commit
+            shutil.rmtree(target / ".git")
+            (target / "src").mkdir(exist_ok=True)
+            (target / "src" / "billing.py").write_text("def bill() -> int:\n    return 1\n", encoding="utf-8")
+            (target / "docs" / "intent" / "2025-10-01-legacy-intent.md").write_text(
+                "---\nid: INT-2025-10-01-legacy\nslug: 2025-10-01-legacy\nkind: intent\ntitle: Legacy\nstatus: accepted\n---\n\n# Legacy\n",
+                encoding="utf-8",
+            )
+            legacy_plan = target / "docs" / "plans" / "2025-10-01-legacy-plan.md"
+            legacy_plan.write_text(
+                "---\n"
+                "id: PLAN-2025-10-01-legacy\n"
+                "slug: 2025-10-01-legacy\n"
+                "kind: plan\n"
+                "title: Legacy plan\n"
+                "parent: none\n"
+                "intent: 2025-10-01-legacy\n"
+                "status: shipped\n"
+                "shipped: 1234567\n"
+                "approved_by: Alice\n"
+                "approved_on: 2025-10-01\n"
+                "---\n\n# Legacy Plan\n\n## Build\n- [x] Done\n",
+                encoding="utf-8",
+            )
+            guard_path = target / ".sdlc" / "guard.json"
+            guard_cfg = json.loads(guard_path.read_text(encoding="utf-8"))
+            tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+            guard_cfg["allow_inherited_root_stamps"] = True
+            guard_cfg["feature_map_rule_from"] = tomorrow
+            guard_cfg["docs_index_unspeced"] = [{"name": "Legacy Billing", "path": "src/billing.py"}]
+            guard_path.write_text(json.dumps(guard_cfg, indent=2) + "\n", encoding="utf-8")
+
+            idx_cmd = [os.fspath(Path(os.sys.executable)), str(target / ".sdlc" / "scripts" / "generate_docs_index.py"), "--repo", str(target)]
+            self.assertEqual(_run(idx_cmd, target).returncode, 0)
+            index_text = (target / "docs" / "INDEX.md").read_text(encoding="utf-8")
+            self.assertIn("## Shipped without any artifact", index_text)
+            self.assertIn("| Legacy Billing | `src/billing.py` |", index_text)
+
+            self._git_init_and_commit(target, "imported root commit")
+            chain_cmd = [os.fspath(Path(os.sys.executable)), str(target / ".sdlc" / "scripts" / "check_docs_chain.py"), "--repo", str(target)]
+            chain_ok = _run(chain_cmd, target)
+            self.assertEqual(chain_ok.returncode, 0, chain_ok.stdout + chain_ok.stderr)
+            self.assertIn("exempted 1 inherited root-commit shipped stamp", chain_ok.stdout + chain_ok.stderr)
+
+            # Touching the inherited plan in a 2nd commit invalidates its root-commit exemption
+            legacy_plan.write_text(legacy_plan.read_text(encoding="utf-8") + "\n<!-- touched -->\n", encoding="utf-8")
+            _run(["git", "-C", str(target), "add", "--", str(legacy_plan.relative_to(target))], target)
+            self._git_commit_fixture(target, "touch inherited plan")
+            chain_fail_stamp = _run(chain_cmd, target)
+            self.assertEqual(chain_fail_stamp.returncode, 1, chain_fail_stamp.stdout + chain_fail_stamp.stderr)
+            self.assertIn("is not a commit in this repository", chain_fail_stamp.stdout + chain_fail_stamp.stderr)
+
+            # Fix the legacy stamp with real HEAD sha; verify pre-cutoff vs post-cutoff feature_map_rule_from
+            real_sha = subprocess.run(
+                ["git", "-C", str(target), "rev-parse", "--short", "HEAD"], check=True, capture_output=True, text=True
+            ).stdout.strip()
+            legacy_plan.write_text(legacy_plan.read_text(encoding="utf-8").replace("shipped: 1234567", f"shipped: {real_sha}"), encoding="utf-8")
+            (target / "docs" / "intent" / "2099-01-01-future-intent.md").write_text(
+                "---\nid: INT-2099-01-01-future\nslug: 2099-01-01-future\nkind: intent\ntitle: Future\nstatus: accepted\n---\n\n# Future\n",
+                encoding="utf-8",
+            )
+            future_plan = target / "docs" / "plans" / "2099-01-01-future-plan.md"
+            future_plan.write_text(
+                f"---\nid: PLAN-2099-01-01-future\nslug: 2099-01-01-future\nkind: plan\ntitle: Future\nparent: none\nintent: 2099-01-01-future\nstatus: shipped\nshipped: {real_sha}\napproved_by: Alice\napproved_on: 2099-01-01\n---\n\n# Future\n\n## Build\n- [x] Done\n",
+                encoding="utf-8",
+            )
+            _run(["git", "-C", str(target), "add", "--", "."], target)
+            self._git_commit_fixture(target, "post-cutoff plan missing feature map")
+            chain_fail_fm = _run(chain_cmd, target)
+            self.assertEqual(chain_fail_fm.returncode, 1, chain_fail_fm.stdout + chain_fail_fm.stderr)
+            self.assertIn("shipped without accounting for `docs/FEATURE-MAP.md`", chain_fail_fm.stdout + chain_fail_fm.stderr)
+
+    def test_curl_pipe_bash_stdin_streaming(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            boot_tmp = Path(tmpdir) / "boot_tmp"
+            boot_tmp.mkdir()
+            target = Path(tmpdir) / "pipe-demo"
+            res = _run(
+                ["bash", "-s", "--", str(target), "--name=PipeDemo", "--stack=python", "--yes"],
+                Path(tmpdir),
+                stdin_text=BOOTSTRAP_ROOT.read_text(encoding="utf-8"),
+                env_extra={"TMPDIR": str(boot_tmp)},
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            manifest = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["project_name"], "PipeDemo")
+            self.assertEqual(manifest["stack"], "python")
+            self.assertEqual(list(boot_tmp.iterdir()), [])
+            verify = _run(["make", "verify"], target)
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+
+    def test_sdlc_ci_pr_diff_nul_safe_docs_home_path_gate(self) -> None:
+        old_home = "/" + "Users" + "/olddev/repo"
+        new_home = "/" + "Users" + "/newdev/secret"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "ci-diff-repo"
+            init = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--name=CIDiff", "--stack=python", "--yes"], Path(tmpdir))
+            self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+
+            ci_lines = (target / ".github" / "workflows" / "sdlc-ci.yml").read_text(encoding="utf-8").splitlines()
+            start_idx = next(i for i, ln in enumerate(ci_lines) if "run: |" in ln and i > 20) + 1
+            block: list[str] = []
+            for ln in ci_lines[start_idx:]:
+                if ln.startswith("  verify:"):
+                    break
+                block.append(ln[10:] if ln.startswith("          ") else ln.lstrip())
+            raw_script = "\n".join(block) + "\n"
+            self.assertIn("mapfile -d '' docs_files", raw_script)
+            self.assertIn("git diff -z --name-only --diff-filter=ACMRT", raw_script)
+
+            # Fallback shim only when running on macOS stock Bash 3.2 (which lacks mapfile builtin)
+            prelude = (
+                "if ! command -v mapfile >/dev/null 2>&1; then\n"
+                "  mapfile() {\n"
+                "    docs_files=()\n"
+                "    while IFS= read -r -d '' _f; do\n"
+                '      docs_files+=("$_f")\n'
+                "    done\n"
+                "  }\n"
+                "fi\n"
+            )
+            test_script = prelude + raw_script
+
+            # Seed older historical doc with space in filename and historical home path on origin/main
+            hist_doc = target / "docs" / "plans" / "2025-01-01 old plan.md"
+            hist_doc.write_text(
+                f"---\nid: PLAN-2025-01-01-old\nslug: 2025-01-01-old\nkind: plan\ntitle: Old\nparent: none\nintent: none\nstatus: shipped\nshipped: deadbeef\n---\n\nRun from {old_home}.\n",
+                encoding="utf-8",
+            )
+            _run(["git", "-C", str(target), "add", "--", "."], target)
+            self._git_commit_fixture(target, "historical doc on main")
+            self.assertEqual(_run(["git", "-C", str(target), "branch", "-M", "main"], target).returncode, 0)
+
+            origin_bare = Path(tmpdir) / "origin.git"
+            self.assertEqual(_run(["git", "init", "--bare", str(origin_bare)], target).returncode, 0)
+            self.assertEqual(_run(["git", "-C", str(target), "remote", "add", "origin", str(origin_bare)], target).returncode, 0)
+            push_res = _run(["git", "-C", str(target), "-c", "core.hooksPath=/dev/null", "push", "-u", "origin", "main"], target)
+            self.assertEqual(push_res.returncode, 0, push_res.stdout + push_res.stderr)
+            fetch_res = _run(["git", "-C", str(target), "fetch", "origin"], target)
+            self.assertEqual(fetch_res.returncode, 0, fetch_res.stdout + fetch_res.stderr)
+
+            # Case A: PR modifying only code passes despite historical home path in old doc
+            self.assertEqual(_run(["git", "-C", str(target), "checkout", "-b", "feat/code-change"], target).returncode, 0)
+            (target / "src").mkdir(exist_ok=True)
+            (target / "src" / "app.py").write_text("VALUE = 42\n", encoding="utf-8")
+            _run(["git", "-C", str(target), "add", "--", "src/app.py"], target)
+            head_sha = self._git_commit_fixture(target, "code change only")
+            ci_env = {
+                "GITHUB_EVENT_NAME": "pull_request",
+                "GITHUB_BASE_REF": "main",
+                "GITHUB_SHA": head_sha,
+            }
+            pass_run = _run(["bash", "-c", test_script], target, env_extra=ci_env)
+            self.assertEqual(pass_run.returncode, 0, pass_run.stdout + pass_run.stderr)
+
+            # Case B: PR introducing a home path in a changed docs file (with spaces in name) fails
+            bad_doc = target / "docs" / "specs" / "new spec with spaces.md"
+            bad_doc.write_text(f"# New Spec\nLeaked path: {new_home}\n", encoding="utf-8")
+            _run(["git", "-C", str(target), "add", "--", str(bad_doc.relative_to(target))], target)
+            ci_env["GITHUB_SHA"] = self._git_commit_fixture(target, "add doc with home path")
+            fail_run = _run(["bash", "-c", test_script], target, env_extra=ci_env)
+            self.assertEqual(fail_run.returncode, 1, fail_run.stdout + fail_run.stderr)
+            self.assertIn("docs/specs/new spec with spaces.md", fail_run.stdout + fail_run.stderr)
+
+    def test_adopt_cwd_eval_integrity_and_external_ignore_without_gitignore_e2e(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            target = root / "cwd-eval-app"
+            target.mkdir()
+            (target / "pyproject.toml").write_text('[project]\nname = "cwdeval"\n', encoding="utf-8")
+            (target / "evals").mkdir()
+            (target / "evals" / "eval-config.json").write_text(
+                json.dumps(
+                    {
+                        "cases": [
+                            {
+                                "id": "custom-readme",
+                                "type": "static",
+                                "target": "README.md",
+                                "must_contain": ["cwdeval"],
+                            }
+                        ]
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self._git_init_and_commit(target, "init brownfield")
+
+            # Omitted <target-directory> defaults to '.' for both --adopt --audit --json and --adopt --yes
+            audit = _run(["bash", str(BOOTSTRAP_ROOT), "--adopt", "--audit", "--json"], target)
+            self.assertEqual(audit.returncode, 0, audit.stdout + audit.stderr)
+            report = json.loads(audit.stdout)
+            self.assertEqual(report["target"], str(target.resolve()))
+            self.assertFalse((target / ".sdlc").exists())
+
+            adopt_res = _run(["bash", str(BOOTSTRAP_ROOT), "--adopt", "--yes", "--with-eval-integrity"], target)
+            self.assertEqual(adopt_res.returncode, 0, adopt_res.stdout + adopt_res.stderr)
+            eval_chk = _run(
+                [os.fspath(Path(os.sys.executable)), str(target / ".sdlc" / "scripts" / "audit_eval_integrity.py"), "--repo", str(target)],
+                target,
+            )
+            self.assertEqual(eval_chk.returncode, 0, eval_chk.stdout + eval_chk.stderr)
+
+            # External global ignore without repo .gitignore aborts .agents/ writes & .claude symlinks cleanly
+            ext_target = root / "ext-no-gi"
+            ext_target.mkdir()
+            (ext_target / "pyproject.toml").write_text('[project]\nname = "extnogi"\n', encoding="utf-8")
+            ext_ignore = root / "global-ignore"
+            ext_ignore.write_text(".agents/\n", encoding="utf-8")
+            self._git_init_and_commit(ext_target, "init without gitignore")
+            _run(["git", "-C", str(ext_target), "config", "core.excludesFile", str(ext_ignore)], ext_target)
+
+            ext_adopt = _run(["bash", str(BOOTSTRAP_ROOT), str(ext_target), "--adopt", "--yes"], root)
+            self.assertEqual(ext_adopt.returncode, 0, ext_adopt.stdout + ext_adopt.stderr)
+            self.assertIn("[MANUAL MIGRATION]", ext_adopt.stdout + ext_adopt.stderr)
+            self.assertFalse((ext_target / ".agents").exists())
+            self.assertFalse((ext_target / ".claude" / "skills").exists())
+            self.assertFalse((ext_target / ".claude" / "skills").is_symlink())
+            self.assertFalse((ext_target / ".claude" / "agents").exists())
+            self.assertFalse((ext_target / ".claude" / "agents").is_symlink())
+
 
 if __name__ == "__main__":
     unittest.main()

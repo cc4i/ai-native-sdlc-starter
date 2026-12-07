@@ -312,6 +312,56 @@ class TestSecretScannerTool(unittest.TestCase):
         )
         self.assertEqual([f.rule_id for f in pos_findings], ["SEC-002", "SEC-002"])
 
+    def test_skips_sdlc_pyz_b64_heredoc_in_bootstrap_but_flags_secrets_outside_blob_and_other_files(
+        self,
+    ):
+        aws_b64 = "AKIA" + "IOSFODNN7EXAMPLE"
+        gcp_b64 = "AIza" + "SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q"
+        openai_val = "sk-proj-" + "1234567890abcdef1234567890abcdef1234"
+        decode_cmd = (
+            "python3 -c 'import base64,pathlib,sys; "
+            "pathlib.Path(sys.argv[1]).write_bytes(base64.b64decode(sys.stdin.read()))' "
+            '"${TMP_DIR}/sdlc.pyz" << \'SDLC_PYZ_B64\''
+        )
+        clean_pyz_bootstrap = "\n".join(
+            [
+                "#!/usr/bin/env bash",
+                'TMP_DIR="$(mktemp -d)"',
+                decode_cmd,
+                f"AAAA+{aws_b64}+BBBB",
+                f"CCCC/{gcp_b64}/DDDD==",
+                "SDLC_PYZ_B64",
+                'python3 "${TMP_DIR}/sdlc.pyz" "$@"',
+            ]
+        )
+        self.assertEqual(self.scanner.scan(clean_pyz_bootstrap, "bootstrap.sh"), [])
+        self.assertEqual(
+            self.scanner.scan(clean_pyz_bootstrap, "bootstrap.sh", added_lines={4, 5}),
+            [],
+        )
+
+        # Same heredoc in a non-bootstrap file must not bypass scanning
+        other_findings = self.scanner.scan(clean_pyz_bootstrap, "scripts/other.sh")
+        self.assertEqual({f.rule_id for f in other_findings}, {"SEC-002", "SEC-006"})
+
+        # Secret injected outside SDLC_PYZ_B64 / RELEASE_CORPUS_B64 in bootstrap.sh is still flagged
+        leaked_bootstrap = "\n".join(
+            [
+                "#!/usr/bin/env bash",
+                f'LEAK_BEFORE = "{openai_val}"',
+                "RELEASE_CORPUS_B64 = (",
+                f'    "AAAA+{aws_b64}+BBBB"',
+                ")",
+                decode_cmd,
+                f"AAAA+{aws_b64}+BBBB",
+                "SDLC_PYZ_B64",
+                f'LEAK_AFTER = "{aws_b64}"',
+            ]
+        )
+        leaked_findings = self.scanner.scan(leaked_bootstrap, "bootstrap.sh")
+        self.assertEqual([(f.line_number, f.rule_id) for f in leaked_findings], [(2, "SEC-001"), (9, "SEC-002")])
+
+
 
 class TestAstSecurityCheckerTool(unittest.TestCase):
     def setUp(self):

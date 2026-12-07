@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -7,7 +8,10 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import zipfile
 from pathlib import Path
+
+from scripts import build_bootstrap
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 BUILD_BOOTSTRAP = REPO_ROOT / "scripts" / "build_bootstrap.py"
@@ -242,7 +246,29 @@ class TestReleaseScript(unittest.TestCase):
             self.assertRegex(tpl_text, r'(?m)^SDLC_VERSION="1\.2\.0"$')
             boot_text = (repo / "bootstrap.sh").read_text(encoding="utf-8")
             self.assertRegex(boot_text, r'(?m)^SDLC_VERSION="1\.2\.0"$')
-            self.assertIn('"bootstrap_version": version', boot_text)
+            parts = build_bootstrap.split_pyz(boot_text)
+            self.assertIsNotNone(parts, "bootstrap.sh is missing SDLC_PYZ_B64 archive")
+            assert parts is not None
+            pyz_bytes = build_bootstrap.decode_pyz(parts[1])
+            self.assertIsNotNone(pyz_bytes, "bootstrap.sh contains corrupt SDLC_PYZ_B64 archive")
+            assert pyz_bytes is not None
+            with zipfile.ZipFile(io.BytesIO(pyz_bytes), "r") as zf:
+                manifest_src = zf.read("engine/manifest.py").decode("utf-8")
+                constants_src = zf.read("engine/constants.py").decode("utf-8")
+            self.assertIn('"bootstrap_version": version', manifest_src)
+            self.assertIn("resolve_bootstrap_version", manifest_src)
+            self.assertIn("SDLC_BOOTSTRAP_VERSION", constants_src)
+
+            synced_target = Path(tmpdir) / "synced_app"
+            boot_run = subprocess.run(
+                ["bash", str(repo / "bootstrap.sh"), str(synced_target), "--stack=python", "--no-git", "--yes"],
+                cwd=str(tmpdir),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(boot_run.returncode, 0, boot_run.stdout + boot_run.stderr)
+            synced_manifest = json.loads((synced_target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(synced_manifest.get("bootstrap_version"), "1.2.0")
 
             chk = subprocess.run(
                 [sys.executable, str(repo / "scripts" / "build_bootstrap.py"), "--check"],

@@ -229,8 +229,21 @@ def _find_high_entropy_match(line: str) -> Optional[Tuple[int, int]]:
     return None
 
 
+def _is_bootstrap_file(file_path: str) -> bool:
+    """Return True when ``file_path`` targets bootstrap.sh."""
+    if not file_path:
+        return False
+    norm = file_path.strip().replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm == "bootstrap.sh" or norm.endswith("/bootstrap.sh")
+
+
 _CORPUS_B64_START_RE = re.compile(r"^\s*RELEASE_CORPUS_B64\s*=\s*\(")
 _CORPUS_B64_LINE_RE = re.compile(r'^\s*"[A-Za-z0-9+/=]{20,}"\s*,?\s*$')
+_PYZ_B64_START_RE = re.compile(r"<<-?\s*(['\"]?)SDLC_PYZ_B64\1\s*(?:#.*)?$")
+_PYZ_B64_END_RE = re.compile(r"^\s*SDLC_PYZ_B64\s*$")
+_PYZ_B64_LINE_RE = re.compile(r"^[ \t]*[A-Za-z0-9+/=]+\s*$")
 
 SECRET_PATTERNS: List[Tuple[str, str, str, int]] = [
     (
@@ -383,10 +396,21 @@ class SecretScannerTool:
         findings: List[Finding] = []
         lines = content.splitlines()
         entropy_exempt = _is_entropy_exempt_file(file_path)
+        is_bootstrap = _is_bootstrap_file(file_path)
         in_corpus_b64 = False
+        in_pyz_b64 = False
 
         for line_idx, line in enumerate(lines, 1):
-            if in_corpus_b64:
+            enter_pyz = False
+            if in_pyz_b64:
+                if _PYZ_B64_END_RE.match(line):
+                    in_pyz_b64 = False
+                    continue
+                if _PYZ_B64_LINE_RE.match(line):
+                    continue
+                if line.strip():
+                    in_pyz_b64 = False
+            elif in_corpus_b64:
                 stripped = line.strip()
                 if stripped.startswith(")"):
                     in_corpus_b64 = False
@@ -398,6 +422,11 @@ class SecretScannerTool:
             elif _CORPUS_B64_START_RE.match(line):
                 in_corpus_b64 = True
                 continue
+            elif is_bootstrap and _PYZ_B64_START_RE.search(line):
+                enter_pyz = True
+
+            if enter_pyz:
+                in_pyz_b64 = True
 
             if added_lines is not None and line_idx not in added_lines:
                 continue

@@ -8,6 +8,7 @@ so the live repository is never written.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import shutil
@@ -16,8 +17,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import zlib
+import zipfile
 from pathlib import Path
+
+from scripts import build_bootstrap
 
 REPO = Path(__file__).resolve().parent.parent.parent
 PACKER = REPO / "scripts" / "build_bootstrap.py"
@@ -29,11 +32,29 @@ WRAPPER = (
     'exec bash "${SCRIPT_DIR}/../bootstrap.sh" "$@"\n'
 )
 DRIFT_TAIL = "run: python3 scripts/build_bootstrap.py build"
+EXPECTED_ENGINE_MODULES = (
+    "engine/__init__.py",
+    "engine/__main__.py",
+    "engine/adopt.py",
+    "engine/cli.py",
+    "engine/constants.py",
+    "engine/corpus.py",
+    "engine/emit.py",
+    "engine/inspect_repo.py",
+    "engine/manifest.py",
+    "engine/plugins.py",
+    "engine/update.py",
+    "engine/wizard.py",
+)
 
 
 def _copy_inputs(dst: Path) -> None:
     """Copy scripts/bootstrap/, every embeds.json source, and both bootstrap files into dst."""
-    shutil.copytree(REPO / "scripts" / "bootstrap", dst / "scripts" / "bootstrap")
+    shutil.copytree(
+        REPO / "scripts" / "bootstrap",
+        dst / "scripts" / "bootstrap",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
     manifest = json.loads((REPO / "scripts" / "bootstrap" / "embeds.json").read_text(encoding="utf-8"))
     for entry in manifest["embeds"]:
         target = dst / entry["source"]
@@ -58,15 +79,21 @@ def _entry(repo: Path, entry_id: str) -> dict:
     return next(e for e in manifest["embeds"] if e["id"] == entry_id)
 
 
-def _corpus_literal(text: str) -> str:
-    start = text.index("RELEASE_CORPUS_B64 = (\n")
-    end = text.index("\n)\n", start)
-    return text[start : end + 3]
+def _pyz_block(text: str) -> str:
+    parts = build_bootstrap.split_pyz(text)
+    if parts is None:
+        raise AssertionError("missing SDLC_PYZ_B64 block")
+    return parts[1]
 
 
-def _decode_literal(literal: str) -> dict:
-    chunks = [line.strip().strip('"') for line in literal.splitlines()[1:-1]]
-    data = json.loads(zlib.decompress(base64.b64decode("".join(chunks))))
+def _decode_pyz_zip(text: str) -> zipfile.ZipFile:
+    pyz_bytes = build_bootstrap.decode_pyz(_pyz_block(text))
+    if pyz_bytes is None:
+        raise AssertionError("invalid SDLC_PYZ_B64 archive")
+    return zipfile.ZipFile(io.BytesIO(pyz_bytes), "r")
+
+
+def _canonical(data: dict) -> dict:
     return {section: {k: sorted(v) for k, v in data[section].items()} for section in data}
 
 
@@ -94,13 +121,16 @@ class TestBuildBootstrap(unittest.TestCase):
         template = REPO / "scripts" / "bootstrap" / "template.sh"
         res = subprocess.run(["bash", "-n", str(template)], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
-        markers = [line for line in template.read_text(encoding="utf-8").splitlines() if "SDLC_EMBED " in line]
-        self.assertTrue(markers)
-        self.assertTrue(all(line.strip().startswith(": SDLC_EMBED ") for line in markers), markers[:3])
+        text = template.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        pyz_markers = [line for line in lines if line == build_bootstrap.PYZ_MARKER]
+        self.assertEqual(len(pyz_markers), 1, lines[:20])
+        self.assertFalse(any("SDLC_EMBED " in line for line in lines))
 
     def test_build_is_idempotent_and_sets_mode(self) -> None:
         repo = self._inputs()
         n = len(json.loads((repo / "scripts/bootstrap/embeds.json").read_text(encoding="utf-8"))["embeds"])
+        self.assertEqual(n, 90)
         first = _run(repo, "build")
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         built = (repo / "bootstrap.sh").read_bytes()
@@ -110,10 +140,18 @@ class TestBuildBootstrap(unittest.TestCase):
         self.assertIn("build-bootstrap: bootstrap.sh already up to date", second.stdout)
         self.assertEqual((repo / "bootstrap.sh").read_bytes(), built)
         self.assertEqual(stat.S_IMODE((repo / "bootstrap.sh").stat().st_mode), 0o755)
-        lines = built.decode("utf-8").split("\n")
+        built_text = built.decode("utf-8")
+        lines = built_text.split("\n")
         self.assertEqual(lines[0], "#!/usr/bin/env bash")
         self.assertEqual(lines[1], HEADER)
         self.assertEqual(subprocess.run(["bash", "-n", str(repo / "bootstrap.sh")]).returncode, 0)
+        with _decode_pyz_zip(built_text) as zf:
+            names = zf.namelist()
+            self.assertEqual(names, sorted(names))
+            self.assertIn("__main__.py", names)
+            for mod in EXPECTED_ENGINE_MODULES:
+                self.assertIn(mod, names)
+            self.assertEqual(len(json.loads(zf.read("payload/embeds.json").decode("utf-8"))), 90)
         check = _run(repo, "--check")
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         self.assertIn(
@@ -125,6 +163,7 @@ class TestBuildBootstrap(unittest.TestCase):
         self.assertEqual(_run(repo, "build").returncode, 0)
         guard_src = repo / _entry(repo, "agent-guard")["source"]
         readme_src = repo / _entry(repo, "readme")["source"]
+        cli_src = repo / "scripts/bootstrap/engine/cli.py"
         manifest = repo / "scripts/bootstrap/embeds.json"
         wrapper = repo / "scripts/bootstrap.sh"
 
@@ -139,10 +178,11 @@ class TestBuildBootstrap(unittest.TestCase):
             "agent-guard": lambda: guard_src.write_text(guard_src.read_text(encoding="utf-8") + "# drift\n", encoding="utf-8"),
             "readme": lambda: readme_src.write_text(readme_src.read_text(encoding="utf-8") + "drift\n", encoding="utf-8"),
             "dependabot": edit_manifest,
+            "engine/cli.py": lambda: cli_src.write_text(cli_src.read_text(encoding="utf-8") + "# drift\n", encoding="utf-8"),
         }
         for drifted_id, mutate in cases.items():
             with self.subTest(drifted=drifted_id):
-                snapshot = {p: p.read_bytes() for p in (guard_src, readme_src, manifest)}
+                snapshot = {p: p.read_bytes() for p in (guard_src, readme_src, cli_src, manifest)}
                 mutate()
                 before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (repo / "bootstrap.sh", wrapper)}
                 res = _run(repo, "--check")
@@ -177,10 +217,12 @@ class TestBuildBootstrap(unittest.TestCase):
                     e["source"] = value
             path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
-        def add_entry(repo: Path) -> None:
+        def set_target(repo: Path, entry_id: str, value: str) -> None:
             path = repo / "scripts/bootstrap/embeds.json"
             data = json.loads(path.read_text(encoding="utf-8"))
-            data["embeds"].append({"id": "orphan-entry", "mode": "verbatim", "source": "DSH.md", "target": "x.md"})
+            for e in data["embeds"]:
+                if e["id"] == entry_id:
+                    e["target"] = value
             path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
         def edit_template(repo: Path, fn) -> None:
@@ -190,17 +232,20 @@ class TestBuildBootstrap(unittest.TestCase):
         def write_source(repo: Path, entry_id: str, text: str) -> None:
             (repo / _entry(repo, entry_id)["source"]).write_text(text, encoding="utf-8")
 
+        def clear_engine(repo: Path) -> None:
+            for p in (repo / "scripts/bootstrap/engine").glob("*.py"):
+                p.unlink()
+
         cases = [
             ("missing-source", lambda r: set_source(r, "dsh-md", "docs/does-not-exist.md"), ["dsh-md", "docs/does-not-exist.md"]),
-            ("marker-without-entry", lambda r: edit_template(r, lambda t: t + ": SDLC_EMBED ghost-entry\n"), ["template.sh", "ghost-entry"]),
-            ("unreferenced-entry", add_entry, ["embeds.json", "orphan-entry"]),
-            ("duplicate-marker", lambda r: edit_template(r, lambda t: t + ": SDLC_EMBED dsh-md\n"), ["template.sh", "dsh-md"]),
-            ("delimiter-in-body", lambda r: write_source(r, "dsh-md", "x\nSDLC_EMBED_EOF\n"), ["DSH.md", "dsh-md"]),
+            ("legacy-embed-marker", lambda r: edit_template(r, lambda t: t + ": SDLC_EMBED ghost-entry\n"), ["template.sh", "ghost-entry"]),
             ("extra-trailing-newline", lambda r: write_source(r, "dsh-md", "x\n\n"), ["DSH.md", "dsh-md"]),
             ("missing-trailing-newline", lambda r: write_source(r, "dsh-md", "x"), ["DSH.md", "dsh-md"]),
             ("token-not-found", lambda r: write_source(r, "claude-md", "@AGENTS.md\n"), ["CLAUDE.md", "claude-md"]),
-            ("zero-corpus-markers", lambda r: edit_template(r, lambda t: t.replace("# @@RELEASE_CORPUS_B64@@\n", "")), ["template.sh", "RELEASE_CORPUS_B64"]),
-            ("two-corpus-markers", lambda r: edit_template(r, lambda t: t + "# @@RELEASE_CORPUS_B64@@\n"), ["template.sh", "RELEASE_CORPUS_B64"]),
+            ("zero-pyz-markers", lambda r: edit_template(r, lambda t: t.replace(f"{build_bootstrap.PYZ_MARKER}\n", "")), ["template.sh", "SDLC_PYZ_B64"]),
+            ("two-pyz-markers", lambda r: edit_template(r, lambda t: t + f"{build_bootstrap.PYZ_MARKER}\n"), ["template.sh", "SDLC_PYZ_B64"]),
+            ("bad-target-traversal", lambda r: set_target(r, "dsh-md", "../outside.md"), ["dsh-md", "../outside.md"]),
+            ("empty-engine-dir", clear_engine, ["scripts/bootstrap/engine"]),
             ("bash-syntax", lambda r: edit_template(r, lambda t: t + "fi\n"), ["bash -n"]),
         ]
         for name, mutate, fragments in cases:
@@ -227,17 +272,28 @@ class TestBuildBootstrap(unittest.TestCase):
         repo = self._inputs()
         self.assertEqual(_run(repo, "build").returncode, 0)
         corpus_path = repo / "scripts/bootstrap/corpus.json"
-        corpus = json.loads(corpus_path.read_text(encoding="utf-8"))
-        literal = _corpus_literal((repo / "bootstrap.sh").read_text(encoding="utf-8"))
-        self.assertEqual(_decode_literal(literal), corpus)
+        corpus = _canonical(json.loads(corpus_path.read_text(encoding="utf-8")))
+        boot_text = (repo / "bootstrap.sh").read_text(encoding="utf-8")
+        literal = _pyz_block(boot_text)
+        with _decode_pyz_zip(boot_text) as zf:
+            self.assertEqual(_canonical(json.loads(zf.read("payload/corpus.json").decode("utf-8"))), corpus)
 
-        # Same JSON, different on-disk compression (as another zlib build might emit): still in sync, kept.
-        payload = json.dumps(corpus, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        b64 = base64.b64encode(zlib.compress(payload, 1)).decode("ascii")
-        alt = "RELEASE_CORPUS_B64 = (\n" + "".join(f'    "{b64[i:i + 100]}"\n' for i in range(0, len(b64), 100)) + ")\n"
+        # Same zip members, different on-disk zlib level & ZipInfo timestamp: still in sync, kept.
+        alt_buf = io.BytesIO()
+        with _decode_pyz_zip(boot_text) as src_zf, zipfile.ZipFile(
+            alt_buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1
+        ) as dst_zf:
+            for info in src_zf.infolist():
+                alt_info = zipfile.ZipInfo(info.filename, date_time=(2027, 2, 2, 1, 2, 3))
+                dst_zf.writestr(alt_info, src_zf.read(info.filename))
+        b64 = base64.b64encode(alt_buf.getvalue()).decode("ascii")
+        alt = (
+            build_bootstrap.PYZ_HEADER_LINE
+            + "".join(f"{b64[i : i + 100]}\n" for i in range(0, len(b64), 100))
+            + "SDLC_PYZ_B64\n"
+        )
         self.assertNotEqual(alt, literal)
-        text = (repo / "bootstrap.sh").read_text(encoding="utf-8")
-        (repo / "bootstrap.sh").write_text(text.replace(literal, alt), encoding="utf-8")
+        (repo / "bootstrap.sh").write_text(boot_text.replace(literal, alt), encoding="utf-8")
         self.assertEqual(_run(repo, "--check").returncode, 0)
         res = _run(repo, "build")
         self.assertEqual(res.returncode, 0)
@@ -255,10 +311,16 @@ class TestBuildBootstrap(unittest.TestCase):
         corpus_path.write_text(json.dumps(corpus, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         self.assertEqual(_run(repo, "--check").returncode, 1)
         self.assertEqual(_run(repo, "build").returncode, 0)
-        new_literal = _corpus_literal((repo / "bootstrap.sh").read_text(encoding="utf-8"))
-        self.assertEqual(_decode_literal(new_literal)["hashes"]["scripts/new.py"], ["0" * 64])
+        new_boot_text = (repo / "bootstrap.sh").read_text(encoding="utf-8")
+        new_literal = _pyz_block(new_boot_text)
+        with _decode_pyz_zip(new_boot_text) as zf:
+            self.assertEqual(
+                json.loads(zf.read("payload/corpus.json").decode("utf-8"))["hashes"]["scripts/new.py"],
+                ["0" * 64],
+            )
         chunk_lines = new_literal.splitlines()[1:-1]
-        self.assertTrue(all(len(line) == 106 for line in chunk_lines[:-1]))
+        self.assertTrue(all(len(line) == 100 for line in chunk_lines[:-1]))
+        self.assertLessEqual(len(chunk_lines[-1]), 100)
         self.assertEqual(_run(repo, "--check").returncode, 0)
 
     def test_wrapper_bytes_and_mode(self) -> None:
@@ -309,6 +371,26 @@ class TestBuildBootstrap(unittest.TestCase):
         _git(fixture, "add", "-A")
         _git(fixture, "commit", "-q", "-m", "v2")
 
+        # Also add a v3 zipapp commit to verify dual-format harvesting across both commit types
+        v3_members = {
+            "__main__.py": b"print('zip')\n",
+            "payload/embeds.json": json.dumps(
+                [
+                    {"id": "tool-py", "mode": "verbatim", "target": '"${SDLC_SCRIPTS_REL}/tool.py"'},
+                    {"id": "zip-doc", "mode": "verbatim", "target": "ZIPDOC.md"},
+                ]
+            ).encode("utf-8"),
+            "payload/corpus.json": json.dumps(
+                {"hashes": {}, "templates": {"README.md#append": ["- **Zip:** `ok`"]}}
+            ).encode("utf-8"),
+            "payload/files/tool-py": b"print('v3')\n",
+            "payload/files/zip-doc": b"# Zip Doc @PROJECT_NAME@\n",
+        }
+        v3_block = build_bootstrap.encode_pyz(build_bootstrap.pack_pyz(v3_members))
+        (fixture / "bootstrap.sh").write_text("#!/usr/bin/env bash\n" + v3_block, encoding="utf-8")
+        _git(fixture, "add", "-A")
+        _git(fixture, "commit", "-q", "-m", "v3 zipapp")
+
         first = _run(fixture, "refresh-corpus")
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         once = corpus_path.read_bytes()
@@ -324,11 +406,12 @@ class TestBuildBootstrap(unittest.TestCase):
         self.assertEqual(corpus["templates"]["KEPT.md"], ["kept @PROJECT_NAME@"])
         self.assertEqual(
             corpus["hashes"]["scripts/tool.py"],
-            sorted(hashlib.sha256(b).hexdigest() for b in (b"print('v1')\n", b"print('v2')\n")),
+            sorted(hashlib.sha256(b).hexdigest() for b in (b"print('v1')\n", b"print('v2')\n", b"print('v3')\n")),
         )
         self.assertEqual(corpus["templates"]["README.md"], ["# @PROJECT_NAME@ (@STACK@) @DATE_TODAY@"])
         self.assertEqual(corpus["templates"]["skills/x/SKILL.md"], ["Run @SDLC_SCRIPTS_REL@/tool.py"])
-        self.assertEqual(corpus["templates"]["README.md#append"], ["- **Extra:** `thing`"])
+        self.assertEqual(corpus["templates"]["ZIPDOC.md"], ["# Zip Doc @PROJECT_NAME@"])
+        self.assertEqual(corpus["templates"]["README.md#append"], ["- **Extra:** `thing`", "- **Zip:** `ok`"])
         self.assertNotIn("@GUARD@", corpus["hashes"])
         self.assertNotIn("@GUARD@", corpus["templates"])
 

@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -177,6 +178,58 @@ class TestBootstrapAndMakefileCli(unittest.TestCase):
             self.assertEqual(res.returncode, 1)
             self.assertIn("Safety Guard", res.stdout + res.stderr)
             self.assertIn("starter repository itself", res.stdout + res.stderr)
+
+    def test_bootstrap_polyglot_adopt_and_hooks_cli_flags(self):
+        """bootstrap.sh accepts --stack=polyglot, enforces --adopt/--audit/--components exit 2 rules, and supports --activate-hooks/--no-hooks."""
+        help_res = subprocess.run(
+            ["bash", str(self.bootstrap_script), "--help"],
+            cwd=str(self.root_dir),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(help_res.returncode, 0)
+        for token in ("polyglot", "--adopt", "--audit", "--json", "--components=", "--activate-hooks", "--no-hooks"):
+            self.assertIn(token, help_res.stdout)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            target = root / "poly"
+            res = subprocess.run(
+                ["bash", str(self.bootstrap_script), str(target), "--stack=polyglot", "--yes"],
+                cwd=tmpdir,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            man = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(man.get("stack"), "polyglot")
+
+            bad_cases = [
+                [str(target), "--adopt", "--update"],
+                [str(target), "--audit"],
+                [str(target), "--adopt", "--audit", "--force"],
+                [str(target), "--json"],
+                [str(target), "--components=baseline"],
+                [str(target), "--adopt", "--components=bad"],
+                [str(target), "--adopt", "--activate-hooks", "--no-hooks"],
+            ]
+            for extra in bad_cases:
+                bad = subprocess.run(
+                    ["bash", str(self.bootstrap_script), *extra],
+                    cwd=tmpdir,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(bad.returncode, 2, f"{extra}: {bad.stdout}{bad.stderr}")
+
+            guard = subprocess.run(
+                ["bash", str(self.bootstrap_script), ".", "--adopt"],
+                cwd=str(self.root_dir),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(guard.returncode, 1)
+            self.assertIn("Safety Guard", guard.stdout + guard.stderr)
 
     def test_update_sdlc_wrapper_exists_executable_and_shows_help(self):
         """scripts/update-sdlc.sh must be executable and document --from and updater flags."""

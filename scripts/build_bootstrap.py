@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Pack bootstrap.sh from scripts/bootstrap/template.sh, scripts/bootstrap/embeds.json,
-scripts/bootstrap/corpus.json, and the packed repository sources.
+Pack bootstrap.sh from scripts/bootstrap/template.sh, scripts/bootstrap/engine/*.py,
+scripts/bootstrap/embeds.json, scripts/bootstrap/corpus.json, and packed repository sources.
 
 Usage:
     python3 scripts/build_bootstrap.py [--repo PATH] build
@@ -9,7 +9,7 @@ Usage:
     python3 scripts/build_bootstrap.py [--repo PATH] refresh-corpus [--until REF]
 
 Exit codes: 0 success; 1 drift (--check only); 2 input or validation error.
-Starter-only tool (spec 2026-12-04-bootstrap-packer-and-fast-ci §3.3.B); never embedded.
+Starter-only tool (spec 2026-12-06-brownfield-adopt-and-updater-safety-design); never embedded.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import difflib
 import hashlib
+import io
 import json
 import os
 import re
@@ -24,8 +25,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 import zlib
 from pathlib import Path
+from typing import Any
 
 USAGE = (
     "usage: python3 scripts/build_bootstrap.py [--repo PATH] "
@@ -38,8 +41,8 @@ WRAPPER = (
     'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
     'exec bash "${SCRIPT_DIR}/../bootstrap.sh" "$@"\n'
 )
-DELIM = "SDLC_EMBED_EOF"
 TEMPLATE_REL = "scripts/bootstrap/template.sh"
+ENGINE_DIR_REL = "scripts/bootstrap/engine"
 EMBEDS_REL = "scripts/bootstrap/embeds.json"
 CORPUS_REL = "scripts/bootstrap/corpus.json"
 TEMPLATES_DIR = "scripts/bootstrap/templates/"
@@ -48,12 +51,29 @@ WRAPPER_REL = "scripts/bootstrap.sh"
 MODES = ("verbatim", "tokenized", "template")
 ENTRY_KEYS = {"id", "mode", "source", "target", "tokens"}
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-MARKER_RE = re.compile(r"^(?P<indent>[ \t]*): SDLC_EMBED (?P<id>[a-z0-9-]+)$")
-CORPUS_MARKER = "# @@RELEASE_CORPUS_B64@@"
-CORPUS_LITERAL_RE = re.compile(r'^RELEASE_CORPUS_B64 = \(\n(?:    "[A-Za-z0-9+/=]*"\n)*\)\n', re.M)
+EMBED_MARKER_RE = re.compile(r"^[ \t]*: SDLC_EMBED (?P<id>[a-z0-9-]+)$")
+PYZ_MARKER = "# @@SDLC_PYZ_B64@@"
+PYZ_HEADER_LINE = (
+    "python3 -c 'import base64,pathlib,sys; "
+    "pathlib.Path(sys.argv[1]).write_bytes(base64.b64decode(sys.stdin.read()))' "
+    '"${TMP_DIR}/sdlc.pyz" << \'SDLC_PYZ_B64\'\n'
+)
+PYZ_LITERAL_RE = re.compile(
+    r"^[^\n]*<<-?\s*(['\"]?)SDLC_PYZ_B64\1\n(?:[A-Za-z0-9+/=]*\n)*SDLC_PYZ_B64\n",
+    re.M,
+)
+PYZ_MAIN_PY = (
+    '"""Zipapp entrypoint for the AI-Native SDLC bootstrap engine."""\n\n'
+    "from __future__ import annotations\n\n"
+    "import sys\n\n"
+    "from engine.cli import main\n\n"
+    'if __name__ == "__main__":\n'
+    "    sys.exit(main(sys.argv[1:]))\n"
+)
 DIFF_LIMIT = 200
+ZIP_DATE_TIME = (2026, 1, 1, 0, 0, 0)
 
-# refresh-corpus parsing (mirrors PY_CORPUS_MOD._corpus_key in template.sh).
+# refresh-corpus parsing across legacy heredoc commits and zipapp commits.
 HEREDOC_RE = re.compile(r"^[ \t]*cat << ('?)(SDLC_EMBED_EOF|EOF)\1 > (.+?)[ \t]*$")
 APPEND_RE = re.compile(r'^\s*echo "(- \*\*.+)" >> README\.md$')
 TOKEN_RE = re.compile(r"@[A-Z_]+@")
@@ -67,12 +87,18 @@ TARGET_VARS = (
     ("${REVIEW_REL}", "@REVIEW@"),
 )
 CORPUS_KEYS = {
-    "REVIEW.md": "@REVIEW@", "docs/REVIEW.md": "@REVIEW@",
-    "sdlc-guard.json": "@GUARD@", ".sdlc/guard.json": "@GUARD@",
-    "sdlc-surface.json": "@SURFACE@", ".sdlc/surface.json": "@SURFACE@",
-    "boundaries.json": "@BOUNDARIES@", ".sdlc/boundaries.json": "@BOUNDARIES@",
-    "bands.yaml": "@BANDS@", ".sdlc/bands.yaml": "@BANDS@",
-    "live-suites.json": "@LIVE@", ".sdlc/live-suites.json": "@LIVE@",
+    "REVIEW.md": "@REVIEW@",
+    "docs/REVIEW.md": "@REVIEW@",
+    "sdlc-guard.json": "@GUARD@",
+    ".sdlc/guard.json": "@GUARD@",
+    "sdlc-surface.json": "@SURFACE@",
+    ".sdlc/surface.json": "@SURFACE@",
+    "boundaries.json": "@BOUNDARIES@",
+    ".sdlc/boundaries.json": "@BOUNDARIES@",
+    "bands.yaml": "@BANDS@",
+    ".sdlc/bands.yaml": "@BANDS@",
+    "live-suites.json": "@LIVE@",
+    ".sdlc/live-suites.json": "@LIVE@",
 }
 BODY_VARS = (
     (re.compile(r"\$\{PROJECT_NAME\}|\$PROJECT_NAME(?![A-Za-z0-9_])"), "@PROJECT_NAME@"),
@@ -104,7 +130,16 @@ def _safe_rel(rel: object) -> bool:
     return ".." not in rel.split("/")
 
 
-def load_embeds(repo: Path) -> list[dict]:
+def _safe_target(target: str) -> bool:
+    rel = target.strip()
+    if len(rel) >= 2 and rel[0] == rel[-1] and rel[0] in "\"'":
+        rel = rel[1:-1]
+    for var, value in TARGET_VARS:
+        rel = rel.replace(var, value)
+    return _safe_rel(rel)
+
+
+def load_embeds(repo: Path) -> list[dict[str, Any]]:
     text = _read(repo, EMBEDS_REL)
     try:
         data = json.loads(text)
@@ -112,15 +147,23 @@ def load_embeds(repo: Path) -> list[dict]:
         raise PackError(f"{EMBEDS_REL}:{exc.lineno}: not valid JSON ({exc.msg})") from exc
     if not isinstance(data, dict):
         raise PackError(f"{EMBEDS_REL}: top level must be a JSON object")
-    extra = set(data) - {"$schema", "title", "type", "required", "additionalProperties", "properties",
-                         "schema_version", "embeds"}
+    extra = set(data) - {
+        "$schema",
+        "title",
+        "type",
+        "required",
+        "additionalProperties",
+        "properties",
+        "schema_version",
+        "embeds",
+    }
     if extra:
         raise PackError(f"{EMBEDS_REL}: unknown top-level field(s) {sorted(extra)}")
     if data.get("schema_version") != 1:
         raise PackError(f"{EMBEDS_REL}: schema_version must be 1")
     embeds = data.get("embeds")
     if not isinstance(embeds, list):
-        raise PackError(f"{EMBEDS_REL}: \"embeds\" must be an array")
+        raise PackError(f'{EMBEDS_REL}: "embeds" must be an array')
     seen: set[str] = set()
     for index, entry in enumerate(embeds):
         where = f"{EMBEDS_REL}: embeds[{index}]"
@@ -128,42 +171,53 @@ def load_embeds(repo: Path) -> list[dict]:
             raise PackError(f"{where}: entry must be an object")
         entry_id = entry.get("id")
         if not isinstance(entry_id, str) or not ID_RE.match(entry_id):
-            raise PackError(f"{where}: \"id\" must match ^[a-z0-9][a-z0-9-]*$")
+            raise PackError(f'{where}: "id" must match ^[a-z0-9][a-z0-9-]*$')
         where = f"{EMBEDS_REL}: entry '{entry_id}'"
         unknown = set(entry) - ENTRY_KEYS
         if unknown:
             raise PackError(f"{where}: unknown field(s) {sorted(unknown)}")
         for key in ("mode", "source", "target"):
             if not isinstance(entry.get(key), str) or not entry[key]:
-                raise PackError(f"{where}: \"{key}\" must be a non-empty string")
+                raise PackError(f'{where}: "{key}" must be a non-empty string')
         if entry_id in seen:
             raise PackError(f"{where}: duplicate id")
         seen.add(entry_id)
         mode = entry["mode"]
         if mode not in MODES:
-            raise PackError(f"{where}: \"mode\" must be one of {', '.join(MODES)}")
+            raise PackError(f'{where}: "mode" must be one of {", ".join(MODES)}')
         if not _safe_rel(entry["source"]):
             raise PackError(f"{where}: source '{entry['source']}' must be a repo-relative path")
         if mode == "template" and not entry["source"].startswith(TEMPLATES_DIR):
-            raise PackError(f"{where}: template source '{entry['source']}' must live under {TEMPLATES_DIR}")
+            raise PackError(
+                f"{where}: template source '{entry['source']}' must live under {TEMPLATES_DIR}"
+            )
         if "\n" in entry["target"]:
-            raise PackError(f"{where}: \"target\" must be a single line")
+            raise PackError(f'{where}: "target" must be a single line')
+        if not _safe_target(entry["target"]):
+            raise PackError(f"{where}: target '{entry['target']}' must be a repo-relative path")
         if mode == "tokenized":
             tokens = entry.get("tokens")
             if (
                 not isinstance(tokens, list)
                 or not tokens
-                or not all(isinstance(p, list) and len(p) == 2 and all(isinstance(s, str) and s for s in p) for p in tokens)
+                or not all(
+                    isinstance(p, list)
+                    and len(p) == 2
+                    and all(isinstance(s, str) and s for s in p)
+                    for p in tokens
+                )
             ):
-                raise PackError(f"{where}: tokenized entries need \"tokens\" as [[from, to], ...] string pairs")
+                raise PackError(
+                    f'{where}: tokenized entries need "tokens" as [[from, to], ...] string pairs'
+                )
         elif "tokens" in entry:
-            raise PackError(f"{where}: \"tokens\" is only allowed for tokenized entries")
+            raise PackError(f'{where}: "tokens" is only allowed for tokenized entries')
         if not (repo / entry["source"]).is_file():
             raise PackError(f"{where}: source '{entry['source']}' does not exist")
     return embeds
 
 
-def load_corpus(repo: Path) -> dict:
+def load_corpus(repo: Path) -> dict[str, dict[str, list[str]]]:
     text = _read(repo, CORPUS_REL)
     try:
         data = json.loads(text)
@@ -175,10 +229,10 @@ def load_corpus(repo: Path) -> dict:
         raise PackError(f"{CORPUS_REL}: {exc}") from exc
 
 
-def canonical_corpus(data: object) -> dict:
+def canonical_corpus(data: object) -> dict[str, dict[str, list[str]]]:
     if not isinstance(data, dict) or set(data) != {"hashes", "templates"}:
         raise ValueError('corpus must be an object with exactly "hashes" and "templates"')
-    out: dict = {}
+    out: dict[str, dict[str, list[str]]] = {}
     for section in ("hashes", "templates"):
         table = data[section]
         if not isinstance(table, dict):
@@ -187,58 +241,138 @@ def canonical_corpus(data: object) -> dict:
         for key, values in table.items():
             if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
                 raise ValueError(f'"{section}"["{key}"] must be an array of strings')
-            out[section][key] = sorted(set(values))
+            out[section][str(key)] = sorted(set(values))
     return out
 
 
-def dump_corpus(corpus: dict) -> str:
+def dump_corpus(corpus: dict[str, Any]) -> str:
     return json.dumps(corpus, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def body_for(repo: Path, entry: dict) -> str:
+def body_for(repo: Path, entry: dict[str, Any]) -> str:
     rel = entry["source"]
     text = _read(repo, rel)
     if not text.endswith("\n") or text.endswith("\n\n"):
-        raise PackError(f"{rel}: entry '{entry['id']}': source must end with exactly one newline")
-    for lineno, line in enumerate(text.split("\n"), start=1):
-        if line == DELIM:
-            raise PackError(f"{rel}:{lineno}: entry '{entry['id']}': line equals {DELIM}")
+        raise PackError(
+            f"{rel}: entry '{entry['id']}': source must end with exactly one newline"
+        )
     if entry["mode"] == "tokenized":
         for src, dst in entry["tokens"]:
             if src not in text:
-                raise PackError(f"{rel}: entry '{entry['id']}': token '{src}' does not occur in the source")
+                raise PackError(
+                    f"{rel}: entry '{entry['id']}': token '{src}' does not occur in the source"
+                )
             text = text.replace(src, dst)
     return text
 
 
-# --------------------------------------------------------------------------- assembly
+# --------------------------------------------------------------------------- zipapp assembly
 
 
-def encode_corpus(corpus: dict) -> str:
-    payload = json.dumps(corpus, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    b64 = base64.b64encode(zlib.compress(payload, 9)).decode("ascii")
-    chunks = "".join(f'    "{b64[i:i + 100]}"\n' for i in range(0, len(b64), 100))
-    return f"RELEASE_CORPUS_B64 = (\n{chunks})\n"
-
-
-def decode_literal(literal: str) -> dict | None:
-    chunks = re.findall(r'"([A-Za-z0-9+/=]*)"', literal)
-    try:
-        return canonical_corpus(json.loads(zlib.decompress(base64.b64decode("".join(chunks)))))
-    except (ValueError, zlib.error, UnicodeDecodeError):
-        return None
-
-
-def split_corpus(text: str) -> tuple[str, str, str] | None:
-    matches = list(CORPUS_LITERAL_RE.finditer(text))
+def split_pyz(text: str) -> tuple[str, str, str] | None:
+    matches = list(PYZ_LITERAL_RE.finditer(text))
     if len(matches) != 1:
         return None
     m = matches[0]
-    return text[: m.start()], m.group(0), text[m.end():]
+    return text[: m.start()], m.group(0), text[m.end() :]
 
 
-def heredoc(indent: str, target: str, body: str) -> str:
-    return f"{indent}cat << '{DELIM}' > {target}\n{body}{DELIM}\n"
+def decode_pyz(block: str) -> bytes | None:
+    lines = block.splitlines()
+    if len(lines) < 2 or lines[-1].strip() != "SDLC_PYZ_B64":
+        return None
+    b64_payload = "".join(ln.strip() for ln in lines[1:-1])
+    if not b64_payload:
+        return None
+    try:
+        return base64.b64decode(b64_payload, validate=True)
+    except ValueError:
+        return None
+
+
+def zip_members(pyz_bytes: bytes) -> dict[str, bytes] | None:
+    try:
+        with zipfile.ZipFile(io.BytesIO(pyz_bytes), "r") as zf:
+            return {name: zf.read(name) for name in sorted(zf.namelist())}
+    except (zipfile.BadZipFile, KeyError, RuntimeError, zlib.error, EOFError):
+        return None
+
+
+def pack_pyz(members: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(
+        buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as zf:
+        for name in sorted(members):
+            info = zipfile.ZipInfo(filename=name, date_time=ZIP_DATE_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = 0o644 << 16
+            zf.writestr(info, members[name])
+    return buf.getvalue()
+
+
+def encode_pyz(pyz_bytes: bytes) -> str:
+    b64 = base64.b64encode(pyz_bytes).decode("ascii")
+    chunks = "".join(f"{b64[i : i + 100]}\n" for i in range(0, len(b64), 100))
+    return f"{PYZ_HEADER_LINE}{chunks}SDLC_PYZ_B64\n"
+
+
+def _collect_engine_members(repo: Path) -> dict[str, bytes]:
+    engine_dir = repo / ENGINE_DIR_REL
+    if not engine_dir.is_dir():
+        raise PackError(f"{ENGINE_DIR_REL}: directory does not exist")
+    py_files = sorted(p for p in engine_dir.glob("*.py") if p.is_file())
+    if not py_files:
+        raise PackError(f"{ENGINE_DIR_REL}: no Python engine modules found")
+    members: dict[str, bytes] = {"__main__.py": PYZ_MAIN_PY.encode("utf-8")}
+    for path in py_files:
+        rel = f"{ENGINE_DIR_REL}/{path.name}"
+        members[f"engine/{path.name}"] = _read(repo, rel).encode("utf-8")
+    return members
+
+
+def build_pyz_members(repo: Path) -> tuple[dict[str, bytes], int]:
+    embeds = load_embeds(repo)
+    corpus = load_corpus(repo)
+    members = _collect_engine_members(repo)
+    payload_embeds = [
+        {k: entry[k] for k in ("id", "mode", "target", "tokens") if k in entry}
+        for entry in embeds
+    ]
+    members["payload/embeds.json"] = (
+        json.dumps(payload_embeds, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    ).encode("utf-8")
+    members["payload/corpus.json"] = dump_corpus(corpus).encode("utf-8")
+    for entry in embeds:
+        members[f"payload/files/{entry['id']}"] = body_for(repo, entry).encode("utf-8")
+    return dict(sorted(members.items())), len(embeds)
+
+
+def _canonical_corpus_from_bytes(raw: bytes | None) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    try:
+        return canonical_corpus(json.loads(raw.decode("utf-8")))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return None
+
+
+def _members_semantically_equal(
+    gen_members: dict[str, bytes], cur_members: dict[str, bytes]
+) -> bool:
+    if sorted(gen_members) != sorted(cur_members):
+        return False
+    for name, gen_bytes in gen_members.items():
+        cur_bytes = cur_members[name]
+        if name == "payload/corpus.json":
+            gen_c = _canonical_corpus_from_bytes(gen_bytes)
+            cur_c = _canonical_corpus_from_bytes(cur_bytes)
+            if gen_c is None or cur_c is None or gen_c != cur_c:
+                return False
+        elif gen_bytes != cur_bytes:
+            return False
+    return True
 
 
 def bash_syntax_ok(text: str, repo: Path) -> None:
@@ -253,68 +387,57 @@ def bash_syntax_ok(text: str, repo: Path) -> None:
     finally:
         os.unlink(tmp)
     if res.returncode != 0:
-        first = (res.stderr.strip().splitlines() or ["unknown error"])[0].replace(tmp, BOOTSTRAP_REL)
+        first = (res.stderr.strip().splitlines() or ["unknown error"])[0].replace(
+            tmp, BOOTSTRAP_REL
+        )
         raise PackError(f"{TEMPLATE_REL}: assembled bootstrap.sh fails bash -n ({first})")
 
 
-def assemble(repo: Path) -> tuple[str, list[tuple[str, str]], int]:
-    """Return (bootstrap text, [(embed id, heredoc block)], embed count)."""
-    embeds = load_embeds(repo)
-    by_id = {e["id"]: e for e in embeds}
+def assemble(repo: Path) -> tuple[str, dict[str, bytes], int]:
+    """Return (bootstrap text, sorted zip members, embed count)."""
     template = _read(repo, TEMPLATE_REL)
     lines = template.split("\n")
-    corpus_lines = [n for n, line in enumerate(lines, start=1) if line == CORPUS_MARKER]
-    if len(corpus_lines) != 1:
-        where = ", ".join(f"line {n}" for n in corpus_lines) or "none found"
-        raise PackError(f"{TEMPLATE_REL}: expected exactly one '{CORPUS_MARKER}' marker ({where})")
-    markers: dict[str, int] = {}
+    pyz_lines = [n for n, line in enumerate(lines, start=1) if line == PYZ_MARKER]
+    if len(pyz_lines) != 1:
+        where = ", ".join(f"line {n}" for n in pyz_lines) or "none found"
+        raise PackError(
+            f"{TEMPLATE_REL}: expected exactly one '{PYZ_MARKER}' marker ({where})"
+        )
     for lineno, line in enumerate(lines, start=1):
-        m = MARKER_RE.match(line)
-        if not m:
-            continue
-        entry_id = m.group("id")
-        if entry_id not in by_id:
-            raise PackError(f"{TEMPLATE_REL}:{lineno}: marker ': SDLC_EMBED {entry_id}' has no {EMBEDS_REL} entry")
-        if entry_id in markers:
+        m = EMBED_MARKER_RE.match(line)
+        if m:
             raise PackError(
-                f"{TEMPLATE_REL}:{lineno}: entry '{entry_id}' is referenced by two markers "
-                f"(lines {markers[entry_id]} and {lineno})"
+                f"{TEMPLATE_REL}:{lineno}: legacy ': SDLC_EMBED {m.group('id')}' marker is unsupported in zipapp template"
             )
-        markers[entry_id] = lineno
-    for entry in embeds:
-        if entry["id"] not in markers:
-            raise PackError(f"{EMBEDS_REL}: entry '{entry['id']}' is never referenced by a marker in {TEMPLATE_REL}")
 
-    corpus = load_corpus(repo)
-    literal = encode_corpus(corpus)
+    members, embed_count = build_pyz_members(repo)
+    literal = encode_pyz(pack_pyz(members))
+
     on_disk = repo / BOOTSTRAP_REL
     if on_disk.is_file():
-        parts = split_corpus(on_disk.read_text(encoding="utf-8", errors="replace"))
-        if parts is not None and decode_literal(parts[1]) == corpus:
-            literal = parts[1]
+        parts = split_pyz(on_disk.read_text(encoding="utf-8", errors="replace"))
+        if parts is not None:
+            cur_pyz = decode_pyz(parts[1])
+            cur_members = zip_members(cur_pyz) if cur_pyz is not None else None
+            if cur_members is not None and _members_semantically_equal(members, cur_members):
+                literal = parts[1]
 
     out: list[str] = []
-    blocks: list[tuple[str, str]] = []
     for lineno, line in enumerate(lines, start=1):
-        m = MARKER_RE.match(line)
-        if m:
-            entry = by_id[m.group("id")]
-            block = heredoc(m.group("indent"), entry["target"], body_for(repo, entry))
-            blocks.append((entry["id"], block))
-            out.append(block)
-        elif line == CORPUS_MARKER:
+        if line == PYZ_MARKER:
             out.append(literal)
         elif lineno == len(lines):
             out.append(line)
         else:
             out.append(line + "\n")
+
     text = "".join(out)
     first_nl = text.find("\n")
     if first_nl < 0:
         raise PackError(f"{TEMPLATE_REL}: template must start with a shebang line")
-    text = text[: first_nl + 1] + HEADER + text[first_nl + 1:]
+    text = text[: first_nl + 1] + HEADER + text[first_nl + 1 :]
     bash_syntax_ok(text, repo)
-    return text, blocks, len(embeds)
+    return text, members, embed_count
 
 
 # --------------------------------------------------------------------------- commands
@@ -340,7 +463,7 @@ def _ensure_mode(path: Path) -> None:
 
 
 def cmd_build(repo: Path) -> int:
-    text, _blocks, count = assemble(repo)
+    text, _members, count = assemble(repo)
     boot = repo / BOOTSTRAP_REL
     if boot.is_file() and boot.read_bytes() == text.encode("utf-8"):
         _ensure_mode(boot)
@@ -349,7 +472,11 @@ def cmd_build(repo: Path) -> int:
         _write_atomic(boot, text)
         print(f"build-bootstrap: wrote bootstrap.sh ({count} embeds)")
     wrapper = repo / WRAPPER_REL
-    if wrapper.is_file() and not wrapper.is_symlink() and wrapper.read_bytes() == WRAPPER.encode("utf-8"):
+    if (
+        wrapper.is_file()
+        and not wrapper.is_symlink()
+        and wrapper.read_bytes() == WRAPPER.encode("utf-8")
+    ):
         _ensure_mode(wrapper)
     else:
         if wrapper.is_symlink():
@@ -359,46 +486,113 @@ def cmd_build(repo: Path) -> int:
     return 0
 
 
+def _decode_embeds_member(raw: bytes | None) -> dict[str, dict[str, Any]]:
+    if raw is None:
+        return {}
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    entries = obj.get("embeds") if isinstance(obj, dict) else obj
+    if not isinstance(entries, list):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for item in entries:
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            out[item["id"]] = item
+    return out
+
+
+def _describe_zip_drift(
+    gen_parts: tuple[str, str, str],
+    cur_parts: tuple[str, str, str] | None,
+    gen_members: dict[str, bytes],
+) -> list[str]:
+    problems: list[str] = []
+    if cur_parts is None:
+        return ["build-bootstrap: bootstrap.sh is missing SDLC_PYZ_B64 archive block"]
+    cur_pyz = decode_pyz(cur_parts[1])
+    cur_members = zip_members(cur_pyz) if cur_pyz is not None else None
+    if cur_members is None:
+        return ["build-bootstrap: bootstrap.sh contains corrupt SDLC_PYZ_B64 archive"]
+
+    if gen_parts[0] != cur_parts[0] or gen_parts[2] != cur_parts[2]:
+        problems.append("build-bootstrap: bootstrap.sh shim differs from scripts/bootstrap/template.sh")
+        cur_shim = (cur_parts[0] + PYZ_MARKER + "\n" + cur_parts[2]).splitlines()
+        gen_shim = (gen_parts[0] + PYZ_MARKER + "\n" + gen_parts[2]).splitlines()
+        diff = list(
+            difflib.unified_diff(
+                cur_shim, gen_shim, "bootstrap.sh (shim)", "template.sh (expected)", lineterm=""
+            )
+        )
+        if len(diff) > DIFF_LIMIT:
+            diff = diff[:DIFF_LIMIT] + [f"... diff truncated to {DIFF_LIMIT} lines"]
+        problems.extend(diff)
+
+    if _canonical_corpus_from_bytes(
+        gen_members.get("payload/corpus.json")
+    ) != _canonical_corpus_from_bytes(cur_members.get("payload/corpus.json")):
+        problems.append(
+            "build-bootstrap: payload/corpus.json differs from scripts/bootstrap/corpus.json"
+        )
+
+    gen_embeds = _decode_embeds_member(gen_members.get("payload/embeds.json"))
+    cur_embeds = _decode_embeds_member(cur_members.get("payload/embeds.json"))
+    for entry_id in sorted(set(gen_embeds) | set(cur_embeds)):
+        g_meta = gen_embeds.get(entry_id)
+        c_meta = cur_embeds.get(entry_id)
+        g_file = gen_members.get(f"payload/files/{entry_id}")
+        c_file = cur_members.get(f"payload/files/{entry_id}")
+        if g_meta != c_meta or g_file != c_file:
+            problems.append(f"build-bootstrap: embed '{entry_id}' differs from bootstrap.sh")
+
+    for member in sorted(set(gen_members) | set(cur_members)):
+        if member == "__main__.py" or member.startswith("engine/"):
+            if gen_members.get(member) != cur_members.get(member):
+                problems.append(f"build-bootstrap: module '{member}' differs from bootstrap.sh")
+        elif member in ("payload/embeds.json", "payload/corpus.json") or member.startswith(
+            "payload/files/"
+        ):
+            continue
+        elif gen_members.get(member) != cur_members.get(member):
+            problems.append(f"build-bootstrap: archive member '{member}' differs from bootstrap.sh")
+
+    return problems
+
+
 def cmd_check(repo: Path) -> int:
-    text, blocks, count = assemble(repo)
+    text, gen_members, count = assemble(repo)
     problems: list[str] = []
     boot = repo / BOOTSTRAP_REL
-    current = boot.read_text(encoding="utf-8", errors="replace") if boot.is_file() else ""
     if not boot.is_file():
         problems.append("build-bootstrap: bootstrap.sh is missing")
     else:
-        gen_parts = split_corpus(text)
-        cur_parts = split_corpus(current)
+        current = boot.read_text(encoding="utf-8", errors="replace")
+        gen_parts = split_pyz(text)
+        cur_parts = split_pyz(current)
+        assert gen_parts is not None
+        cur_pyz = decode_pyz(cur_parts[1]) if cur_parts is not None else None
+        cur_members = zip_members(cur_pyz) if cur_pyz is not None else None
         in_sync = (
-            gen_parts is not None
-            and cur_parts is not None
+            cur_parts is not None
+            and cur_members is not None
             and gen_parts[0] == cur_parts[0]
             and gen_parts[2] == cur_parts[2]
-            and decode_literal(gen_parts[1]) == decode_literal(cur_parts[1])
-            and decode_literal(cur_parts[1]) is not None
+            and _members_semantically_equal(gen_members, cur_members)
         )
         if not in_sync:
-            drifted = [entry_id for entry_id, block in blocks if block not in current]
-            for entry_id in drifted:
-                problems.append(f"build-bootstrap: embed '{entry_id}' differs from bootstrap.sh")
-            if cur_parts is None or gen_parts is None or decode_literal(gen_parts[1]) != decode_literal(cur_parts[1]):
-                problems.append("build-bootstrap: RELEASE_CORPUS_B64 differs from scripts/bootstrap/corpus.json")
-            if not drifted:
-                problems.append("build-bootstrap: bootstrap.sh differs outside the embeds")
-            diff = list(
-                difflib.unified_diff(
-                    current.splitlines(), text.splitlines(), "bootstrap.sh (on disk)", "bootstrap.sh (generated)",
-                    lineterm="",
-                )
-            )
-            if len(diff) > DIFF_LIMIT:
-                diff = diff[:DIFF_LIMIT] + [f"... diff truncated to {DIFF_LIMIT} lines"]
-            problems.extend(diff)
+            problems.extend(_describe_zip_drift(gen_parts, cur_parts, gen_members))
+
     wrapper = repo / WRAPPER_REL
-    if wrapper.is_symlink() or not wrapper.is_file() or wrapper.read_bytes() != WRAPPER.encode("utf-8"):
+    if (
+        wrapper.is_symlink()
+        or not wrapper.is_file()
+        or wrapper.read_bytes() != WRAPPER.encode("utf-8")
+    ):
         problems.append("build-bootstrap: scripts/bootstrap.sh is not the exact exec wrapper")
     elif not (wrapper.stat().st_mode & 0o100):
         problems.append("build-bootstrap: scripts/bootstrap.sh is not executable")
+
     if problems:
         for line in problems:
             print(line)
@@ -424,10 +618,10 @@ def _corpus_key(rel: str) -> str:
         return CORPUS_KEYS[rel]
     for prefix in (".sdlc/scripts/", "scripts/"):
         if rel.startswith(prefix):
-            return "scripts/" + rel[len(prefix):]
+            return "scripts/" + rel[len(prefix) :]
     for prefix in (".gemini/skills/", ".agents/skills/"):
         if rel.startswith(prefix):
-            return "skills/" + rel[len(prefix):]
+            return "skills/" + rel[len(prefix) :]
     return rel
 
 
@@ -457,14 +651,79 @@ def normalize_eval_manifest(data: bytes) -> str | None:
     return json.dumps(obj, sort_keys=True)
 
 
-def harvest(text: str, corpus: dict) -> None:
+def _record_corpus_body(
+    key: str, raw_bytes: bytes, corpus: dict[str, dict[str, set[str]]]
+) -> None:
+    try:
+        body = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return
+    if TOKEN_RE.search(body):
+        corpus["templates"].setdefault(key, set()).add(body.rstrip("\n"))
+        return
+    hashes = corpus["hashes"].setdefault(key, set())
+    hashes.add(hashlib.sha256(raw_bytes).hexdigest())
+    if key == "evals/manifest.json":
+        norm = normalize_eval_manifest(raw_bytes)
+        if norm is not None:
+            hashes.add(hashlib.sha256(norm.encode("utf-8")).hexdigest())
+
+
+def _harvest_append_lines(text: str, corpus: dict[str, dict[str, set[str]]]) -> None:
+    for line in text.split("\n"):
+        append = APPEND_RE.match(line)
+        if append:
+            corpus["templates"].setdefault("README.md#append", set()).add(
+                append.group(1).replace("\\`", "`")
+            )
+
+
+def _harvest_pyz(
+    parts: tuple[str, str, str], corpus: dict[str, dict[str, set[str]]]
+) -> bool:
+    pyz_bytes = decode_pyz(parts[1])
+    if pyz_bytes is None:
+        return False
+    members = zip_members(pyz_bytes)
+    if members is None:
+        return False
+
+    embeds_map = _decode_embeds_member(members.get("payload/embeds.json"))
+    for entry_id, entry in embeds_map.items():
+        target = entry.get("target")
+        if not isinstance(target, str):
+            continue
+        key = target_key(target)
+        if key is None:
+            continue
+        raw_bytes = members.get(f"payload/files/{entry_id}")
+        if raw_bytes is None:
+            continue
+        _record_corpus_body(key, raw_bytes, corpus)
+
+    packed_corpus = _canonical_corpus_from_bytes(members.get("payload/corpus.json"))
+    if packed_corpus is not None:
+        appends = packed_corpus.get("templates", {}).get("README.md#append", [])
+        if appends:
+            corpus["templates"].setdefault("README.md#append", set()).update(appends)
+    _harvest_append_lines(parts[0] + parts[2], corpus)
+    return True
+
+
+def harvest(text: str, corpus: dict[str, dict[str, set[str]]]) -> None:
+    parts = split_pyz(text)
+    if parts is not None and _harvest_pyz(parts, corpus):
+        return
+
     lines = text.split("\n")
     i = 0
     while i < len(lines):
         line = lines[i]
         append = APPEND_RE.match(line)
         if append:
-            corpus["templates"].setdefault("README.md#append", set()).add(append.group(1).replace("\\`", "`"))
+            corpus["templates"].setdefault("README.md#append", set()).add(
+                append.group(1).replace("\\`", "`")
+            )
             i += 1
             continue
         m = HEREDOC_RE.match(line)
@@ -476,7 +735,9 @@ def harvest(text: str, corpus: dict) -> None:
         while j < len(lines) and lines[j] != delim:
             j += 1
         if j >= len(lines):
-            raise PackError(f"refresh-corpus: unterminated heredoc '{delim}' at bootstrap.sh line {i + 1}")
+            raise PackError(
+                f"refresh-corpus: unterminated heredoc '{delim}' at bootstrap.sh line {i + 1}"
+            )
         body = "\n".join(lines[i + 1 : j]) + "\n"
         i = j + 1
         key = target_key(target)
@@ -487,16 +748,7 @@ def harvest(text: str, corpus: dict) -> None:
                 body = pattern.sub(token, body)
             if "$" in body:
                 continue
-        if TOKEN_RE.search(body):
-            # Templates are stored without trailing newlines (PY_CORPUS_MOD compares rstripped text).
-            corpus["templates"].setdefault(key, set()).add(body.rstrip("\n"))
-        else:
-            hashes = corpus["hashes"].setdefault(key, set())
-            hashes.add(hashlib.sha256(body.encode("utf-8")).hexdigest())
-            if key == "evals/manifest.json":
-                norm = normalize_eval_manifest(body.encode("utf-8"))
-                if norm is not None:
-                    hashes.add(hashlib.sha256(norm.encode("utf-8")).hexdigest())
+        _record_corpus_body(key, body.encode("utf-8"), corpus)
 
 
 def cmd_refresh(repo: Path, until: str) -> int:
@@ -504,18 +756,25 @@ def cmd_refresh(repo: Path, until: str) -> int:
         raise PackError("refresh-corpus requires full git history (shallow clone detected)")
     existing = load_corpus(repo)
     _git(repo, "rev-parse", "--verify", "--quiet", f"{until}^{{commit}}")
-    work = {s: {k: set(v) for k, v in existing[s].items()} for s in ("hashes", "templates")}
+    work: dict[str, dict[str, set[str]]] = {
+        s: {k: set(v) for k, v in existing[s].items()} for s in ("hashes", "templates")
+    }
     for sha in _git(repo, "rev-list", "--reverse", until, "--", BOOTSTRAP_REL).split():
         harvest(_git(repo, "show", f"{sha}:{BOOTSTRAP_REL}"), work)
-    merged = canonical_corpus({s: {k: sorted(v) for k, v in work[s].items()} for s in work})
+    merged = canonical_corpus(
+        {s: {k: sorted(v) for k, v in work[s].items()} for s in work}
+    )
     added = {
-        s: sum(len(merged[s][k]) - len(existing[s].get(k, [])) for k in merged[s]) for s in ("hashes", "templates")
+        s: sum(len(merged[s][k]) - len(existing[s].get(k, [])) for k in merged[s])
+        for s in ("hashes", "templates")
     }
     path = repo / CORPUS_REL
     new_text = dump_corpus(merged)
     if path.read_text(encoding="utf-8") != new_text:
         path.write_text(new_text, encoding="utf-8")
-    print(f"build-bootstrap: refresh-corpus added {added['hashes']} hashes and {added['templates']} templates")
+    print(
+        f"build-bootstrap: refresh-corpus added {added['hashes']} hashes and {added['templates']} templates"
+    )
     return 0
 
 
@@ -529,7 +788,7 @@ def main(argv: list[str]) -> int:
         if args[0] == "--repo" and len(args) >= 2:
             repo, args = Path(args[1]), args[2:]
         elif args[0].startswith("--repo="):
-            repo, args = Path(args[0][len("--repo="):]), args[1:]
+            repo, args = Path(args[0][len("--repo=") :]), args[1:]
         else:
             print(USAGE, file=sys.stderr)
             return 2
@@ -546,7 +805,7 @@ def main(argv: list[str]) -> int:
             if len(rest) == 2 and rest[0] == "--until":
                 return cmd_refresh(repo, rest[1])
             if len(rest) == 1 and rest[0].startswith("--until="):
-                return cmd_refresh(repo, rest[0][len("--until="):])
+                return cmd_refresh(repo, rest[0][len("--until=") :])
     except PackError as exc:
         print(f"build-bootstrap: error: {exc}", file=sys.stderr)
         return 2

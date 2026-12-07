@@ -2,6 +2,7 @@
 Unit tests for conflict-free artifact index generator (scripts/generate_docs_index.py).
 """
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -115,6 +116,105 @@ class TestGenerateDocsIndex(unittest.TestCase):
         self.assertIn("## crlf-demo", index)
         self.assertIn("2026-11-30-crlf-design.md", index)
         self.assertIn("approved", index)
+
+    def test_docs_index_unspeced_renders_table_and_check_passes(self):
+        (self.repo / ".sdlc").mkdir(parents=True, exist_ok=True)
+        (self.repo / ".sdlc" / "guard.json").write_text(
+            json.dumps(
+                {
+                    "docs_index_unspeced": [
+                        {"name": "Legacy Auth", "path": "src/auth/"},
+                        {"name": "Worker Cron", "path": "scripts/cron.py"},
+                    ]
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        gen = subprocess.run(
+            [sys.executable, str(GEN_SCRIPT), "--repo", str(self.repo)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(gen.returncode, 0, gen.stdout + gen.stderr)
+        index = (self.repo / "docs" / "INDEX.md").read_text(encoding="utf-8")
+        self.assertIn("## Shipped without any artifact", index)
+        self.assertIn("| Initiative | Entry point |", index)
+        self.assertIn("| Legacy Auth | `src/auth/` |", index)
+        self.assertIn("| Worker Cron | `scripts/cron.py` |", index)
+
+        ok = subprocess.run(
+            [sys.executable, str(GEN_SCRIPT), "--repo", str(self.repo), "--check"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+        # Fallback to root sdlc-guard.json works identically
+        (self.repo / ".sdlc" / "guard.json").unlink()
+        (self.repo / "sdlc-guard.json").write_text(
+            json.dumps(
+                {
+                    "docs_index_unspeced": [
+                        {"name": "Legacy Auth", "path": "src/auth/"},
+                        {"name": "Worker Cron", "path": "scripts/cron.py"},
+                    ]
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        ok_legacy = subprocess.run(
+            [sys.executable, str(GEN_SCRIPT), "--repo", str(self.repo), "--check"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(ok_legacy.returncode, 0, ok_legacy.stdout + ok_legacy.stderr)
+
+    def test_docs_index_unspeced_empty_or_omitted_is_byte_identical(self):
+        subprocess.run(
+            [sys.executable, str(GEN_SCRIPT), "--repo", str(self.repo)],
+            check=True,
+            capture_output=True,
+        )
+        baseline_bytes = (self.repo / "docs" / "INDEX.md").read_bytes()
+        self.assertNotIn(b"Shipped without any artifact", baseline_bytes)
+
+        (self.repo / ".sdlc").mkdir(parents=True, exist_ok=True)
+        (self.repo / ".sdlc" / "guard.json").write_text(
+            json.dumps({"docs_index_unspeced": []}) + "\n", encoding="utf-8"
+        )
+        subprocess.run(
+            [sys.executable, str(GEN_SCRIPT), "--repo", str(self.repo)],
+            check=True,
+            capture_output=True,
+        )
+        self.assertEqual((self.repo / "docs" / "INDEX.md").read_bytes(), baseline_bytes)
+
+    def test_docs_index_unspeced_invalid_schema_exits_1(self):
+        (self.repo / ".sdlc").mkdir(parents=True, exist_ok=True)
+        invalid_values = [
+            "not-a-list",
+            {"name": "Auth", "path": "src/auth/"},
+            ["string-item"],
+            [{"name": "", "path": "src/"}],
+            [{"name": "Auth", "path": "   "}],
+            [{"name": "Auth"}],
+            [{"name": 123, "path": "src/"}],
+        ]
+        for bad in invalid_values:
+            with self.subTest(value=bad):
+                (self.repo / ".sdlc" / "guard.json").write_text(
+                    json.dumps({"docs_index_unspeced": bad}) + "\n", encoding="utf-8"
+                )
+                res = subprocess.run(
+                    [sys.executable, str(GEN_SCRIPT), "--repo", str(self.repo)],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertNotIn("Traceback", res.stderr)
+                self.assertIn("docs_index_unspeced", res.stdout + res.stderr)
 
 
 if __name__ == "__main__":

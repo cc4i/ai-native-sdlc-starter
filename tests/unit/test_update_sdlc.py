@@ -379,6 +379,62 @@ class TestUpdateSdlcWrapper(unittest.TestCase):
         for flag in ("--no-ci", "--with-ci", "--tag=", "--sha256=", "--checksum-url=", "--allow-unverified"):
             self.assertIn(flag, help_res.stdout)
 
+    def test_help_and_forwarding_for_adopt_and_polyglot_flags(self):
+        help_res = self.sb.run("--help")
+        self.assertEqual(help_res.returncode, 0)
+        for token in (
+            "--adopt",
+            "--audit",
+            "--json",
+            "--components=",
+            "--activate-hooks",
+            "--no-hooks",
+            "polyglot",
+        ):
+            self.assertIn(token, help_res.stdout)
+
+        (self.sb.repo / "stub_bootstrap.sh").write_text(STUB_BOOTSTRAP, encoding="utf-8")
+
+        res_adopt = self.sb.run(
+            "--from=./stub_bootstrap.sh",
+            "--adopt",
+            "--audit",
+            "--json",
+            "--components=baseline,surfaces",
+            "--activate-hooks",
+            "--stack=polyglot",
+            "--yes",
+        )
+        self.assertEqual(res_adopt.returncode, 0, res_adopt.stdout + res_adopt.stderr)
+        self.assertEqual(
+            res_adopt.stdout.splitlines(),
+            [
+                str(self.sb.repo),
+                "--adopt",
+                "--audit",
+                "--json",
+                "--components=baseline,surfaces",
+                "--activate-hooks",
+                "--stack=polyglot",
+                "--yes",
+            ],
+        )
+
+        res_adopt_only = self.sb.run("--from=./stub_bootstrap.sh", "--adopt")
+        self.assertEqual(res_adopt_only.returncode, 0, res_adopt_only.stdout + res_adopt_only.stderr)
+        self.assertEqual(res_adopt_only.stdout.splitlines(), [str(self.sb.repo), "--adopt"])
+
+        res_no_hooks = self.sb.run(
+            "--from=./stub_bootstrap.sh",
+            "--no-hooks",
+            "--stack=polyglot",
+        )
+        self.assertEqual(res_no_hooks.returncode, 0, res_no_hooks.stdout + res_no_hooks.stderr)
+        self.assertEqual(
+            res_no_hooks.stdout.splitlines(),
+            [str(self.sb.repo), "--update", "--no-hooks", "--stack=polyglot"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

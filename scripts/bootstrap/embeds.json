@@ -86,6 +86,22 @@
       "target": "docs/FEATURE-MAP.md"
     },
     {
+      "id": "skill-adopt-sdlc",
+      "mode": "tokenized",
+      "source": ".agents/skills/adopt-sdlc/SKILL.md",
+      "target": ".agents/skills/adopt-sdlc/SKILL.md",
+      "tokens": [
+        [
+          "scripts/",
+          "@SDLC_SCRIPTS_REL@/"
+        ],
+        [
+          "`sdlc-guard.json`",
+          "`@GUARD_CFG_REL@`"
+        ]
+      ]
+    },
+    {
       "id": "skill-adversarial-review",
       "mode": "verbatim",
       "source": ".agents/skills/adversarial-review/SKILL.md",
@@ -430,6 +446,12 @@
       "target": "\"${SDLC_SCRIPTS_REL}/verify.sh\""
     },
     {
+      "id": "verify-polyglot",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/verify.polyglot.sh",
+      "target": "\"${SDLC_SCRIPTS_REL}/verify.sh\""
+    },
+    {
       "id": "update-sdlc",
       "mode": "verbatim",
       "source": "scripts/update-sdlc.sh",
@@ -544,6 +566,12 @@
       "target": "Makefile"
     },
     {
+      "id": "makefile-polyglot",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/Makefile.polyglot",
+      "target": "Makefile"
+    },
+    {
       "id": "sdlc-ci-python",
       "mode": "template",
       "source": "scripts/bootstrap/templates/sdlc-ci.python.yml",
@@ -571,6 +599,12 @@
       "id": "sdlc-ci-generic",
       "mode": "template",
       "source": "scripts/bootstrap/templates/sdlc-ci.generic.yml",
+      "target": ".github/workflows/sdlc-ci.yml"
+    },
+    {
+      "id": "sdlc-ci-polyglot",
+      "mode": "template",
+      "source": "scripts/bootstrap/templates/sdlc-ci.polyglot.yml",
       "target": ".github/workflows/sdlc-ci.yml"
     },
     {

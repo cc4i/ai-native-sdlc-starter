@@ -26,15 +26,30 @@ jobs:
       - run: python3 @SDLC_SCRIPTS_REL@/check_feature_map.py
       - run: python3 @SDLC_SCRIPTS_REL@/check_boundaries.py --check
       - name: Check Personal Agent Config & Home-Path Leaks
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           if git ls-files --error-unmatch .claude/settings.local.json 2>/dev/null; then
             echo "::error::.claude/settings.local.json is tracked."
             exit 1
           fi
-          if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- .claude .agents .codex .github/agents docs; then
-            echo "::error::A tracked agent config or docs file contains an absolute workstation home path."
+          if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- .claude .agents .codex .github/agents; then
+            echo "::error::A tracked agent config file contains an absolute workstation home path."
             exit 1
+          fi
+          docs_files=()
+          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ -n "${GITHUB_BASE_REF:-}" ]; then
+            mapfile -d '' docs_files < <(git diff -z --name-only --diff-filter=ACMRT "origin/${GITHUB_BASE_REF}...HEAD" -- docs)
+          elif [ "${GITHUB_EVENT_NAME:-}" = "push" ] && [ -n "${GITHUB_EVENT_BEFORE:-}" ] && [[ ! "${GITHUB_EVENT_BEFORE}" =~ ^0+$ ]] && git cat-file -e "${GITHUB_EVENT_BEFORE}^{commit}" 2>/dev/null; then
+            mapfile -d '' docs_files < <(git diff -z --name-only --diff-filter=ACMRT "${GITHUB_EVENT_BEFORE}..${GITHUB_SHA}" -- docs)
+          fi
+          if [ "${#docs_files[@]}" -gt 0 ]; then
+            if git grep -I -lE "/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*" -- "${docs_files[@]}"; then
+              echo "::error::A changed docs file contains an absolute workstation home path."
+              exit 1
+            fi
           fi
   verify:
     name: Verify Review Policies & Harness

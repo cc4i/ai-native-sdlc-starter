@@ -1114,6 +1114,200 @@ class TestCheckDocsChain(unittest.TestCase):
         res = _run_check(self.repo)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_allow_inherited_root_stamps_exempts_clean_root_import_and_rejects_modified_or_bad_sha(
+        self,
+    ):
+        root_repo_tmp = tempfile.TemporaryDirectory(prefix="root_import_test_")
+        self.addCleanup(root_repo_tmp.cleanup)
+        root_repo = Path(root_repo_tmp.name)
+        _git(root_repo, "init", "-b", "main")
+        _git(root_repo, "config", "user.email", "test@example.com")
+        _git(root_repo, "config", "user.name", "Test")
+        for sub in ("intent", "specs", "plans", "reports"):
+            (root_repo / "docs" / sub).mkdir(parents=True, exist_ok=True)
+        (root_repo / "docs" / "intent" / "2026-10-01-legacy-intent.md").write_text(
+            "---\nslug: legacy\nkind: intent\nstatus: accepted\n---\n# Legacy\n",
+            encoding="utf-8",
+        )
+        (root_repo / "docs" / "specs" / "2026-10-01-legacy-design.md").write_text(
+            "---\nslug: legacy\nkind: spec\nstatus: approved\n---\n# Legacy Spec\n",
+            encoding="utf-8",
+        )
+        plan_path = root_repo / "docs" / "plans" / "2026-10-01-legacy-phase-1.md"
+        spec_rel = "docs/specs/" + "2026-10-01-legacy-design.md"
+        plan_path.write_text(
+            f"---\nslug: legacy\nkind: plan\nstatus: shipped\nparent: {spec_rel}\n"
+            "shipped: abc1234\n---\n- [x] Done\n",
+            encoding="utf-8",
+        )
+        (root_repo / ".sdlc").mkdir(parents=True, exist_ok=True)
+        (root_repo / ".sdlc" / "guard.json").write_text(
+            '{"allow_inherited_root_stamps": false}\n', encoding="utf-8"
+        )
+        _git(root_repo, "add", "--", ".")
+        _git(root_repo, "commit", "-m", "root import")
+
+        # Without allow_inherited_root_stamps: fails
+        res_off = _run_check(root_repo)
+        self.assertEqual(res_off.returncode, 1)
+        self.assertIn("not a commit in this repository", res_off.stdout)
+
+        # Enable allow_inherited_root_stamps in clean root commit (uncommitted guard edit on guard.json only)
+        (root_repo / ".sdlc" / "guard.json").write_text(
+            '{"allow_inherited_root_stamps": true}\n', encoding="utf-8"
+        )
+        res_on = _run_check(root_repo)
+        self.assertEqual(res_on.returncode, 0, res_on.stdout + res_on.stderr)
+        self.assertIn("1", res_on.stdout)
+        self.assertIn("exempted", res_on.stdout.lower())
+
+        # Uncommitted edit to the inherited plan must NOT be exempted
+        original_plan = plan_path.read_text(encoding="utf-8")
+        plan_path.write_text(original_plan + "\nExtra note\n", encoding="utf-8")
+        res_dirty = _run_check(root_repo)
+        self.assertEqual(res_dirty.returncode, 1)
+        self.assertIn("not a commit in this repository", res_dirty.stdout)
+
+        # Restore clean plan and add a second commit modifying the plan without updating shipped SHA
+        plan_path.write_text(original_plan, encoding="utf-8")
+        _git(root_repo, "add", "--", ".sdlc/guard.json")
+        _git(root_repo, "commit", "-m", "enable inherited root stamps")
+        self.assertEqual(_run_check(root_repo).returncode, 0)
+
+        plan_path.write_text(original_plan + "\nPost-import edit\n", encoding="utf-8")
+        _git(root_repo, "add", "--", str(plan_path.relative_to(root_repo)))
+        _git(root_repo, "commit", "-m", "edit imported plan")
+        res_second_commit = _run_check(root_repo)
+        self.assertEqual(res_second_commit.returncode, 1)
+        self.assertIn("not a commit in this repository", res_second_commit.stdout)
+
+        # Non-hex shipped SHA is still rejected even on a single root commit
+        bad_repo_tmp = tempfile.TemporaryDirectory(prefix="root_bad_sha_")
+        self.addCleanup(bad_repo_tmp.cleanup)
+        bad_repo = Path(bad_repo_tmp.name)
+        _git(bad_repo, "init", "-b", "main")
+        _git(bad_repo, "config", "user.email", "test@example.com")
+        _git(bad_repo, "config", "user.name", "Test")
+        (bad_repo / "docs" / "plans").mkdir(parents=True, exist_ok=True)
+        (bad_repo / ".sdlc").mkdir(parents=True, exist_ok=True)
+        (bad_repo / ".sdlc" / "guard.json").write_text(
+            '{"allow_inherited_root_stamps": true}\n', encoding="utf-8"
+        )
+        (bad_repo / "docs" / "plans" / "2026-10-01-bad-plan.md").write_text(
+            "---\nslug: bad\nkind: plan\nstatus: shipped\nparent: none\nshipped: HEAD\n---\n- [x] Done\n",
+            encoding="utf-8",
+        )
+        _git(bad_repo, "add", "--", ".")
+        _git(bad_repo, "commit", "-m", "root bad sha")
+        res_bad_sha = _run_check(bad_repo)
+        self.assertEqual(res_bad_sha.returncode, 1)
+        self.assertIn("not a commit SHA", res_bad_sha.stdout)
+
+    def test_allow_inherited_root_stamps_shallow_clone_exits_cleanly(self):
+        up_tmp = tempfile.TemporaryDirectory(prefix="shallow_up_")
+        clone_tmp = tempfile.TemporaryDirectory(prefix="shallow_clone_")
+        self.addCleanup(up_tmp.cleanup)
+        self.addCleanup(clone_tmp.cleanup)
+        up = Path(up_tmp.name)
+        _git(up, "init", "-b", "main")
+        _git(up, "config", "user.email", "test@example.com")
+        _git(up, "config", "user.name", "Test")
+        (up / "docs" / "plans").mkdir(parents=True, exist_ok=True)
+        (up / ".sdlc").mkdir(parents=True, exist_ok=True)
+        (up / ".sdlc" / "guard.json").write_text(
+            '{"allow_inherited_root_stamps": true}\n', encoding="utf-8"
+        )
+        (up / "docs" / "plans" / "2026-10-01-root-plan.md").write_text(
+            "---\nslug: root\nkind: plan\nstatus: shipped\nparent: none\nshipped: deadbeef\n---\n- [x] Done\n",
+            encoding="utf-8",
+        )
+        _git(up, "add", "--", ".")
+        _git(up, "commit", "-m", "root import")
+        (up / "README.md").write_text("# Updated\n", encoding="utf-8")
+        _git(up, "add", "README.md")
+        _git(up, "commit", "-m", "second commit")
+
+        shallow_dir = Path(clone_tmp.name) / "clone"
+        _git(Path(clone_tmp.name), "clone", "--depth=1", f"file://{up}", str(shallow_dir))
+        res = _run_check(shallow_dir)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("shallow clone", res.stdout)
+
+    def test_feature_map_rule_from_cutoff_skips_legacy_and_undated_plans(self):
+        (self.repo / "docs" / "FEATURE-MAP.md").write_text("# Feature Map\n", encoding="utf-8")
+        (self.repo / ".sdlc").mkdir(parents=True, exist_ok=True)
+        (self.repo / ".sdlc" / "guard.json").write_text(
+            '{"feature_map_rule_from": "2026-12-07"}\n', encoding="utf-8"
+        )
+        # Undated YAML plan without FEATURE-MAP mention -> skipped
+        (self.repo / "docs" / "plans" / "legacy-imported-plan.md").write_text(
+            f"---\nslug: leg-imp\nkind: plan\nstatus: shipped\nparent: none\nshipped: {self.sha}\n---\n- [x] Done\n",
+            encoding="utf-8",
+        )
+        # Pre-cutoff dated YAML plan without FEATURE-MAP mention -> skipped
+        (self.repo / "docs" / "plans" / "2026-12-01-pre-cutoff-plan.md").write_text(
+            f"---\nslug: pre-cut\nkind: plan\nstatus: shipped\nparent: none\nshipped: {self.sha}\n---\n- [x] Done\n",
+            encoding="utf-8",
+        )
+        # On/after cutoff plan accounting for docs/FEATURE-MAP.md -> passes
+        new_plan = self.repo / "docs" / "plans" / "2026-12-07-post-cutoff-plan.md"
+        new_plan.write_text(
+            f"---\nslug: post-cut\nkind: plan\nstatus: shipped\nparent: none\nshipped: {self.sha}\n---\n"
+            "- [x] Update docs/FEATURE-MAP.md\n",
+            encoding="utf-8",
+        )
+        res_ok = _run_check(self.repo)
+        self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+
+        # On/after cutoff plan missing docs/FEATURE-MAP.md -> fails
+        new_plan.write_text(
+            f"---\nslug: post-cut\nkind: plan\nstatus: shipped\nparent: none\nshipped: {self.sha}\n---\n"
+            "- [x] Done\n",
+            encoding="utf-8",
+        )
+        res_fail = _run_check(self.repo)
+        self.assertEqual(res_fail.returncode, 1)
+        self.assertIn("2026-12-07-post-cutoff-plan.md", res_fail.stdout)
+        self.assertNotIn("2026-12-01-pre-cutoff-plan.md", res_fail.stdout)
+        self.assertNotIn("legacy-imported-plan.md", res_fail.stdout)
+
+    def test_spec_mermaid_since_skips_undated_specs_like_alternatives(self):
+        (self.repo / ".sdlc").mkdir(parents=True, exist_ok=True)
+        (self.repo / ".sdlc" / "guard.json").write_text(
+            '{"require_spec_mermaid": true, "spec_mermaid_since": "2026-12-02", '
+            '"require_spec_alternatives": true, "spec_alternatives_since": "2026-12-03"}\n',
+            encoding="utf-8",
+        )
+        undated_spec = self.repo / "docs" / "specs" / "legacy-imported-design.md"
+        undated_spec.write_text(
+            "---\nslug: leg-spec\nkind: spec\nstatus: approved\n---\n# Imported Spec\n",
+            encoding="utf-8",
+        )
+        res_skip = _run_check(self.repo)
+        self.assertEqual(res_skip.returncode, 0, res_skip.stdout + res_skip.stderr)
+
+        # When spec_mermaid_since is "", undated specs are checked
+        (self.repo / ".sdlc" / "guard.json").write_text(
+            '{"require_spec_mermaid": true, "spec_mermaid_since": "", "require_spec_alternatives": false}\n',
+            encoding="utf-8",
+        )
+        res_strict = _run_check(self.repo)
+        self.assertEqual(res_strict.returncode, 1)
+        self.assertIn("legacy-imported-design.md", res_strict.stdout)
+
+    def test_invalid_cutoff_dates_in_guard_config_fail_exit_1(self):
+        (self.repo / ".sdlc").mkdir(parents=True, exist_ok=True)
+        for key in ("feature_map_rule_from", "spec_mermaid_since", "spec_alternatives_since"):
+            for bad_val in ("2026-02-30", "12/07/2026", "not-a-date", 123):
+                with self.subTest(key=key, value=bad_val):
+                    (self.repo / ".sdlc" / "guard.json").write_text(
+                        f'{{"{key}": {bad_val!r}}}\n'.replace("'", '"'),
+                        encoding="utf-8",
+                    )
+                    res = _run_check(self.repo)
+                    self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                    self.assertIn(key, res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
