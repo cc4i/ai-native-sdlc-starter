@@ -2276,6 +2276,14 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertEqual(auto_guard["docs_index_unspeced"], [{"name": "Legacy Auth", "path": "services/api/auth.py"}])
             for prefix in ("agents.md", "services/", "services/api/", "apps/worker/", "frontend/"):
                 self.assertIn(prefix, auto_guard["code_prefixes"])
+            self.assertTrue(report["conflicts"])
+            for conflict in report["conflicts"]:
+                self.assertEqual(
+                    set(conflict.keys()),
+                    {"code", "severity", "path", "message", "resolution"},
+                    conflict,
+                )
+                self.assertIn(conflict["severity"], ("blocker", "warning", "info"))
 
             # --adopt --dry-run writes nothing
             dry = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--adopt", "--dry-run", "--yes"], Path(tmpdir))
@@ -2599,6 +2607,64 @@ class TestBootstrapE2E(unittest.TestCase):
             fail_run = _run(["bash", "-c", test_script], target, env_extra=ci_env)
             self.assertEqual(fail_run.returncode, 1, fail_run.stdout + fail_run.stderr)
             self.assertIn("docs/specs/new spec with spaces.md", fail_run.stdout + fail_run.stderr)
+
+    def test_adopt_cwd_eval_integrity_and_external_ignore_without_gitignore_e2e(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            target = root / "cwd-eval-app"
+            target.mkdir()
+            (target / "pyproject.toml").write_text('[project]\nname = "cwdeval"\n', encoding="utf-8")
+            (target / "evals").mkdir()
+            (target / "evals" / "eval-config.json").write_text(
+                json.dumps(
+                    {
+                        "cases": [
+                            {
+                                "id": "custom-readme",
+                                "type": "static",
+                                "target": "README.md",
+                                "must_contain": ["cwdeval"],
+                            }
+                        ]
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self._git_init_and_commit(target, "init brownfield")
+
+            # Omitted <target-directory> defaults to '.' for both --adopt --audit --json and --adopt --yes
+            audit = _run(["bash", str(BOOTSTRAP_ROOT), "--adopt", "--audit", "--json"], target)
+            self.assertEqual(audit.returncode, 0, audit.stdout + audit.stderr)
+            report = json.loads(audit.stdout)
+            self.assertEqual(report["target"], str(target.resolve()))
+            self.assertFalse((target / ".sdlc").exists())
+
+            adopt_res = _run(["bash", str(BOOTSTRAP_ROOT), "--adopt", "--yes", "--with-eval-integrity"], target)
+            self.assertEqual(adopt_res.returncode, 0, adopt_res.stdout + adopt_res.stderr)
+            eval_chk = _run(
+                [os.fspath(Path(os.sys.executable)), str(target / ".sdlc" / "scripts" / "audit_eval_integrity.py"), "--repo", str(target)],
+                target,
+            )
+            self.assertEqual(eval_chk.returncode, 0, eval_chk.stdout + eval_chk.stderr)
+
+            # External global ignore without repo .gitignore aborts .agents/ writes & .claude symlinks cleanly
+            ext_target = root / "ext-no-gi"
+            ext_target.mkdir()
+            (ext_target / "pyproject.toml").write_text('[project]\nname = "extnogi"\n', encoding="utf-8")
+            ext_ignore = root / "global-ignore"
+            ext_ignore.write_text(".agents/\n", encoding="utf-8")
+            self._git_init_and_commit(ext_target, "init without gitignore")
+            _run(["git", "-C", str(ext_target), "config", "core.excludesFile", str(ext_ignore)], ext_target)
+
+            ext_adopt = _run(["bash", str(BOOTSTRAP_ROOT), str(ext_target), "--adopt", "--yes"], root)
+            self.assertEqual(ext_adopt.returncode, 0, ext_adopt.stdout + ext_adopt.stderr)
+            self.assertIn("[MANUAL MIGRATION]", ext_adopt.stdout + ext_adopt.stderr)
+            self.assertFalse((ext_target / ".agents").exists())
+            self.assertFalse((ext_target / ".claude" / "skills").exists())
+            self.assertFalse((ext_target / ".claude" / "skills").is_symlink())
+            self.assertFalse((ext_target / ".claude" / "agents").exists())
+            self.assertFalse((ext_target / ".claude" / "agents").is_symlink())
 
 
 if __name__ == "__main__":

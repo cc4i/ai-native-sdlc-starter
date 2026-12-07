@@ -234,6 +234,7 @@ class TestRepositoryWorkflows(unittest.TestCase):
                 run_body = leak_step["run"]
                 self.assertIn("docs_files=()", run_body)
                 self.assertIn("mapfile -d '' docs_files", run_body)
+                self.assertIn('[[ ! "${GITHUB_EVENT_BEFORE}" =~ ^0+$ ]]', run_body)
                 self.assertIn('if [ "${#docs_files[@]}" -gt 0 ]; then', run_body)
                 self.assertIn("-- .claude .agents .codex .github/agents;", run_body)
 

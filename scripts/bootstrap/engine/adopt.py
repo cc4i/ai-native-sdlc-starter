@@ -76,7 +76,7 @@ def build_auto_baseline_guard(
     """Build all 26 canonical forward-only guard fields from a read-only inspection."""
     tomorrow = _tomorrow_iso()
     words = inspection.agents_md_words
-    word_ceiling = max(3000, ((words + 999) // 1000) * 1000) if words > 0 else 3000
+    word_ceiling = max(2500, ((words + 200 + 499) // 500) * 500) if words > 2500 else 2500
     prefixes = list(inspection.code_prefixes) if inspection.code_prefixes else [
         "src/",
         "app/",
@@ -122,14 +122,20 @@ def build_auto_baseline_guard(
 
 
 def _load_check_docs_chain_bytes(payload_source: Path | None) -> bytes | None:
+    repo_script = Path(__file__).resolve().parents[2] / "check_docs_chain.py"
     try:
         embeds = load_embeds_payload(payload_source)
         entry = next((e for e in embeds if e.get("id") == "check-docs-chain"), None)
         if entry is not None:
             return read_packed_file(entry, payload_source)
-    except OSError:
-        pass
-    repo_script = Path(__file__).resolve().parents[2] / "check_docs_chain.py"
+    except OSError as exc:
+        if repo_script.is_file():
+            return repo_script.read_bytes()
+        print(
+            f"⚠️  Could not load packed check_docs_chain.py ({exc}); docs-chain counts unavailable.",
+            file=sys.stderr,
+        )
+        return None
     if repo_script.is_file():
         return repo_script.read_bytes()
     return None
@@ -181,100 +187,100 @@ def _collect_conflicts(inspection: RepoInspection) -> list[dict[str, str]]:
         conflicts.append(
             {
                 "code": "case-mismatch",
-                "path": rel,
                 "severity": "warning",
-                "action": "preserve-and-warn",
-                "detail": "Case-mismatched file collides on case-insensitive filesystems; existing file is preserved.",
+                "path": rel,
+                "message": "Case-mismatched file collides on case-insensitive filesystems; existing file is preserved.",
+                "resolution": "Preserve existing file during adoption; reconcile casing manually or pass --force to replace.",
             }
         )
     for rel, link_target in sorted(inspection.symlinked_directives.items()):
         conflicts.append(
             {
                 "code": "symlinked-directive",
-                "path": rel,
                 "severity": "warning",
-                "action": "preserve",
-                "detail": f"Existing directive symlink -> {link_target} will be preserved.",
+                "path": rel,
+                "message": f"Existing directive symlink -> {link_target} will be preserved.",
+                "resolution": "Preserve directive symlink unless migrating explicitly to canonical root files.",
             }
         )
     if inspection.gitignored_agents:
         conflicts.append(
             {
                 "code": "gitignored-agents",
-                "path": ".gitignore",
                 "severity": "warning",
-                "action": "update-gitignore",
-                "detail": ".gitignore ignores .agents/; adoption un-ignores .agents/skills/, .agents/agents/, .agents/hooks.json.",
+                "path": ".gitignore",
+                "message": ".gitignore ignores .agents/; adoption un-ignores .agents/skills/, .agents/agents/, .agents/hooks.json.",
+                "resolution": "Rewrite .gitignore via ensure_agents_unignored to un-ignore .agents/ subpaths.",
             }
         )
     for rel in inspection.custom_scripts:
         conflicts.append(
             {
                 "code": "custom-script",
-                "path": rel,
                 "severity": "warning",
-                "action": "preserve-or-defer",
-                "detail": "Custom repository script collides with SDLC gate script; preserved unless --force.",
+                "path": rel,
+                "message": "Custom repository script collides with SDLC gate script; preserved unless --force.",
+                "resolution": "Preserve custom script and omit overlapping 'gates' component unless explicitly replacing.",
             }
         )
     for rel in inspection.custom_skills:
         conflicts.append(
             {
                 "code": "custom-skill",
-                "path": rel,
                 "severity": "info",
-                "action": "preserve",
-                "detail": "Existing custom skill will be preserved.",
+                "path": rel,
+                "message": "Existing custom skill will be preserved.",
+                "resolution": "Keep custom skill intact and map it in AGENTS.md SDLC Trigger Matrix via /adopt-sdlc.",
             }
         )
     for rel in inspection.custom_agents:
         conflicts.append(
             {
                 "code": "custom-agent",
-                "path": rel,
                 "severity": "info",
-                "action": "preserve",
-                "detail": "Existing custom agent will be preserved.",
+                "path": rel,
+                "message": "Existing custom agent will be preserved.",
+                "resolution": "Keep custom agent intact and reconcile any upstream additions manually.",
             }
         )
     for rel in inspection.existing_ci_workflows:
         conflicts.append(
             {
                 "code": "existing-ci",
-                "path": rel,
                 "severity": "info",
-                "action": "exclude-ci",
-                "detail": "Existing CI workflow detected; 'ci' component is omitted by default.",
+                "path": rel,
+                "message": "Existing CI workflow detected; 'ci' component is omitted by default.",
+                "resolution": "Omit 'ci' component to avoid colliding workflows, or pass --with-ci to add sdlc-ci.yml.",
             }
         )
     if inspection.existing_makefile:
         conflicts.append(
             {
                 "code": "existing-makefile",
-                "path": "Makefile",
                 "severity": "warning",
-                "action": "preserve",
-                "detail": "Existing Makefile will be preserved unless --force is passed.",
+                "path": "Makefile",
+                "message": "Existing Makefile will be preserved unless --force is passed.",
+                "resolution": "Preserve existing Makefile and merge SDLC targets manually via /adopt-sdlc.",
             }
         )
     if inspection.existing_hooks_path and inspection.existing_hooks_path != ".githooks":
         conflicts.append(
             {
                 "code": "existing-hooks-path",
-                "path": ".git/config",
                 "severity": "warning",
-                "action": "preserve",
-                "detail": f"Existing git core.hooksPath='{inspection.existing_hooks_path}' will be preserved.",
+                "path": ".git/config",
+                "message": f"Existing git core.hooksPath='{inspection.existing_hooks_path}' will be preserved.",
+                "resolution": "Preserve existing core.hooksPath unless --force is passed.",
             }
         )
     if inspection.home_path_hits_in_docs > 0:
         conflicts.append(
             {
                 "code": "home-path-hits-in-docs",
-                "path": "docs/",
                 "severity": "warning",
-                "action": "advisory",
-                "detail": f"{inspection.home_path_hits_in_docs} machine-local home path(s) referenced in docs.",
+                "path": "docs/",
+                "message": f"{inspection.home_path_hits_in_docs} machine-local home path(s) referenced in docs.",
+                "resolution": "Leave historical docs untouched; CI home-path gate scans PR/push diffs under docs/ only.",
             }
         )
     return conflicts
@@ -348,7 +354,7 @@ def _print_audit_human(report: dict[str, Any]) -> None:
     if conflicts:
         print(f"  Conflicts ({len(conflicts)}):")
         for c in conflicts:
-            print(f"    - [{c['severity']}] {c['code']} ({c['path']}): {c['detail']}")
+            print(f"    - [{c['severity']}] {c['code']} ({c['path']}): {c['message']}")
     else:
         print("  Conflicts      : none")
 
@@ -358,32 +364,43 @@ def _update_adopt_gitignore(
     *,
     dry_run: bool,
     force: bool,
+    has_surfaces: bool,
     has_gates: bool,
     backup_root: Path | None,
     backed_up: set[str],
     ops_log: list[str],
     advisories: list[str],
-) -> tuple[bool, bytes | None]:
+    manual_migrations: list[tuple[str, str]],
+) -> tuple[bool, bytes | None, bool, bool]:
     gi_path = target / ".gitignore"
-    if not exact_regular_file(target, ".gitignore"):
-        if gi_path.is_symlink() and not force:
-            advisories.append("[ADVISORY] .gitignore is a symlink; left untouched.")
-            return False, None
-        return False, None
+    gi_regular = exact_regular_file(target, ".gitignore")
+    if gi_path.is_symlink() and not force:
+        advisories.append("[ADVISORY] .gitignore is a symlink; left untouched.")
 
-    res = ensure_agents_unignored(
-        target,
-        dry_run=dry_run,
-        backup_root=backup_root,
-        backed_up=backed_up,
-    )
-    mutated = res.changed
-    for adv in res.advisories:
-        advisories.append(adv)
-    for rel_path, reason in res.manual_migrations:
-        advisories.append(f"[ADVISORY] {rel_path}: {reason}")
-    if res.still_ignored and not res.advisories:
-        advisories.append("[ADVISORY] External gitignore rules still ignore .agents/ entries.")
+    mutated = False
+    planned_rewrite = False
+    abort_agents = False
+
+    if has_surfaces:
+        res = ensure_agents_unignored(
+            target,
+            dry_run=dry_run,
+            backup_root=backup_root,
+            backed_up=backed_up,
+        )
+        if res.changed:
+            planned_rewrite = True
+            if not dry_run:
+                mutated = True
+        ops_log.extend(res.messages)
+        advisories.extend(res.advisories)
+        manual_migrations.extend(res.manual_migrations)
+        abort_agents = res.aborted
+        if res.still_ignored and not res.advisories and not res.manual_migrations:
+            advisories.append("[ADVISORY] External gitignore rules still ignore .agents/ entries.")
+
+    if not gi_regular or force:
+        return mutated, None, planned_rewrite, abort_agents
 
     needed_ignores = [".sdlc/.backup/"]
     if has_gates:
@@ -394,22 +411,24 @@ def _update_adopt_gitignore(
     existing_set = {ln.strip() for ln in lines}
     to_add = [item for item in needed_ignores if item not in existing_set]
 
-    if to_add and not dry_run:
-        if backup_root is not None and ".gitignore" not in backed_up:
-            backup_file(target, ".gitignore", backup_root, backed_up)
-        body = current_text
-        if body and not body.endswith("\n"):
-            body += "\n"
-        if not res.changed:
-            body += "\n# AI-Native SDLC\n"
-        body += "".join(f"{item}\n" for item in to_add)
-        gi_path.write_bytes(body.encode("utf-8"))
-        mutated = True
+    if to_add:
+        planned_rewrite = True
+        if not dry_run:
+            if backup_root is not None and ".gitignore" not in backed_up:
+                backup_file(target, ".gitignore", backup_root, backed_up)
+            body = current_text
+            if body and not body.endswith("\n"):
+                body += "\n"
+            if not mutated:
+                body += "\n# AI-Native SDLC\n"
+            body += "".join(f"{item}\n" for item in to_add)
+            gi_path.write_bytes(body.encode("utf-8"))
+            mutated = True
+        if not any(line.startswith("  [REWRITE] .gitignore") for line in ops_log):
+            ops_log.append("  [REWRITE] .gitignore (ignore SDLC scratch)")
 
-    if res.changed or to_add:
-        ops_log.append("  [REWRITE] .gitignore (un-ignore .agents/, normalize .claude/, ignore SDLC scratch)")
     final_bytes = gi_path.read_bytes() if (not dry_run and gi_path.is_file()) else None
-    return mutated, final_bytes
+    return mutated, final_bytes, planned_rewrite, abort_agents
 
 
 def _stamp_feature_map_head(target: Path) -> bool:
@@ -505,7 +524,6 @@ def run_adopt(
         nonlocal backup_dir
         if backup_dir is None:
             backup_dir = resolved / ".sdlc" / ".backup" / timestamp
-            backup_dir.mkdir(parents=True, exist_ok=True)
         return backup_dir
 
     advisories: list[str] = []
@@ -527,6 +545,7 @@ def run_adopt(
         )
 
     ops_log: list[str] = []
+    manual_migrations: list[tuple[str, str]] = []
     upstream_copies: list[tuple[str, Path, str]] = []
     files_map: dict[str, dict[str, Any]] = {}
     counts = {"CREATE": 0, "WARN+SKIP": 0, "REWRITE": 0}
@@ -555,8 +574,31 @@ def run_adopt(
             run_post_hooks=True,
         )
 
+        # Ensure .agents/ is un-ignored and .gitignore baseline updated BEFORE writing .agents/* or symlinks
+        gi_exists = exact_regular_file(resolved, ".gitignore")
+        gi_mutated, gi_bytes, gi_planned, abort_agents = _update_adopt_gitignore(
+            resolved,
+            dry_run=dry_run,
+            force=force,
+            has_surfaces=("surfaces" in active_set),
+            has_gates=("gates" in active_set),
+            backup_root=_ensure_backup_dir() if not dry_run else None,
+            backed_up=backed_up,
+            ops_log=ops_log,
+            advisories=advisories,
+            manual_migrations=manual_migrations,
+        )
+        if gi_planned and not (force and gi_exists):
+            counts["REWRITE"] += 1
+        if gi_mutated:
+            mutated = True
+        if gi_bytes is not None:
+            files_map[".gitignore"] = {"sha256": sha256_bytes(gi_bytes), "ownership": "managed"}
+
         # Ensure required directories exist before copying staged files
         for d in _required_dirs_for("tidy", active_set):
+            if abort_agents and d.startswith(".agents"):
+                continue
             p = resolved / d
             if not (p.is_dir() and not p.is_symlink()):
                 ops_log.append(f"  [MKDIR] {d}/")
@@ -573,12 +615,32 @@ def run_adopt(
                 dp_sub = dp / dname
                 if dp_sub.is_symlink():
                     rel = dp_sub.relative_to(staging).as_posix()
+                    if abort_agents and (
+                        rel.startswith(".agents/") or rel in (".claude/skills", ".claude/agents")
+                    ):
+                        dirnames.remove(dname)
+                        continue
                     staged_symlinks.append((rel, dp_sub))
                     dirnames.remove(dname)
             for fname in sorted(filenames):
                 fpath = dp / fname
                 rel = fpath.relative_to(staging).as_posix()
                 if rel in {".sdlc/manifest.json", "docs/INDEX.md"}:
+                    continue
+                if abort_agents and (
+                    rel.startswith(".agents/") or rel in (".claude/skills", ".claude/agents")
+                ):
+                    if (
+                        rel == ".agents/hooks.json"
+                        and "gates" not in active_set
+                        and exact_regular_file(resolved, ".claude/hooks/guard.py")
+                    ):
+                        manual_migrations.append(
+                            (
+                                rel,
+                                "aborted writing .agents/hooks.json while .agents/ is externally gitignored",
+                            )
+                        )
                     continue
                 if fpath.is_symlink():
                     staged_symlinks.append((rel, fpath))
@@ -604,7 +666,6 @@ def run_adopt(
                 upstream_copies=upstream_copies,
             )
 
-        gi_exists = exact_regular_file(resolved, ".gitignore")
         for rel, src_path in staged_files:
             if rel == ".gitignore" and gi_exists and not force:
                 continue
@@ -670,6 +731,10 @@ def run_adopt(
 
         # Preserve or create staged symlinks (e.g. .claude/skills -> ../.agents/skills when absent)
         for rel, src_link in staged_symlinks:
+            if abort_agents and (
+                rel.startswith(".agents/") or rel in (".claude/skills", ".claude/agents")
+            ):
+                continue
             dst_link = resolved / rel
             if dst_link.exists() or dst_link.is_symlink():
                 if dst_link.is_symlink():
@@ -682,24 +747,6 @@ def run_adopt(
                 os.symlink(link_target, dst_link)
                 mutated = True
                 files_map[rel] = {"ownership": "managed", "symlink_target": link_target}
-
-        # Non-destructive .gitignore handling
-        if gi_exists and not force:
-            gi_mutated, gi_bytes = _update_adopt_gitignore(
-                resolved,
-                dry_run=dry_run,
-                force=force,
-                has_gates=("gates" in active_set),
-                backup_root=_ensure_backup_dir() if not dry_run else None,
-                backed_up=backed_up,
-                ops_log=ops_log,
-                advisories=advisories,
-            )
-            if gi_mutated:
-                counts["REWRITE"] += 1
-                mutated = True
-            if gi_bytes is not None:
-                files_map[".gitignore"] = {"sha256": sha256_bytes(gi_bytes), "ownership": "managed"}
 
         # Stamp FEATURE-MAP.md short HEAD if newly created with placeholder
         if not dry_run and "baseline" in active_set and _stamp_feature_map_head(resolved):
@@ -724,25 +771,55 @@ def run_adopt(
                         f"[ADVISORY] .sdlc/scripts/generate_docs_index.py failed (exit {gen.returncode})."
                     )
             surfaces_script = resolved / ".sdlc" / "scripts" / "agent_surfaces.py"
-            if "surfaces" in active_set and exact_regular_file(resolved, ".sdlc/scripts/agent_surfaces.py"):
-                subprocess.run(
-                    [sys.executable, "-B", str(surfaces_script), "sync", "--root", str(resolved)],
+            if (
+                "surfaces" in active_set
+                and not abort_agents
+                and exact_regular_file(resolved, ".sdlc/scripts/agent_surfaces.py")
+            ):
+                sync_tools = ",".join(t for t in eff_tools if t in ("codex", "copilot"))
+                surf_res = subprocess.run(
+                    [
+                        sys.executable,
+                        "-B",
+                        str(surfaces_script),
+                        "sync",
+                        "--root",
+                        str(resolved),
+                        "--tools",
+                        sync_tools,
+                    ],
                     capture_output=True,
                     text=True,
                     check=False,
                 )
+                if surf_res.returncode != 0:
+                    advisories.append(
+                        f"[ADVISORY] .sdlc/scripts/agent_surfaces.py sync failed (exit {surf_res.returncode})."
+                    )
             audit_eval = resolved / ".sdlc" / "scripts" / "audit_eval_integrity.py"
             if (
                 eff_eval
                 and exact_regular_file(resolved, ".sdlc/scripts/audit_eval_integrity.py")
                 and exact_regular_file(resolved, "evals/manifest.json")
             ):
-                subprocess.run(
-                    [sys.executable, "-B", str(audit_eval), "update-manifest", "--root", str(resolved)],
+                eval_res = subprocess.run(
+                    [sys.executable, "-B", str(audit_eval), "--repo", str(resolved), "--update-manifest"],
                     capture_output=True,
                     text=True,
                     check=False,
                 )
+                if eval_res.returncode != 0:
+                    err_lines = [
+                        ln.strip()
+                        for ln in (eval_res.stderr + "\n" + eval_res.stdout).splitlines()
+                        if ln.strip()
+                    ]
+                    detail = err_lines[0] if err_lines else f"exit {eval_res.returncode}"
+                    advisories.append(
+                        f"[ADVISORY] .sdlc/scripts/audit_eval_integrity.py --update-manifest failed ({detail})."
+                    )
+                else:
+                    mutated = True
                 em_path = resolved / "evals" / "manifest.json"
                 files_map["evals/manifest.json"] = {
                     "sha256": sha256_bytes(em_path.read_bytes()),
@@ -798,6 +875,8 @@ def run_adopt(
 
         for line in ops_log:
             print(line)
+        for rel_path, msg in manual_migrations:
+            print(f"  [MANUAL MIGRATION] {rel_path}: {_resolve_refs(msg)}")
         print("")
         print("Adopt Summary:")
         print(f"  Target         : {resolved}")

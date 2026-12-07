@@ -42,7 +42,7 @@ jobs:
           docs_files=()
           if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ -n "${GITHUB_BASE_REF:-}" ]; then
             mapfile -d '' docs_files < <(git diff -z --name-only --diff-filter=ACMRT "origin/${GITHUB_BASE_REF}...HEAD" -- docs)
-          elif [ "${GITHUB_EVENT_NAME:-}" = "push" ] && [ -n "${GITHUB_EVENT_BEFORE:-}" ] && [ "${GITHUB_EVENT_BEFORE}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${GITHUB_EVENT_BEFORE}^{commit}" 2>/dev/null; then
+          elif [ "${GITHUB_EVENT_NAME:-}" = "push" ] && [ -n "${GITHUB_EVENT_BEFORE:-}" ] && [[ ! "${GITHUB_EVENT_BEFORE}" =~ ^0+$ ]] && git cat-file -e "${GITHUB_EVENT_BEFORE}^{commit}" 2>/dev/null; then
             mapfile -d '' docs_files < <(git diff -z --name-only --diff-filter=ACMRT "${GITHUB_EVENT_BEFORE}..${GITHUB_SHA}" -- docs)
           fi
           if [ "${#docs_files[@]}" -gt 0 ]; then

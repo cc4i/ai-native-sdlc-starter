@@ -585,8 +585,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     if target_dir is None:
-        _err("Missing required <target-directory>. Run with --help for usage.")
-        return 1
+        if mode_adopt:
+            target_dir = "."
+        else:
+            _err("Missing required <target-directory>. Run with --help for usage.")
+            return 1
 
     target_path = Path(target_dir)
     payload_source = _payload_from_env()

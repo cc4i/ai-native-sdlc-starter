@@ -342,10 +342,25 @@ class TestAdoptEngine(unittest.TestCase):
             self.assertIn("services/api/", guard["code_prefixes"])
             self.assertEqual(guard["docs_index_unspeced"], [{"name": "Auth Core", "path": "services/api/"}])
 
+            conflict_keys = {"code", "severity", "path", "message", "resolution"}
+            for conflict in report["conflicts"]:
+                self.assertEqual(set(conflict.keys()), conflict_keys, conflict)
+                self.assertIn(conflict["severity"], ("blocker", "warning", "info"))
+                for field in conflict_keys:
+                    self.assertIsInstance(conflict[field], str)
+                    self.assertTrue(conflict[field].strip(), f"empty {field} in {conflict}")
+
             conflict_codes = {c["code"] for c in report["conflicts"]}
             self.assertIn("case-mismatch", conflict_codes)
             self.assertIn("symlinked-directive", conflict_codes)
             self.assertIn("custom-script", conflict_codes)
+
+            # Human-readable --adopt --audit also succeeds and prints conflict messages
+            human_buf = io.StringIO()
+            with redirect_stdout(human_buf):
+                rc_human = adopt.run_adopt(repo, audit=True, json_output=False, payload_source=pyz)
+            self.assertEqual(rc_human, 0)
+            self.assertIn("Conflicts (", human_buf.getvalue())
 
     def test_adopt_foreign_sdlc_non_overlapping_components_and_hooks(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -452,6 +467,244 @@ class TestAdoptEngine(unittest.TestCase):
             ).stdout.strip()
             self.assertEqual(hp, "")
             self.assertIn("[ADVISORY]", out_buf.getvalue())
+
+    def test_audit_conflict_items_exact_keys_with_makefile_and_hooks_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pyz = _build_test_payload(root)
+            repo = root / "conflicts-repo"
+            repo.mkdir()
+            _git(repo, "init", "-q", "-b", "main")
+            (repo / "pyproject.toml").write_text('[project]\nname="x"\n', encoding="utf-8")
+            (repo / "Makefile").write_text("all:\n\techo ok\n", encoding="utf-8")
+            _git(repo, "config", "core.hooksPath", ".husky")
+            (repo / ".gitignore").write_text(".agents/\n", encoding="utf-8")
+            (repo / "docs" / "notes").mkdir(parents=True)
+            home_sample = "/" + "Users" + "/dev/project"
+            (repo / "docs" / "notes" / "old.md").write_text(f"{home_sample}\n", encoding="utf-8")
+            _git(repo, "add", "--", ".")
+            _git(repo, "commit", "-q", "-m", "init")
+
+            out_buf = io.StringIO()
+            with redirect_stdout(out_buf):
+                rc = adopt.run_adopt(repo, audit=True, json_output=True, payload_source=pyz)
+            self.assertEqual(rc, 0)
+            report = json.loads(out_buf.getvalue())
+            codes = {c["code"] for c in report["conflicts"]}
+            self.assertIn("existing-makefile", codes)
+            self.assertIn("existing-hooks-path", codes)
+            self.assertIn("gitignored-agents", codes)
+            self.assertIn("home-path-hits-in-docs", codes)
+            for item in report["conflicts"]:
+                self.assertEqual(
+                    set(item.keys()),
+                    {"code", "severity", "path", "message", "resolution"},
+                    item,
+                )
+
+    def test_agents_md_word_ceiling_headroom_formula(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pyz = _build_test_payload(root)
+            cases = [
+                (0, 2500),
+                (1200, 2500),
+                (2500, 2500),
+                (2501, 3000),
+                (2850, 3500),
+                (3900, 4500),
+                (4482, 5000),
+            ]
+            for word_count, expected_ceiling in cases:
+                with self.subTest(words=word_count, expected=expected_ceiling):
+                    repo = root / f"words-{word_count}"
+                    repo.mkdir()
+                    (repo / "pyproject.toml").write_text('[project]\nname="w"\n', encoding="utf-8")
+                    if word_count > 0:
+                        (repo / "AGENTS.md").write_text(
+                            " ".join(["word"] * word_count) + "\n", encoding="utf-8"
+                        )
+                    report = adopt.build_audit_report(repo, payload_source=pyz)
+                    self.assertEqual(
+                        report["auto_baseline_guard"]["agents_md_word_ceiling"],
+                        expected_ceiling,
+                    )
+
+    def test_adopt_defaults_omitted_target_directory_to_cwd(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = Path(tmpdir) / "cwd-adopt"
+            repo.mkdir()
+            (repo / "pyproject.toml").write_text('[project]\nname="cwd"\n', encoding="utf-8")
+
+            rc_audit, out_audit, err_audit = _run_cli(["--adopt", "--audit", "--json"], cwd=repo)
+            self.assertEqual(rc_audit, 0, out_audit + err_audit)
+            report = json.loads(out_audit)
+            self.assertEqual(report["target"], str(repo.resolve()))
+            self.assertEqual(report["classification"], "brownfield")
+            self.assertFalse((repo / ".sdlc").exists())
+
+            rc_apply, out_apply, err_apply = _run_cli(["--adopt", "--yes"], cwd=repo)
+            self.assertEqual(rc_apply, 0, out_apply + err_apply)
+            self.assertTrue((repo / ".sdlc" / "manifest.json").is_file())
+
+            # --update without <target-directory> still exits 1
+            rc_upd, _, err_upd = _run_cli(["--update", "--yes"], cwd=repo)
+            self.assertEqual(rc_upd, 1)
+            self.assertIn("Missing required <target-directory>", err_upd)
+
+            # _load_check_docs_chain_bytes falls back cleanly on OSError without silent swallow
+            with mock.patch.object(adopt, "load_embeds_payload", side_effect=OSError("boom")):
+                loaded = adopt._load_check_docs_chain_bytes(None)
+                self.assertIsNotNone(loaded)
+                self.assertIn(b"check_docs_chain", loaded or b"")
+
+    def test_adopt_with_eval_integrity_updates_manifest_with_correct_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pyz = _build_test_payload(root)
+            repo = root / "eval-adopt"
+            repo.mkdir()
+            (repo / "pyproject.toml").write_text('[project]\nname="evalapp"\n', encoding="utf-8")
+            (repo / "evals").mkdir()
+            # Pre-existing custom eval-config.json so --adopt preserves it and manifest must hash the preserved file
+            (repo / "evals" / "eval-config.json").write_text(
+                json.dumps({"cases": [{"id": "custom", "type": "static", "target": "README.md", "must_contain": ["evalapp"]}]})
+                + "\n",
+                encoding="utf-8",
+            )
+
+            out_buf = io.StringIO()
+            with redirect_stdout(out_buf):
+                rc = adopt.run_adopt(
+                    repo,
+                    with_eval_integrity=True,
+                    payload_source=pyz,
+                )
+            self.assertEqual(rc, 0, out_buf.getvalue())
+            audit_script = repo / ".sdlc" / "scripts" / "audit_eval_integrity.py"
+            self.assertTrue(audit_script.is_file())
+            chk = subprocess.run(
+                [sys.executable, "-B", str(audit_script), "--repo", str(repo)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+            man = manifest.read_manifest(repo)
+            assert man is not None
+            em_bytes = (repo / "evals" / "manifest.json").read_bytes()
+            self.assertEqual(man["files"]["evals/manifest.json"]["sha256"], adopt.sha256_bytes(em_bytes))
+
+            # If audit_eval_integrity.py exits non-zero (e.g., broken dataset ref), emit explicit advisory
+            repo_bad = root / "eval-adopt-bad"
+            repo_bad.mkdir()
+            (repo_bad / "pyproject.toml").write_text('[project]\nname="bad"\n', encoding="utf-8")
+            (repo_bad / "evals").mkdir()
+            (repo_bad / "evals" / "manifest.json").write_text(
+                json.dumps({"schema_version": 1, "datasets": [{"path": "evals/missing.json", "sha256": "0" * 64}]})
+                + "\n",
+                encoding="utf-8",
+            )
+            bad_buf = io.StringIO()
+            with redirect_stdout(bad_buf):
+                rc_bad = adopt.run_adopt(repo_bad, with_eval_integrity=True, payload_source=pyz)
+            self.assertEqual(rc_bad, 0)
+            self.assertIn("[ADVISORY]", bad_buf.getvalue())
+            self.assertIn("audit_eval_integrity.py", bad_buf.getvalue())
+
+    def test_adopt_runs_ensure_agents_unignored_before_writes_and_aborts_on_external_ignore_without_gitignore(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pyz = _build_test_payload(root)
+
+            # Case 1: repo has NO .gitignore, external excludesFile ignores .agents/
+            repo_no_gi = root / "no-gi-ext"
+            repo_no_gi.mkdir()
+            _git(repo_no_gi, "init", "-q", "-b", "main")
+            (repo_no_gi / "pyproject.toml").write_text('[project]\nname="ext"\n', encoding="utf-8")
+            (repo_no_gi / ".claude" / "hooks").mkdir(parents=True)
+            (repo_no_gi / ".claude" / "hooks" / "guard.py").write_text("# custom guard\n", encoding="utf-8")
+            ext_ignore = root / "global-excludes"
+            ext_ignore.write_text(".agents/\n", encoding="utf-8")
+            _git(repo_no_gi, "config", "core.excludesFile", str(ext_ignore))
+            _git(repo_no_gi, "add", "--", ".")
+            _git(repo_no_gi, "commit", "-q", "-m", "init")
+
+            events: list[str] = []
+            orig_ensure = adopt.ensure_agents_unignored
+            orig_write = adopt.safe_write_bytes
+            orig_symlink = os.symlink
+
+            def spy_ensure(*args, **kwargs):
+                events.append("ensure_agents_unignored")
+                return orig_ensure(*args, **kwargs)
+
+            def spy_write(target_root, rel, *args, **kwargs):
+                events.append(f"write:{rel}")
+                return orig_write(target_root, rel, *args, **kwargs)
+
+            def spy_symlink(src, dst, *args, **kwargs):
+                events.append(f"symlink:{Path(dst).name}")
+                return orig_symlink(src, dst, *args, **kwargs)
+
+            out_buf = io.StringIO()
+            with (
+                mock.patch.object(adopt, "ensure_agents_unignored", side_effect=spy_ensure),
+                mock.patch.object(adopt, "safe_write_bytes", side_effect=spy_write),
+                mock.patch.object(adopt.os, "symlink", side_effect=spy_symlink),
+                redirect_stdout(out_buf),
+            ):
+                rc = adopt.run_adopt(repo_no_gi, payload_source=pyz)
+            self.assertEqual(rc, 0)
+            self.assertTrue(events)
+            self.assertEqual(events[0], "ensure_agents_unignored")
+            self.assertFalse((repo_no_gi / ".agents").exists())
+            self.assertFalse((repo_no_gi / ".claude" / "skills").exists())
+            self.assertFalse((repo_no_gi / ".claude" / "skills").is_symlink())
+            self.assertFalse((repo_no_gi / ".claude" / "agents").exists())
+            self.assertFalse((repo_no_gi / ".claude" / "agents").is_symlink())
+            self.assertIn("[MANUAL MIGRATION]", out_buf.getvalue())
+            self.assertNotIn("[ADVISORY] .agents/hooks.json points to", out_buf.getvalue())
+
+            # Case 2: repo has .gitignore ignoring .agents/ (no external ignore) -> ensure runs BEFORE .agents/ writes & symlinks
+            repo_gi = root / "gi-order"
+            repo_gi.mkdir()
+            _git(repo_gi, "init", "-q", "-b", "main")
+            (repo_gi / "pyproject.toml").write_text('[project]\nname="gi"\n', encoding="utf-8")
+            (repo_gi / ".gitignore").write_text(".agents/\n", encoding="utf-8")
+            _git(repo_gi, "add", "--", ".")
+            _git(repo_gi, "commit", "-q", "-m", "init")
+
+            events_gi: list[str] = []
+
+            def spy_ensure_gi(*args, **kwargs):
+                events_gi.append("ensure_agents_unignored")
+                return orig_ensure(*args, **kwargs)
+
+            def spy_write_gi(target_root, rel, *args, **kwargs):
+                events_gi.append(f"write:{rel}")
+                return orig_write(target_root, rel, *args, **kwargs)
+
+            def spy_symlink_gi(src, dst, *args, **kwargs):
+                events_gi.append(f"symlink:{Path(dst).name}")
+                return orig_symlink(src, dst, *args, **kwargs)
+
+            out_gi = io.StringIO()
+            with (
+                mock.patch.object(adopt, "ensure_agents_unignored", side_effect=spy_ensure_gi),
+                mock.patch.object(adopt, "safe_write_bytes", side_effect=spy_write_gi),
+                mock.patch.object(adopt.os, "symlink", side_effect=spy_symlink_gi),
+                redirect_stdout(out_gi),
+            ):
+                rc_gi = adopt.run_adopt(repo_gi, payload_source=pyz)
+            self.assertEqual(rc_gi, 0)
+            self.assertEqual(events_gi[0], "ensure_agents_unignored")
+            self.assertTrue(any(e.startswith("write:.agents/") for e in events_gi))
+            self.assertTrue((repo_gi / ".claude" / "skills").is_symlink())
+            self.assertIn(".sdlc/.backup/", (repo_gi / ".gitignore").read_text(encoding="utf-8"))
+            self.assertIn("evals/last-results.json", (repo_gi / ".gitignore").read_text(encoding="utf-8"))
 
 
 class TestUpdateEngineSafety(unittest.TestCase):
