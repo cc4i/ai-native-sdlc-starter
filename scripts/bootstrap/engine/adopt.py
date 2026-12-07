@@ -17,6 +17,10 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .constants import (
+    CATALOG_AGENTS,
+    CATALOG_SKILLS,
+    RETIRED_SDLC_AGENTS,
+    SDLC_AGENT_HINT_KEYWORDS,
     SDLC_VERSION,
     USER_OWNED_SET,
     VALID_COMPONENTS,
@@ -34,8 +38,10 @@ from .emit import (
 )
 from .inspect_repo import (
     RepoInspection,
+    custom_docs_chain_exempts_roadmap,
     exact_regular_file,
     inspect_repo,
+    is_physical_dir,
 )
 from .manifest import write_manifest
 from .update import (
@@ -60,8 +66,14 @@ def _tomorrow_iso() -> str:
 def recommend_components(inspection: RepoInspection) -> list[str]:
     """Recommend non-overlapping SDLC components for a brownfield or foreign repo."""
     comps = ["baseline", "surfaces"]
-    has_claude_guard = exact_regular_file(inspection.target, ".claude/hooks/guard.py")
-    if inspection.classification != "foreign-sdlc" and not inspection.custom_scripts and not has_claude_guard:
+    has_claude_guard = inspection.has_claude_guard or exact_regular_file(
+        inspection.target, ".claude/hooks/guard.py"
+    )
+    if (
+        inspection.classification != "foreign-sdlc"
+        and not inspection.custom_scripts
+        and not has_claude_guard
+    ):
         comps.append("gates")
     if not inspection.existing_ci_workflows:
         comps.append("ci")
@@ -91,6 +103,7 @@ def build_auto_baseline_guard(
         "README.md",
         "AGENTS.md",
     ]
+    cg = inspection.claude_guard
     return {
         "code_prefixes": prefixes,
         "require_plan_before_code": True,
@@ -105,14 +118,14 @@ def build_auto_baseline_guard(
         "require_spec_alternatives": True,
         "spec_alternatives_since": tomorrow,
         "legacy_max_number": inspection.legacy_max_number,
-        "protected_paths": [],
+        "protected_paths": list(cg.protected_paths),
         "screenshot_dir": ".playwright-mcp/",
-        "forbid_em_dash": False,
-        "forbid_coauthored_by": False,
+        "forbid_em_dash": bool(cg.forbid_em_dash),
+        "forbid_coauthored_by": bool(cg.forbid_coauthored_by),
         "enable_feature_map_gate": True,
         "enable_affected_tests_gate": False,
-        "enable_live_receipt_gate": bool(with_live_gate),
-        "live_receipt_path": ".playwright-mcp/live-verification-receipt.json",
+        "enable_live_receipt_gate": bool(with_live_gate or cg.enable_live_receipt_gate),
+        "live_receipt_path": cg.live_receipt_path or ".playwright-mcp/live-verification-receipt.json",
         "live_receipt_max_age_hours": 24,
         "feature_map_rule_from": tomorrow,
         "allow_inherited_root_stamps": inspection.inherited_root_stamps > 0,
@@ -181,7 +194,69 @@ def count_docs_chain_errors(
             sys.modules.pop(mod_name, None)
 
 
-def _collect_conflicts(inspection: RepoInspection) -> list[dict[str, str]]:
+_POINTER_TARGETS: tuple[tuple[str, frozenset[str]], ...] = (
+    ("_agents/skills.json", frozenset({".claude/skills", ".agents/skills"})),
+    ("_agents/agents.json", frozenset({".claude/agents", ".agents/agents"})),
+)
+
+
+def _normalize_pointer_path(raw: str) -> str:
+    s = raw.replace("\\", "/").strip()
+    while s.startswith("./"):
+        s = s[2:]
+    return s.rstrip("/")
+
+
+def _has_sdlc_agent_hints(path: Path) -> bool:
+    if not path.is_file() or path.is_symlink():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore").lower()
+    except OSError:
+        return False
+    return any(kw in text for kw in SDLC_AGENT_HINT_KEYWORDS)
+
+
+def _tree_snapshot_ignoring_ds_store(root: Path) -> list[tuple[str, str, bytes | str]]:
+    items: list[tuple[str, str, bytes | str]] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d != ".DS_Store")
+        dp = Path(dirpath)
+        for dname in list(dirnames):
+            sub = dp / dname
+            rel = sub.relative_to(root).as_posix()
+            if sub.is_symlink():
+                items.append((rel, "link", os.readlink(sub)))
+                dirnames.remove(dname)
+            else:
+                items.append((rel, "dir", ""))
+        for fname in sorted(filenames):
+            if fname == ".DS_Store":
+                continue
+            fpath = dp / fname
+            rel = fpath.relative_to(root).as_posix()
+            if fpath.is_symlink():
+                items.append((rel, "link", os.readlink(fpath)))
+            else:
+                items.append((rel, "file", fpath.read_bytes()))
+    return sorted(items)
+
+
+def _trees_equal_ignoring_ds_store(dir_a: Path, dir_b: Path) -> bool:
+    if not (dir_a.is_dir() and not dir_a.is_symlink() and dir_b.is_dir() and not dir_b.is_symlink()):
+        return False
+    return _tree_snapshot_ignoring_ds_store(dir_a) == _tree_snapshot_ignoring_ds_store(dir_b)
+
+
+def _collect_conflicts(
+    inspection: RepoInspection,
+    recommended_components: Sequence[str] | None = None,
+) -> list[dict[str, str]]:
+    rec_set = set(
+        recommended_components
+        if recommended_components is not None
+        else recommend_components(inspection)
+    )
     conflicts: list[dict[str, str]] = []
     for rel in inspection.case_mismatches:
         conflicts.append(
@@ -223,7 +298,68 @@ def _collect_conflicts(inspection: RepoInspection) -> list[dict[str, str]]:
                 "resolution": "Preserve custom script and omit overlapping 'gates' component unless explicitly replacing.",
             }
         )
+    if "gates" not in rec_set:
+        roadmap_path = inspection.target / "docs" / "plans" / "00-ROADMAP.md"
+        if not inspection.roadmap_exempted and not roadmap_path.exists() and not roadmap_path.is_symlink():
+            conflicts.append(
+                {
+                    "code": "roadmap-incompatible-docs-chain",
+                    "severity": "warning",
+                    "path": "docs/plans/00-ROADMAP.md",
+                    "message": "Custom scripts/check_docs_chain.py does not exempt 00-ROADMAP.md; adoption skips creating docs/plans/00-ROADMAP.md when 'gates' is excluded.",
+                    "resolution": "Keep docs/plans/00-ROADMAP.md skipped (upstream template saved in .sdlc/.backup/) or exempt 00-ROADMAP.md in scripts/check_docs_chain.py.",
+                }
+            )
+        if inspection.has_antigravity_hooks or exact_regular_file(inspection.target, "_agents/hooks.json"):
+            conflicts.append(
+                {
+                    "code": "existing-antigravity-hooks",
+                    "severity": "info",
+                    "path": "_agents/hooks.json",
+                    "message": "Existing _agents/hooks.json detected; adoption skips creating duplicate .agents/hooks.json when 'gates' is excluded.",
+                    "resolution": "Keep _agents/hooks.json and merge any desired rules from the upstream snapshot under .sdlc/.backup/.",
+                }
+            )
+        guard_py_active = inspection.has_claude_guard or exact_regular_file(
+            inspection.target, ".claude/hooks/guard.py"
+        )
+        guard_json_path = inspection.target / ".sdlc" / "guard.json"
+        if guard_py_active and not guard_json_path.exists() and not guard_json_path.is_symlink():
+            conflicts.append(
+                {
+                    "code": "dormant-guard-config-deferred",
+                    "severity": "info",
+                    "path": ".sdlc/guard.json",
+                    "message": ".claude/hooks/guard.py is active and 'gates' is excluded; dormant .sdlc/guard.json is deferred to backup upstream reference.",
+                    "resolution": "Review AST-inherited baseline in .sdlc/.backup/<UTC>/upstream/.sdlc/guard.json or include 'gates' when migrating.",
+                }
+            )
+    cg = inspection.claude_guard
+    if cg.dynamic_flags or cg.parse_error:
+        reason = cg.parse_error or ("dynamic non-literal guard constants: " + ", ".join(cg.dynamic_flags))
+        conflicts.append(
+            {
+                "code": "guard-ast-dynamic",
+                "severity": "info",
+                "path": ".claude/hooks/guard.py",
+                "message": f"Static AST guard inspection fell back to defaults ({reason}).",
+                "resolution": "Verify fallback guard settings manually in auto_baseline_guard / .claude/hooks/guard.py.",
+            }
+        )
     for rel in inspection.custom_skills:
+        if rel.startswith(".claude/skills/"):
+            skill_name = rel[len(".claude/skills/") :]
+            if skill_name in CATALOG_SKILLS:
+                conflicts.append(
+                    {
+                        "code": "catalog-skill-replace",
+                        "severity": "info",
+                        "path": rel,
+                        "message": f"Catalog skill '{skill_name}' in .claude/skills/ will be backed up and replaced by upstream .agents/skills/{skill_name}/.",
+                        "resolution": "Review backed up copy under .sdlc/.backup/ if custom edits need manual merging.",
+                    }
+                )
+                continue
         conflicts.append(
             {
                 "code": "custom-skill",
@@ -233,16 +369,125 @@ def _collect_conflicts(inspection: RepoInspection) -> list[dict[str, str]]:
                 "resolution": "Keep custom skill intact and map it in AGENTS.md SDLC Trigger Matrix via /adopt-sdlc.",
             }
         )
+    seen_agent_rels: set[str] = set()
+    claude_agents_dir = inspection.target / ".claude" / "agents"
+    if (
+        is_physical_dir(inspection.target, ".claude/agents")
+        and not (claude_agents_dir / ".agent-surfaces-copy").is_file()
+    ):
+        for entry in sorted(claude_agents_dir.iterdir()):
+            if entry.name == ".DS_Store":
+                continue
+            if not entry.is_file() or entry.is_symlink() or entry.suffix != ".md":
+                continue
+            rel = f".claude/agents/{entry.name}"
+            seen_agent_rels.add(rel)
+            stem = entry.stem
+            if stem in CATALOG_AGENTS:
+                conflicts.append(
+                    {
+                        "code": "catalog-agent-replace",
+                        "severity": "info",
+                        "path": rel,
+                        "message": f"Catalog agent '{stem}' in .claude/agents/ will be backed up and replaced by upstream .agents/agents/{entry.name}.",
+                        "resolution": "Review backed up copy under .sdlc/.backup/ if custom edits need manual merging.",
+                    }
+                )
+            elif stem in RETIRED_SDLC_AGENTS:
+                conflicts.append(
+                    {
+                        "code": "retired-sdlc-agent",
+                        "severity": "warning",
+                        "path": rel,
+                        "message": f"Retired SDLC-pipeline agent '{stem}' will be backed up and removed during consolidation.",
+                        "resolution": "Verify no workflow depends on this retired SDLC agent; recover from .sdlc/.backup/ if needed.",
+                    }
+                )
+            elif _has_sdlc_agent_hints(entry):
+                conflicts.append(
+                    {
+                        "code": "custom-agent-sdlc-check",
+                        "severity": "warning",
+                        "path": rel,
+                        "message": "Bespoke agent references SDLC review/chain keywords and will be retained in .agents/agents/ for review.",
+                        "resolution": "Review for overlap with catalog agents during /adopt-sdlc and map in AGENTS.md if retained.",
+                    }
+                )
+            else:
+                conflicts.append(
+                    {
+                        "code": "custom-agent",
+                        "severity": "info",
+                        "path": rel,
+                        "message": "Existing custom agent will be preserved.",
+                        "resolution": "Keep custom agent intact and reconcile any upstream additions manually.",
+                    }
+                )
     for rel in inspection.custom_agents:
-        conflicts.append(
-            {
-                "code": "custom-agent",
-                "severity": "info",
-                "path": rel,
-                "message": "Existing custom agent will be preserved.",
-                "resolution": "Keep custom agent intact and reconcile any upstream additions manually.",
-            }
-        )
+        if rel in seen_agent_rels:
+            continue
+        if _has_sdlc_agent_hints(inspection.target / rel):
+            conflicts.append(
+                {
+                    "code": "custom-agent-sdlc-check",
+                    "severity": "warning",
+                    "path": rel,
+                    "message": "Bespoke agent references SDLC review/chain keywords and will be retained in .agents/agents/ for review.",
+                    "resolution": "Review for overlap with catalog agents during /adopt-sdlc and map in AGENTS.md if retained.",
+                }
+            )
+        else:
+            conflicts.append(
+                {
+                    "code": "custom-agent",
+                    "severity": "info",
+                    "path": rel,
+                    "message": "Existing custom agent will be preserved.",
+                    "resolution": "Keep custom agent intact and reconcile any upstream additions manually.",
+                }
+            )
+    for ptr_rel, redundant_set in _POINTER_TARGETS:
+        if not exact_regular_file(inspection.target, ptr_rel):
+            continue
+        try:
+            ptr_obj = json.loads((inspection.target / ptr_rel).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            conflicts.append(
+                {
+                    "code": "invalid-agents-pointer",
+                    "severity": "warning",
+                    "path": ptr_rel,
+                    "message": f"{ptr_rel} could not be parsed as JSON ({exc}); adoption leaves it untouched.",
+                    "resolution": f"Fix JSON formatting or entries list in {ptr_rel} manually.",
+                }
+            )
+            continue
+        if not isinstance(ptr_obj, dict) or not isinstance(ptr_obj.get("entries"), list):
+            conflicts.append(
+                {
+                    "code": "invalid-agents-pointer",
+                    "severity": "warning",
+                    "path": ptr_rel,
+                    "message": f"{ptr_rel} is missing a list 'entries' field; adoption leaves it untouched.",
+                    "resolution": f"Ensure {ptr_rel} contains a top-level object with an 'entries' array.",
+                }
+            )
+            continue
+        if any(
+            isinstance(e, dict)
+            and isinstance(e.get("path"), str)
+            and _normalize_pointer_path(e["path"]) in redundant_set
+            for e in ptr_obj["entries"]
+        ):
+            conflicts.append(
+                {
+                    "code": "redundant-agents-pointer",
+                    "severity": "info",
+                    "path": ptr_rel,
+                    "message": f"{ptr_rel} contains redundant .claude/.agents pointer entries that will be pruned after symlink consolidation.",
+                    "resolution": "Allow --adopt to back up and prune or retire redundant entries after .claude/ symlinks succeed.",
+                }
+            )
     for rel in inspection.existing_ci_workflows:
         conflicts.append(
             {
@@ -327,7 +572,7 @@ def build_audit_report(
             "home_path_hits_in_docs": inspection.home_path_hits_in_docs,
         },
         "auto_baseline_guard": auto_guard,
-        "conflicts": _collect_conflicts(inspection),
+        "conflicts": _collect_conflicts(inspection, rec_components),
     }
 
 
@@ -451,6 +696,309 @@ def _stamp_feature_map_head(target: Path) -> bool:
     return True
 
 
+def _strip_ds_store_in_tree(root: Path) -> None:
+    for ds_file in list(root.rglob(".DS_Store")):
+        if ds_file.is_file() and not ds_file.is_symlink():
+            ds_file.unlink()
+
+
+def _prune_agents_pointer(
+    resolved: Path,
+    ptr_rel: str,
+    redundant_set: frozenset[str],
+    *,
+    dry_run: bool,
+    ensure_backup: Any,
+    backed_up: set[str],
+    ops_log: list[str],
+    advisories: list[str],
+) -> bool:
+    if not exact_regular_file(resolved, ptr_rel):
+        return False
+    ptr_path = resolved / ptr_rel
+    try:
+        data = json.loads(ptr_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        advisories.append(
+            f"[ADVISORY] {ptr_rel} is invalid JSON or missing an 'entries' list; left untouched."
+        )
+        return False
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        advisories.append(
+            f"[ADVISORY] {ptr_rel} is invalid JSON or missing an 'entries' list; left untouched."
+        )
+        return False
+    entries = data["entries"]
+    kept = [
+        item
+        for item in entries
+        if not (
+            isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and _normalize_pointer_path(item["path"]) in redundant_set
+        )
+    ]
+    if len(kept) == len(entries):
+        return False
+    if not dry_run:
+        backup_file(resolved, ptr_rel, ensure_backup(), backed_up)
+    if len(kept) == 0:
+        if not dry_run:
+            ptr_path.unlink()
+        ops_log.append(f"  [REMOVE] {ptr_rel} (all redundant pointers retired; backed up)")
+    else:
+        if not dry_run:
+            data["entries"] = kept
+            ptr_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        ops_log.append(
+            f"  [REWRITE] {ptr_rel} (pruned redundant .claude/.agents entries; retained {len(kept)})"
+        )
+    return not dry_run
+
+
+def _consolidate_claude_surfaces(
+    resolved: Path,
+    *,
+    dry_run: bool,
+    force: bool,
+    ensure_backup: Any,
+    backed_up: set[str],
+    files_map: dict[str, dict[str, Any]],
+    ops_log: list[str],
+    advisories: list[str],
+    manual_migrations: list[tuple[str, str]],
+) -> tuple[bool, bool, bool]:
+    """Consolidate physical ``.claude/{skills,agents}/`` into ``.agents/`` + symlinks."""
+    mutated = False
+    skills_ready_dry = False
+    agents_ready_dry = False
+
+    def _finalize_symlink(
+        phys_dir: Path,
+        rel_dir: str,
+        link_target: str,
+    ) -> tuple[bool, bool]:
+        nonlocal mutated
+        if dry_run:
+            ops_log.append(f"  [CONSOLIDATE] {rel_dir} -> {link_target}")
+            return False, True
+        leftovers = list(phys_dir.iterdir())
+        if not all(
+            p.name == ".DS_Store" and p.is_file() and not p.is_symlink()
+            for p in leftovers
+        ):
+            manual_migrations.append(
+                (rel_dir, f"unresolved entries remain in {rel_dir}; resolve manually")
+            )
+            return False, False
+        for ds_entry in leftovers:
+            backup_file(resolved, f"{rel_dir}/{ds_entry.name}", ensure_backup(), backed_up)
+            ds_entry.unlink()
+        phys_dir.rmdir()
+        try:
+            os.symlink(link_target, phys_dir)
+        except (OSError, NotImplementedError) as exc:
+            bak_dir = ensure_backup() / rel_dir
+            if bak_dir.is_dir():
+                shutil.copytree(bak_dir, phys_dir, symlinks=True, dirs_exist_ok=True)
+            else:
+                phys_dir.mkdir(parents=True, exist_ok=True)
+            manual_migrations.append(
+                (rel_dir, f"could not create symlink -> {link_target} ({exc})")
+            )
+            return False, False
+        mutated = True
+        files_map[rel_dir] = {"ownership": "managed", "symlink_target": link_target}
+        ops_log.append(f"  [CONSOLIDATE] {rel_dir} -> {link_target}")
+        return True, False
+
+    skills_dir = resolved / ".claude" / "skills"
+    if (
+        is_physical_dir(resolved, ".claude/skills")
+        and not (skills_dir / ".agent-surfaces-copy").is_file()
+    ):
+        skills_ok = True
+        for entry in sorted(skills_dir.iterdir()):
+            if entry.name == ".DS_Store":
+                continue
+            src_rel = f".claude/skills/{entry.name}"
+            if entry.is_dir() and not entry.is_symlink():
+                if entry.name in CATALOG_SKILLS:
+                    if not dry_run:
+                        backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                        shutil.rmtree(entry)
+                        mutated = True
+                    ops_log.append(
+                        f"  [BACKUP+REPLACE] {src_rel} -> .agents/skills/{entry.name}/ (upstream catalog)"
+                    )
+                else:
+                    dst_rel = f".agents/skills/{entry.name}"
+                    safety = check_write_safety(resolved, dst_rel, force=force)
+                    if not safety.safe:
+                        manual_migrations.append((src_rel, safety.detail))
+                        skills_ok = False
+                        continue
+                    dst = resolved / dst_rel
+                    if not dst.exists() and not dst.is_symlink():
+                        if not dry_run:
+                            backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                            dst.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.move(str(entry), str(dst))
+                            _strip_ds_store_in_tree(dst)
+                            mutated = True
+                        ops_log.append(f"  [MOVE] {src_rel} -> {dst_rel}/")
+                    elif dst.is_dir() and not dst.is_symlink() and _trees_equal_ignoring_ds_store(entry, dst):
+                        if not dry_run:
+                            backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                            shutil.rmtree(entry)
+                            mutated = True
+                        ops_log.append(f"  [REMOVE] {src_rel} (duplicate of {dst_rel}/; backed up)")
+                    else:
+                        if not dry_run:
+                            backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                        manual_migrations.append(
+                            (src_rel, f"collision with existing {dst_rel}; merge manually and remove {src_rel}")
+                        )
+                        skills_ok = False
+            elif entry.is_symlink():
+                manual_migrations.append(
+                    (src_rel, f"symlink entry in .claude/skills cannot be auto-consolidated; resolve {src_rel} manually")
+                )
+                skills_ok = False
+            elif entry.is_file():
+                dst_rel = f".agents/skills/{entry.name}"
+                safety = check_write_safety(resolved, dst_rel, force=force)
+                dst = resolved / dst_rel
+                if safety.safe and not dst.exists() and not dst.is_symlink():
+                    if not dry_run:
+                        backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(entry), str(dst))
+                        mutated = True
+                    ops_log.append(f"  [MOVE] {src_rel} -> {dst_rel}")
+                else:
+                    if not dry_run and safety.safe and (dst.exists() or dst.is_symlink()):
+                        backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                    detail = (
+                        safety.detail
+                        if not safety.safe
+                        else f"collision with existing {dst_rel}; merge manually and remove {src_rel}"
+                    )
+                    manual_migrations.append((src_rel, detail))
+                    skills_ok = False
+            else:
+                manual_migrations.append(
+                    (src_rel, f"unsupported entry in .claude/skills; resolve {src_rel} manually")
+                )
+                skills_ok = False
+        if skills_ok:
+            _, skills_ready_dry = _finalize_symlink(
+                skills_dir, ".claude/skills", "../.agents/skills"
+            )
+
+    agents_dir = resolved / ".claude" / "agents"
+    if (
+        is_physical_dir(resolved, ".claude/agents")
+        and not (agents_dir / ".agent-surfaces-copy").is_file()
+    ):
+        agents_ok = True
+        for entry in sorted(agents_dir.iterdir()):
+            if entry.name == ".DS_Store":
+                continue
+            src_rel = f".claude/agents/{entry.name}"
+            if entry.is_file() and not entry.is_symlink() and entry.suffix == ".md":
+                stem = entry.stem
+                if stem in CATALOG_AGENTS:
+                    if not dry_run:
+                        backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                        entry.unlink()
+                        mutated = True
+                    ops_log.append(
+                        f"  [BACKUP+REPLACE] {src_rel} -> .agents/agents/{entry.name} (upstream catalog)"
+                    )
+                elif stem in RETIRED_SDLC_AGENTS:
+                    if not dry_run:
+                        backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                        entry.unlink()
+                        mutated = True
+                    ops_log.append(f"  [REMOVE] {src_rel} (retired SDLC agent)")
+                else:
+                    dst_rel = f".agents/agents/{entry.name}"
+                    safety = check_write_safety(resolved, dst_rel, force=force)
+                    has_hint = _has_sdlc_agent_hints(entry)
+                    if not safety.safe:
+                        manual_migrations.append((src_rel, safety.detail))
+                        agents_ok = False
+                        continue
+                    dst = resolved / dst_rel
+                    if not dst.exists() and not dst.is_symlink():
+                        if not dry_run:
+                            backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                            dst.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.move(str(entry), str(dst))
+                            mutated = True
+                        ops_log.append(f"  [MOVE] {src_rel} -> {dst_rel}")
+                        if has_hint:
+                            advisories.append(
+                                f"[ADVISORY] Retained bespoke {dst_rel} contains SDLC-overlap keywords; "
+                                "review against catalog agents during /adopt-sdlc."
+                            )
+                    elif (
+                        dst.is_file()
+                        and not dst.is_symlink()
+                        and dst.read_bytes() == entry.read_bytes()
+                    ):
+                        if not dry_run:
+                            backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                            entry.unlink()
+                            mutated = True
+                        ops_log.append(f"  [REMOVE] {src_rel} (duplicate of {dst_rel}; backed up)")
+                        if has_hint:
+                            advisories.append(
+                                f"[ADVISORY] Retained bespoke {dst_rel} contains SDLC-overlap keywords; "
+                                "review against catalog agents during /adopt-sdlc."
+                            )
+                    else:
+                        if not dry_run:
+                            backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                        manual_migrations.append(
+                            (src_rel, f"collision with existing {dst_rel}; merge manually and remove {src_rel}")
+                        )
+                        agents_ok = False
+            elif entry.is_file() and not entry.is_symlink():
+                dst_rel = f".agents/agents/{entry.name}"
+                safety = check_write_safety(resolved, dst_rel, force=force)
+                dst = resolved / dst_rel
+                if safety.safe and not dst.exists() and not dst.is_symlink():
+                    if not dry_run:
+                        backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(entry), str(dst))
+                        mutated = True
+                    ops_log.append(f"  [MOVE] {src_rel} -> {dst_rel}")
+                else:
+                    if not dry_run and safety.safe and (dst.exists() or dst.is_symlink()):
+                        backup_file(resolved, src_rel, ensure_backup(), backed_up)
+                    detail = (
+                        safety.detail
+                        if not safety.safe
+                        else f"collision with existing {dst_rel}; merge manually and remove {src_rel}"
+                    )
+                    manual_migrations.append((src_rel, detail))
+                    agents_ok = False
+            else:
+                manual_migrations.append(
+                    (src_rel, f"unsupported entry in .claude/agents; resolve {src_rel} manually")
+                )
+                agents_ok = False
+        if agents_ok:
+            _, agents_ready_dry = _finalize_symlink(
+                agents_dir, ".claude/agents", "../.agents/agents"
+            )
+
+    return mutated, skills_ready_dry, agents_ready_dry
+
+
 def run_adopt(
     target: Path,
     *,
@@ -550,6 +1098,7 @@ def run_adopt(
     files_map: dict[str, dict[str, Any]] = {}
     counts = {"CREATE": 0, "WARN+SKIP": 0, "REWRITE": 0}
     mutated = False
+    deferred_guard_json = False
     resolved_upstream_paths: dict[str, str] = {}
 
     staging_tmp_obj: tempfile.TemporaryDirectory[str] | None = None
@@ -600,11 +1149,28 @@ def run_adopt(
             if abort_agents and d.startswith(".agents"):
                 continue
             p = resolved / d
-            if not (p.is_dir() and not p.is_symlink()):
+            if not (p.exists() or p.is_symlink()):
                 ops_log.append(f"  [MKDIR] {d}/")
                 if not dry_run:
                     p.mkdir(parents=True, exist_ok=True)
                     mutated = True
+
+        skills_symlink_ready_dry = False
+        agents_symlink_ready_dry = False
+        if "surfaces" in active_set and not abort_agents:
+            cons_mutated, skills_symlink_ready_dry, agents_symlink_ready_dry = _consolidate_claude_surfaces(
+                resolved,
+                dry_run=dry_run,
+                force=force,
+                ensure_backup=_ensure_backup_dir,
+                backed_up=backed_up,
+                files_map=files_map,
+                ops_log=ops_log,
+                advisories=advisories,
+                manual_migrations=manual_migrations,
+            )
+            if cons_mutated:
+                mutated = True
 
         staged_files: list[tuple[str, Path]] = []
         staged_symlinks: list[tuple[str, Path]] = []
@@ -634,6 +1200,7 @@ def run_adopt(
                         rel == ".agents/hooks.json"
                         and "gates" not in active_set
                         and exact_regular_file(resolved, ".claude/hooks/guard.py")
+                        and not exact_regular_file(resolved, "_agents/hooks.json")
                     ):
                         manual_migrations.append(
                             (
@@ -673,6 +1240,36 @@ def run_adopt(
             src_bytes = src_path.read_bytes()
             src_sha = sha256_bytes(src_bytes)
 
+            dst_path = resolved / rel
+            exists_phys = dst_path.exists() or dst_path.is_symlink()
+            if (
+                rel == "docs/plans/00-ROADMAP.md"
+                and "gates" not in active_set
+                and not force
+                and not exists_phys
+                and not custom_docs_chain_exempts_roadmap(resolved)
+            ):
+                upstream_copies.append((rel, src_path, src_sha))
+                advisories.append(
+                    f"[ADVISORY] Skipped {rel} because 'gates' is excluded and scripts/check_docs_chain.py "
+                    f"does not exempt it; template saved in __UPSTREAM_REF__:{rel}"
+                )
+                continue
+            if (
+                rel == ".sdlc/guard.json"
+                and "gates" not in active_set
+                and not force
+                and not exists_phys
+                and exact_regular_file(resolved, ".claude/hooks/guard.py")
+            ):
+                deferred_guard_json = True
+                upstream_copies.append((rel, src_path, src_sha))
+                advisories.append(
+                    "[ADVISORY] Omitted dormant .sdlc/guard.json because 'gates' is excluded and "
+                    ".claude/hooks/guard.py is active; reference baseline saved in __UPSTREAM_REF__:.sdlc/guard.json"
+                )
+                continue
+
             safety = check_write_safety(resolved, rel, force=force)
             if not safety.safe:
                 counts["WARN+SKIP"] += 1
@@ -680,8 +1277,6 @@ def run_adopt(
                 upstream_copies.append((rel, src_path, src_sha))
                 continue
 
-            dst_path = resolved / rel
-            exists_phys = dst_path.exists() or dst_path.is_symlink()
             if exists_phys and not force:
                 existing_bytes = dst_path.read_bytes() if dst_path.is_file() and not dst_path.is_symlink() else None
                 if existing_bytes == src_bytes:
@@ -744,9 +1339,48 @@ def run_adopt(
             ops_log.append(f"  [CREATE] {rel} -> {link_target}")
             if not dry_run:
                 dst_link.parent.mkdir(parents=True, exist_ok=True)
-                os.symlink(link_target, dst_link)
-                mutated = True
-                files_map[rel] = {"ownership": "managed", "symlink_target": link_target}
+                try:
+                    os.symlink(link_target, dst_link)
+                except (OSError, NotImplementedError) as exc:
+                    manual_migrations.append((rel, f"could not create symlink -> {link_target} ({exc})"))
+                else:
+                    mutated = True
+                    files_map[rel] = {"ownership": "managed", "symlink_target": link_target}
+
+        # Record pre-existing .claude/{skills,agents} symlinks even when gates is excluded (#62 Nit)
+        if not dry_run and not abort_agents and "surfaces" in active_set:
+            for rel in (".claude/skills", ".claude/agents"):
+                p = resolved / rel
+                if p.is_symlink():
+                    files_map[rel] = {"ownership": "managed", "symlink_target": os.readlink(p)}
+
+        # Prune/retire redundant _agents/{skills,agents}.json pointers strictly after symlink success
+        if "surfaces" in active_set and not abort_agents:
+            for ptr_rel, redundant_set, link_rel, expected_target, dry_ready in (
+                ("_agents/skills.json", frozenset({".claude/skills", ".agents/skills"}), ".claude/skills", "../.agents/skills", skills_symlink_ready_dry),
+                ("_agents/agents.json", frozenset({".claude/agents", ".agents/agents"}), ".claude/agents", "../.agents/agents", agents_symlink_ready_dry),
+            ):
+                link_path = resolved / link_rel
+                if not dry_run:
+                    ready = link_path.is_symlink() and os.readlink(link_path) == expected_target
+                elif is_physical_dir(resolved, link_rel):
+                    ready = dry_ready
+                elif link_path.is_symlink():
+                    ready = os.readlink(link_path) == expected_target
+                else:
+                    ready = any(r == link_rel for r, _ in staged_symlinks)
+                if ready:
+                    if _prune_agents_pointer(
+                        resolved,
+                        ptr_rel,
+                        redundant_set,
+                        dry_run=dry_run,
+                        ensure_backup=_ensure_backup_dir,
+                        backed_up=backed_up,
+                        ops_log=ops_log,
+                        advisories=advisories,
+                    ):
+                        mutated = True
 
         # Stamp FEATURE-MAP.md short HEAD if newly created with placeholder
         if not dry_run and "baseline" in active_set and _stamp_feature_map_head(resolved):
@@ -895,7 +1529,16 @@ def run_adopt(
         else:
             print("")
             print("Next steps:")
-            print("  1. Review .sdlc/guard.json baseline fields and preserved files.")
+            if deferred_guard_json:
+                guard_ref = resolved_upstream_paths.get(
+                    ".sdlc/guard.json",
+                    f".sdlc/.backup/{timestamp}/upstream/.sdlc/guard.json",
+                )
+                print(
+                    f"  1. Review preserved .claude/hooks/guard.py (upstream reference in {guard_ref})."
+                )
+            else:
+                print("  1. Review .sdlc/guard.json baseline fields and preserved files.")
             if resolved_upstream_paths:
                 print(
                     f"  2. Run '/adopt-sdlc' in your coding agent to reconcile upstream snapshots in "

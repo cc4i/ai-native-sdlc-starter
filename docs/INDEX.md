@@ -7,6 +7,14 @@ Legacy numbered milestones (`000`-`012`) are tracked in `docs/plans/00-ROADMAP.m
 
 ---
 
+## adopt-foreign-sdlc-polish
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-07-adopt-foreign-sdlc-polish-intent.md](intent/2026-12-07-adopt-foreign-sdlc-polish-intent.md) | intent | accepted | - |
+| [2026-12-07-adopt-foreign-sdlc-polish-design.md](specs/2026-12-07-adopt-foreign-sdlc-polish-design.md) | spec | approved | - |
+| [2026-12-07-adopt-foreign-sdlc-polish-plan.md](plans/2026-12-07-adopt-foreign-sdlc-polish-plan.md) | plan | in-progress | - |
+
 ## bootstrap-packer-and-fast-ci
 
 | Artifact | Kind | Status | Shipped |

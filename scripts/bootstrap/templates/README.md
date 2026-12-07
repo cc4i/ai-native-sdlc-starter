@@ -1,6 +1,6 @@
 # @PROJECT_NAME@
 
-[![SDLC: AI-Native](https://img.shields.io/badge/SDLC-AI--Native-brightgreen.svg)](docs/plans/00-ROADMAP.md)
+[![SDLC: AI-Native](https://img.shields.io/badge/SDLC-AI--Native-brightgreen.svg)](docs/plans/README.md)
 
 Project: **@PROJECT_NAME@**  
 Stack: **@STACK@**
@@ -35,7 +35,7 @@ make new-intent TITLE="My Feature Name"
 
 - `docs/intent/`: Originator problem statements & requirements.
 - `docs/specs/`: Technical specifications with Gherkin scenarios.
-- `docs/plans/`: Micro-stepped TDD execution plans and roadmap (`docs/plans/00-ROADMAP.md`).
+- `docs/plans/`: Micro-stepped TDD execution plans and roadmap (`00-ROADMAP.md` when present).
 - `docs/reviews/`: PR Review audit reports.
 - `@REVIEW_REL@`: Code review severity policy (Blocker, Important, Nit).
 - `docs/FEATURE-MAP.md`: Living feature surface map enforced by `@SDLC_SCRIPTS_REL@/check_feature_map.py`.

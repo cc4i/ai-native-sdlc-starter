@@ -44,6 +44,8 @@ _CLAUDE_NEGATION_SLASH_RE = re.compile(r"^\s*!\.claude/(?:skills|agents)/+\s*(?:
 _HOME_PATH_RE = re.compile(r"/(?:Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*")
 _TOML_ARRAY_TABLE_RE = re.compile(r"^\[\[.*\]\]\s*$")
 _TOML_TABLE_RE = re.compile(r"^\[([^\[\]]+)\]\s*$")
+_ITERABLE_WRAPPER_NAMES = frozenset({"frozenset", "set", "tuple", "list"})
+_DYNAMIC = object()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -53,6 +55,18 @@ class GitignoreInspection:
     missing_agents_negations: tuple[str, ...]
     has_claude_trailing_slash_negation: bool
     external_ignores: tuple[str, ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class ClaudeGuardInspection:
+    present: bool = False
+    protected_paths: tuple[str, ...] = ()
+    forbid_em_dash: bool = False
+    forbid_coauthored_by: bool = False
+    enable_live_receipt_gate: bool = False
+    live_receipt_path: str | None = None
+    dynamic_flags: tuple[str, ...] = ()
+    parse_error: str | None = None
 
 
 @dataclasses.dataclass
@@ -86,6 +100,12 @@ class RepoInspection:
     home_path_hits_in_docs: int
     code_prefixes: list[str]
     docs_index_unspeced: list[dict[str, str]]
+    roadmap_exempted: bool = True
+    has_antigravity_hooks: bool = False
+    has_claude_guard: bool = False
+    claude_guard: ClaudeGuardInspection = dataclasses.field(
+        default_factory=ClaudeGuardInspection
+    )
 
 
 def _strip_toml_comment(line: str) -> str:
@@ -942,6 +962,189 @@ def _existing_hooks_path(repo: pathlib.Path) -> str:
     return res.stdout.strip() if res.returncode == 0 else ""
 
 
+def custom_docs_chain_exempts_roadmap(
+    repo: pathlib.Path, *, git_tracked: set[str] | None = None
+) -> bool:
+    """Return True unless regular ``scripts/check_docs_chain.py`` omits ``00-ROADMAP.md``."""
+    if not exact_regular_file(repo, "scripts/check_docs_chain.py", git_tracked=git_tracked):
+        return True
+    try:
+        text = (repo / "scripts" / "check_docs_chain.py").read_text(
+            encoding="utf-8", errors="ignore"
+        )
+    except OSError:
+        return False
+    return "00-ROADMAP.md" in text
+
+
+def _literal_eval_or_sentinel(node: ast.AST) -> Any:
+    """Safely evaluate a static AST literal or return ``_DYNAMIC``."""
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError):
+        return _DYNAMIC
+
+
+def _eval_static_iterable(node: ast.AST) -> list[Any] | None:
+    """Evaluate a literal list/tuple/set or wrapper call, else return None."""
+    if isinstance(node, ast.Call):
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id in _ITERABLE_WRAPPER_NAMES
+            and not node.keywords
+        ):
+            if len(node.args) == 0:
+                return []
+            if len(node.args) == 1:
+                return _eval_static_iterable(node.args[0])
+        return None
+    if isinstance(node, ast.Set):
+        items: list[Any] = []
+        for elt in node.elts:
+            item = _literal_eval_or_sentinel(elt)
+            if item is _DYNAMIC:
+                return None
+            items.append(item)
+        try:
+            set(items)
+        except TypeError:
+            return None
+        return items
+    val = _literal_eval_or_sentinel(node)
+    if val is not _DYNAMIC and isinstance(val, (list, tuple, set, frozenset)):
+        return list(val)
+    return None
+
+
+def _eval_coauthor(node: ast.AST) -> bool | None:
+    """Evaluate ``_COAUTHOR`` / ``COAUTHOR`` statically; return None when dynamic."""
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "re"
+        and node.func.attr == "compile"
+    ):
+        pattern_node: ast.AST | None = node.args[0] if node.args else None
+        if pattern_node is None:
+            for kw in node.keywords:
+                if kw.arg == "pattern":
+                    pattern_node = kw.value
+                    break
+        if pattern_node is None:
+            return None
+        pattern_val = _literal_eval_or_sentinel(pattern_node)
+        return bool(pattern_val) if isinstance(pattern_val, str) else None
+    val = _literal_eval_or_sentinel(node)
+    if val is _DYNAMIC:
+        return None
+    if val is None or val is False:
+        return False
+    if val is True:
+        return True
+    if isinstance(val, str):
+        return bool(val)
+    return None
+
+
+def _assigned_targets(node: ast.AST) -> tuple[list[str], ast.AST | None]:
+    """Extract assigned variable names and value AST from Assign/AnnAssign."""
+    if isinstance(node, ast.Assign):
+        names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        return names, node.value
+    if isinstance(node, ast.AnnAssign) and node.value is not None:
+        if isinstance(node.target, ast.Name):
+            return [node.target.id], node.value
+    return [], None
+
+
+def inspect_claude_guard(
+    repo: pathlib.Path, *, git_tracked: set[str] | None = None
+) -> ClaudeGuardInspection:
+    """Read-only ``ast.parse`` inspection of ``.claude/hooks/guard.py`` with zero execution."""
+    if not exact_regular_file(repo, ".claude/hooks/guard.py", git_tracked=git_tracked):
+        return ClaudeGuardInspection(present=False)
+    guard_path = repo / ".claude" / "hooks" / "guard.py"
+    try:
+        source = guard_path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(guard_path))
+    except (OSError, UnicodeDecodeError, SyntaxError, ValueError) as exc:
+        return ClaudeGuardInspection(
+            present=True,
+            dynamic_flags=("parse_error",),
+            parse_error=f"{type(exc).__name__}: {exc}",
+        )
+
+    protected: list[str] = []
+    seen_protected: set[str] = set()
+    forbid_em_dash = False
+    forbid_coauthored_by = False
+    enable_live_receipt_gate = False
+    live_receipt_path: str | None = None
+    dynamic_flags: list[str] = []
+
+    def _add_dynamic(flag: str) -> None:
+        if flag not in dynamic_flags:
+            dynamic_flags.append(flag)
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("check_live_receipt"):
+                enable_live_receipt_gate = True
+            continue
+
+        names, value_node = _assigned_targets(node)
+        if not names or value_node is None:
+            continue
+
+        for name in names:
+            if name in ("PROTECTED", "PROTECTED_PATHS"):
+                items = _eval_static_iterable(value_node)
+                if items is None:
+                    _add_dynamic("protected_paths")
+                else:
+                    for item in items:
+                        if isinstance(item, str):
+                            cleaned = item.strip()
+                            if cleaned and cleaned not in seen_protected:
+                                seen_protected.add(cleaned)
+                                protected.append(cleaned)
+            elif name == "EM_DASH":
+                em_val = _literal_eval_or_sentinel(value_node)
+                if em_val is _DYNAMIC:
+                    _add_dynamic("forbid_em_dash")
+                elif em_val == "\u2014":
+                    forbid_em_dash = True
+            elif name in ("_COAUTHOR", "COAUTHOR"):
+                coauth_val = _eval_coauthor(value_node)
+                if coauth_val is None:
+                    _add_dynamic("forbid_coauthored_by")
+                elif coauth_val:
+                    forbid_coauthored_by = True
+            elif name == "LIVE_RECEIPT_REL":
+                rel_val = _literal_eval_or_sentinel(value_node)
+                if rel_val is _DYNAMIC:
+                    _add_dynamic("live_receipt_path")
+                elif isinstance(rel_val, str):
+                    cleaned = rel_val.strip()
+                    if cleaned:
+                        live_receipt_path = cleaned
+                        enable_live_receipt_gate = True
+                elif rel_val is not None:
+                    _add_dynamic("live_receipt_path")
+
+    return ClaudeGuardInspection(
+        present=True,
+        protected_paths=tuple(protected),
+        forbid_em_dash=forbid_em_dash,
+        forbid_coauthored_by=forbid_coauthored_by,
+        enable_live_receipt_gate=enable_live_receipt_gate,
+        live_receipt_path=live_receipt_path,
+        dynamic_flags=tuple(dynamic_flags),
+        parse_error=None,
+    )
+
+
 def inspect_repo(
     repo: pathlib.Path, *, corpus: dict[str, Any] | None = None
 ) -> RepoInspection:
@@ -1064,6 +1267,7 @@ def inspect_repo(
         components = [str(c) for c in manifest_obj["components"] if isinstance(c, str)]
 
     gi_info = inspect_gitignore(resolved)
+    claude_guard = inspect_claude_guard(resolved, git_tracked=tracked)
 
     return RepoInspection(
         target=resolved,
@@ -1105,4 +1309,10 @@ def inspect_repo(
         home_path_hits_in_docs=count_home_path_hits_in_docs(resolved),
         code_prefixes=discover_code_prefixes(resolved),
         docs_index_unspeced=extract_unspeced(resolved),
+        roadmap_exempted=custom_docs_chain_exempts_roadmap(resolved, git_tracked=tracked),
+        has_antigravity_hooks=exact_regular_file(
+            resolved, "_agents/hooks.json", git_tracked=tracked
+        ),
+        has_claude_guard=claude_guard.present,
+        claude_guard=claude_guard,
     )

@@ -706,6 +706,611 @@ class TestAdoptEngine(unittest.TestCase):
             self.assertIn(".sdlc/.backup/", (repo_gi / ".gitignore").read_text(encoding="utf-8"))
             self.assertIn("evals/last-results.json", (repo_gi / ".gitignore").read_text(encoding="utf-8"))
 
+    def test_roadmap_skip_and_conflict_vs_emitted_when_exempted_gates_or_force(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pyz = _build_test_payload(root)
+
+            # 1. Un-exempted custom check_docs_chain.py + gates excluded -> skip 00-ROADMAP.md
+            repo = root / "unexempt"
+            repo.mkdir()
+            (repo / "pyproject.toml").write_text('[project]\nname="unexempt"\n', encoding="utf-8")
+            (repo / "scripts").mkdir()
+            (repo / "scripts" / "check_docs_chain.py").write_text("# custom chain\n", encoding="utf-8")
+
+            report = adopt.build_audit_report(repo, payload_source=pyz)
+            roadmap_conflicts = [
+                c for c in report["conflicts"] if c["code"] == "roadmap-incompatible-docs-chain"
+            ]
+            self.assertEqual(len(roadmap_conflicts), 1)
+            self.assertEqual(roadmap_conflicts[0]["severity"], "warning")
+            self.assertEqual(roadmap_conflicts[0]["path"], "docs/plans/00-ROADMAP.md")
+
+            dry_buf = io.StringIO()
+            with redirect_stdout(dry_buf):
+                rc_dry = adopt.run_adopt(repo, dry_run=True, payload_source=pyz)
+            self.assertEqual(rc_dry, 0)
+            self.assertFalse((repo / "docs" / "plans" / "00-ROADMAP.md").exists())
+            self.assertFalse((repo / ".sdlc").exists())
+
+            out_buf = io.StringIO()
+            with redirect_stdout(out_buf):
+                rc = adopt.run_adopt(repo, payload_source=pyz)
+            self.assertEqual(rc, 0)
+            self.assertFalse((repo / "docs" / "plans" / "00-ROADMAP.md").exists())
+            man = manifest.read_manifest(repo)
+            assert man is not None
+            self.assertNotIn("docs/plans/00-ROADMAP.md", man["files"])
+            snaps = list((repo / ".sdlc" / ".backup").glob("*/upstream/docs/plans/00-ROADMAP.md"))
+            self.assertEqual(len(snaps), 1)
+            self.assertIn("[ADVISORY]", out_buf.getvalue())
+            self.assertIn("upstream/docs/plans/00-ROADMAP.md", out_buf.getvalue())
+
+            # Repeat --adopt without gates keeps 00-ROADMAP.md absent and omitted from manifest
+            out2 = io.StringIO()
+            with redirect_stdout(out2):
+                rc2 = adopt.run_adopt(repo, components=["baseline", "surfaces"], payload_source=pyz)
+            self.assertEqual(rc2, 0)
+            self.assertFalse((repo / "docs" / "plans" / "00-ROADMAP.md").exists())
+            man2 = manifest.read_manifest(repo)
+            assert man2 is not None
+            self.assertNotIn("docs/plans/00-ROADMAP.md", man2["files"])
+
+            # 2. Exempted check_docs_chain.py containing "00-ROADMAP.md" -> emitted & no conflict
+            exempt = root / "exempt"
+            exempt.mkdir()
+            (exempt / "pyproject.toml").write_text('[project]\nname="exempt"\n', encoding="utf-8")
+            (exempt / "scripts").mkdir()
+            (exempt / "scripts" / "check_docs_chain.py").write_text(
+                '_SKIP = {"00-ROADMAP.md"}\n', encoding="utf-8"
+            )
+            rep_exempt = adopt.build_audit_report(exempt, payload_source=pyz)
+            self.assertNotIn(
+                "roadmap-incompatible-docs-chain",
+                {c["code"] for c in rep_exempt["conflicts"]},
+            )
+            with redirect_stdout(io.StringIO()):
+                rc_ex = adopt.run_adopt(
+                    exempt, components=["baseline", "surfaces"], payload_source=pyz
+                )
+            self.assertEqual(rc_ex, 0)
+            self.assertTrue((exempt / "docs" / "plans" / "00-ROADMAP.md").is_file())
+
+            # 3. gates included or --force -> emitted & gates-active conflict check omits warning
+            gates_repo = root / "with-gates"
+            gates_repo.mkdir()
+            (gates_repo / "pyproject.toml").write_text('[project]\nname="g"\n', encoding="utf-8")
+            (gates_repo / "scripts").mkdir()
+            (gates_repo / "scripts" / "check_docs_chain.py").write_text("# strict\n", encoding="utf-8")
+            insp_g = adopt.inspect_repo(gates_repo)
+            self.assertNotIn(
+                "roadmap-incompatible-docs-chain",
+                {
+                    c["code"]
+                    for c in adopt._collect_conflicts(
+                        insp_g, ["baseline", "surfaces", "gates"]
+                    )
+                },
+            )
+            with redirect_stdout(io.StringIO()):
+                rc_g = adopt.run_adopt(
+                    gates_repo, components=["baseline", "surfaces", "gates"], payload_source=pyz
+                )
+            self.assertEqual(rc_g, 0)
+            self.assertTrue((gates_repo / "docs" / "plans" / "00-ROADMAP.md").is_file())
+
+            force_repo = root / "forced"
+            force_repo.mkdir()
+            (force_repo / "pyproject.toml").write_text('[project]\nname="f"\n', encoding="utf-8")
+            (force_repo / "scripts").mkdir()
+            (force_repo / "scripts" / "check_docs_chain.py").write_text("# strict\n", encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                rc_f = adopt.run_adopt(
+                    force_repo, components=["baseline", "surfaces"], force=True, payload_source=pyz
+                )
+            self.assertEqual(rc_f, 0)
+            self.assertTrue((force_repo / "docs" / "plans" / "00-ROADMAP.md").is_file())
+
+    def test_agents_hooks_dedup_and_cwd_safe_pretooluse_only_and_idempotency(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pyz = _build_test_payload(root)
+
+            # 1. _render_hooks_for_claude_guard unit contract + malformed JSON fallback
+            rewritten, upstream = update._render_hooks_for_claude_guard(
+                layout="tidy", project_name="Demo", stack="python", payload_source=pyz
+            )
+            assert rewritten is not None and upstream is not None
+            self.assertTrue(rewritten.endswith(b"\n"))
+            parsed = json.loads(rewritten.decode("utf-8"))
+            guard_block = parsed["sdlc-safety-guard"]
+            self.assertIn("PreToolUse", guard_block)
+            self.assertNotIn("Stop", guard_block)
+            self.assertEqual(
+                guard_block["PreToolUse"][0]["hooks"][0]["command"],
+                constants.CLAUDE_GUARD_HOOK_CMD,
+            )
+            self.assertEqual(
+                rewritten.decode("utf-8"),
+                json.dumps(parsed, indent=2) + "\n",
+            )
+            with mock.patch.object(update, "read_packed_file", return_value=b"{not json"):
+                bad_rewritten, bad_up = update._render_hooks_for_claude_guard(
+                    layout="tidy", project_name="Demo", stack="python", payload_source=pyz
+                )
+                self.assertIsNone(bad_rewritten)
+                self.assertEqual(bad_up, b"{not json")
+
+            # 2. _agents/hooks.json existing -> skip .agents/hooks.json + conflict + abort_agents guard
+            dedup = root / "dedup"
+            dedup.mkdir()
+            (dedup / "pyproject.toml").write_text('[project]\nname="dedup"\n', encoding="utf-8")
+            (dedup / "_agents").mkdir()
+            (dedup / "_agents" / "hooks.json").write_text('{"custom": {}}\n', encoding="utf-8")
+            (dedup / ".claude" / "hooks").mkdir(parents=True)
+            (dedup / ".claude" / "hooks" / "guard.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+
+            rep_dedup = adopt.build_audit_report(dedup, payload_source=pyz)
+            dedup_conflicts = [c for c in rep_dedup["conflicts"] if c["code"] == "existing-antigravity-hooks"]
+            self.assertEqual(len(dedup_conflicts), 1)
+            self.assertEqual(dedup_conflicts[0]["severity"], "info")
+            self.assertEqual(dedup_conflicts[0]["path"], "_agents/hooks.json")
+
+            out_dedup = io.StringIO()
+            with redirect_stdout(out_dedup):
+                rc_dedup = adopt.run_adopt(dedup, payload_source=pyz)
+            self.assertEqual(rc_dedup, 0)
+            self.assertFalse((dedup / ".agents" / "hooks.json").exists())
+            man_dedup = manifest.read_manifest(dedup)
+            assert man_dedup is not None
+            self.assertNotIn(".agents/hooks.json", man_dedup["files"])
+            self.assertTrue(list((dedup / ".sdlc" / ".backup").glob("*/upstream/.agents/hooks.json")))
+            self.assertIn("[ADVISORY] Skipped .agents/hooks.json because _agents/hooks.json already exists", out_dedup.getvalue())
+
+            # External ignore + _agents/hooks.json suppresses false [MANUAL MIGRATION] .agents/hooks.json
+            dedup_ext = root / "dedup-ext"
+            dedup_ext.mkdir()
+            _git(dedup_ext, "init", "-q", "-b", "main")
+            (dedup_ext / "pyproject.toml").write_text('[project]\nname="dx"\n', encoding="utf-8")
+            (dedup_ext / "_agents").mkdir()
+            (dedup_ext / "_agents" / "hooks.json").write_text("{}\n", encoding="utf-8")
+            (dedup_ext / ".claude" / "hooks").mkdir(parents=True)
+            (dedup_ext / ".claude" / "hooks" / "guard.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+            ext_ig = root / "dedup-ext-ignore"
+            ext_ig.write_text(".agents/\n", encoding="utf-8")
+            _git(dedup_ext, "config", "core.excludesFile", str(ext_ig))
+            _git(dedup_ext, "add", "--", ".")
+            _git(dedup_ext, "commit", "-q", "-m", "init")
+            out_dx = io.StringIO()
+            with redirect_stdout(out_dx):
+                rc_dx = adopt.run_adopt(dedup_ext, payload_source=pyz)
+            self.assertEqual(rc_dx, 0)
+            self.assertNotIn("[MANUAL MIGRATION] .agents/hooks.json", out_dx.getvalue())
+
+            # 3. Cwd-safe PreToolUse-only .agents/hooks.json execution from root & .agents/ + repeat --adopt idempotency
+            guard_repo = root / "guard-cwd"
+            guard_repo.mkdir()
+            (guard_repo / "pyproject.toml").write_text('[project]\nname="g"\n', encoding="utf-8")
+            (guard_repo / ".claude" / "hooks").mkdir(parents=True)
+            (guard_repo / ".claude" / "hooks" / "guard.py").write_text(
+                "import pathlib, sys\n"
+                "pathlib.Path('guard-ran.txt').write_text('ok', encoding='utf-8')\n"
+                "sys.exit(0)\n",
+                encoding="utf-8",
+            )
+
+            out_g1 = io.StringIO()
+            with redirect_stdout(out_g1):
+                rc_g1 = adopt.run_adopt(guard_repo, payload_source=pyz)
+            self.assertEqual(rc_g1, 0)
+            hooks_bytes = (guard_repo / ".agents" / "hooks.json").read_bytes()
+            self.assertEqual(hooks_bytes, rewritten)
+            cmd = json.loads(hooks_bytes.decode("utf-8"))["sdlc-safety-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+            for cwd_path in (guard_repo, guard_repo / ".agents"):
+                res_cmd = subprocess.run(["sh", "-c", cmd], cwd=str(cwd_path), capture_output=True, text=True, check=False)
+                self.assertEqual(res_cmd.returncode, 0, res_cmd.stderr)
+            self.assertTrue((guard_repo / "guard-ran.txt").is_file())
+            self.assertTrue((guard_repo / ".agents" / "guard-ran.txt").is_file())
+            (guard_repo / "guard-ran.txt").unlink()
+            (guard_repo / ".agents" / "guard-ran.txt").unlink()
+
+            # Repeat --adopt -> UNCHANGED, zero [WARN+SKIP], zero duplicate upstream/.agents/hooks.json
+            before_hooks_snaps = list((guard_repo / ".sdlc" / ".backup").glob("*/upstream/.agents/hooks.json"))
+            self.assertEqual(len(before_hooks_snaps), 1)
+            out_g2 = io.StringIO()
+            with redirect_stdout(out_g2):
+                rc_g2 = adopt.run_adopt(guard_repo, payload_source=pyz)
+            self.assertEqual(rc_g2, 0)
+            self.assertEqual((guard_repo / ".agents" / "hooks.json").read_bytes(), rewritten)
+            self.assertIn("WARN+SKIP      : 0", out_g2.getvalue())
+            self.assertNotIn("[WARN+SKIP]", out_g2.getvalue())
+            self.assertNotIn("[ADVISORY] .agents/hooks.json points to", out_g2.getvalue())
+            after_hooks_snaps = list((guard_repo / ".sdlc" / ".backup").glob("*/upstream/.agents/hooks.json"))
+            self.assertEqual(len(after_hooks_snaps), 1)
+
+            # Customized .agents/hooks.json preserved without --force; upstream snapshot uses rewritten (never agent_guard.py)
+            shutil.rmtree(guard_repo / ".sdlc" / ".backup")
+            custom_hooks = '{"sdlc-safety-guard": {"enabled": false}}\n'
+            (guard_repo / ".agents" / "hooks.json").write_text(custom_hooks, encoding="utf-8")
+            out_cust = io.StringIO()
+            with redirect_stdout(out_cust):
+                rc_cust = adopt.run_adopt(guard_repo, payload_source=pyz)
+            self.assertEqual(rc_cust, 0)
+            self.assertEqual((guard_repo / ".agents" / "hooks.json").read_text(encoding="utf-8"), custom_hooks)
+            self.assertIn("[WARN+SKIP] .agents/hooks.json", out_cust.getvalue())
+            cust_snaps = sorted((guard_repo / ".sdlc" / ".backup").glob("*/upstream/.agents/hooks.json"))
+            self.assertEqual(len(cust_snaps), 1)
+            self.assertEqual(cust_snaps[0].read_bytes(), rewritten)
+            self.assertNotIn("agent_guard.py", cust_snaps[0].read_text(encoding="utf-8"))
+
+            # --force alongside _agents/hooks.json + .claude/hooks/guard.py overwrites with rewritten
+            (dedup / ".agents").mkdir(exist_ok=True)
+            out_force = io.StringIO()
+            with redirect_stdout(out_force):
+                rc_force = adopt.run_adopt(dedup, force=True, payload_source=pyz)
+            self.assertEqual(rc_force, 0)
+            self.assertEqual((dedup / ".agents" / "hooks.json").read_bytes(), rewritten)
+
+    def test_conflicts_mutual_exclusion_and_pointer_and_ast_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pyz = _build_test_payload(root)
+            repo = root / "conflicts-matrix"
+            repo.mkdir()
+            (repo / "pyproject.toml").write_text('[project]\nname="cm"\n', encoding="utf-8")
+            (repo / "scripts").mkdir()
+            (repo / "scripts" / "check_docs_chain.py").write_text("# strict\n", encoding="utf-8")
+            (repo / ".claude" / "hooks").mkdir(parents=True)
+            (repo / ".claude" / "hooks" / "guard.py").write_text(
+                'import os\nPROTECTED = os.environ.get("PROT", "").split(",")\n',
+                encoding="utf-8",
+            )
+            (repo / ".claude" / "skills" / "tdd").mkdir(parents=True)
+            (repo / ".claude" / "skills" / "tdd" / "SKILL.md").write_text("# custom tdd\n", encoding="utf-8")
+            (repo / ".claude" / "skills" / "voice-pipeline").mkdir(parents=True)
+            (repo / ".claude" / "skills" / "voice-pipeline" / "SKILL.md").write_text("# voice\n", encoding="utf-8")
+            (repo / ".claude" / "skills" / ".DS_Store").write_bytes(b"\x00\x00")
+            (repo / "_agents" / "skills" / "legacy-skill").mkdir(parents=True)
+            (repo / "_agents" / "skills" / "legacy-skill" / "SKILL.md").write_text("# legacy\n", encoding="utf-8")
+            (repo / ".claude" / "agents").mkdir(parents=True)
+            # Match upstream verifier content to confirm catalog-agent-replace ignores known_upstream
+            upstream_ver = (REPO_ROOT / ".agents" / "agents" / "verifier.md").read_text(encoding="utf-8")
+            (repo / ".claude" / "agents" / "verifier.md").write_text(upstream_ver, encoding="utf-8")
+            (repo / ".claude" / "agents" / "code-reviewer.md").write_text("# retired\n", encoding="utf-8")
+            (repo / ".claude" / "agents" / "delivery-audit.md").write_text(
+                "---\nname: delivery-audit\n---\nRuns pr review and check_docs_chain checks.\n",
+                encoding="utf-8",
+            )
+            (repo / ".claude" / "agents" / "voice-coach.md").write_text(
+                "---\nname: voice-coach\n---\nDomain prosody coach.\n",
+                encoding="utf-8",
+            )
+            (repo / ".claude" / "agents" / ".DS_Store").write_bytes(b"\x00\x00")
+            (repo / "_agents" / "skills.json").write_text(
+                json.dumps({"entries": [{"path": "./.claude/skills/"}]}), encoding="utf-8"
+            )
+            (repo / "_agents" / "agents.json").write_text("{bad json", encoding="utf-8")
+
+            report = adopt.build_audit_report(repo, payload_source=pyz)
+            by_path: dict[str, list[dict[str, str]]] = {}
+            for item in report["conflicts"]:
+                by_path.setdefault(item["path"], []).append(item)
+
+            self.assertNotIn(".claude/skills/.DS_Store", by_path)
+            self.assertNotIn(".claude/agents/.DS_Store", by_path)
+            self.assertEqual([c["code"] for c in by_path[".claude/skills/tdd"]], ["catalog-skill-replace"])
+            self.assertEqual([c["code"] for c in by_path[".claude/skills/voice-pipeline"]], ["custom-skill"])
+            self.assertEqual([c["code"] for c in by_path["_agents/skills/legacy-skill"]], ["custom-skill"])
+            self.assertEqual([c["code"] for c in by_path[".claude/agents/verifier.md"]], ["catalog-agent-replace"])
+            self.assertEqual(
+                [(c["code"], c["severity"]) for c in by_path[".claude/agents/code-reviewer.md"]],
+                [("retired-sdlc-agent", "warning")],
+            )
+            self.assertEqual(
+                [(c["code"], c["severity"]) for c in by_path[".claude/agents/delivery-audit.md"]],
+                [("custom-agent-sdlc-check", "warning")],
+            )
+            self.assertEqual(
+                [(c["code"], c["severity"]) for c in by_path[".claude/agents/voice-coach.md"]],
+                [("custom-agent", "info")],
+            )
+            self.assertEqual([c["code"] for c in by_path["_agents/skills.json"]], ["redundant-agents-pointer"])
+            self.assertEqual(
+                [(c["code"], c["severity"]) for c in by_path["_agents/agents.json"]],
+                [("invalid-agents-pointer", "warning")],
+            )
+            self.assertEqual(
+                [(c["code"], c["severity"]) for c in by_path[".claude/hooks/guard.py"]],
+                [("guard-ast-dynamic", "info")],
+            )
+            self.assertIn("protected_paths", by_path[".claude/hooks/guard.py"][0]["message"])
+            self.assertIn("dormant-guard-config-deferred", {c["code"] for c in report["conflicts"]})
+            self.assertIn("roadmap-incompatible-docs-chain", {c["code"] for c in report["conflicts"]})
+
+            # Gated codes vanish when "gates" is present in recommended_components
+            insp = adopt.inspect_repo(repo)
+            with_gates = adopt._collect_conflicts(insp, ["baseline", "surfaces", "gates"])
+            with_gates_codes = {c["code"] for c in with_gates}
+            self.assertNotIn("roadmap-incompatible-docs-chain", with_gates_codes)
+            self.assertNotIn("existing-antigravity-hooks", with_gates_codes)
+            self.assertNotIn("dormant-guard-config-deferred", with_gates_codes)
+
+    def test_claude_consolidation_ds_store_symlink_safety_pointers_and_repeat_adopt_nit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pyz = _build_test_payload(root)
+
+            # 1. Full happy-path consolidation + retired removal + bespoke move + _agents/*.json pruning + #62 Nit
+            repo = root / "consolidate"
+            repo.mkdir()
+            (repo / "pyproject.toml").write_text('[project]\nname="cons"\n', encoding="utf-8")
+            (repo / ".claude" / "skills" / "tdd").mkdir(parents=True)
+            (repo / ".claude" / "skills" / "tdd" / "SKILL.md").write_text("# old tdd\n", encoding="utf-8")
+            (repo / ".claude" / "skills" / "voice-pipeline").mkdir(parents=True)
+            (repo / ".claude" / "skills" / "voice-pipeline" / "SKILL.md").write_text("# voice skill\n", encoding="utf-8")
+            (repo / ".claude" / "skills" / ".DS_Store").write_bytes(b"ds")
+            (repo / ".claude" / "agents").mkdir(parents=True)
+            (repo / ".claude" / "agents" / "verifier.md").write_text("# old verifier\n", encoding="utf-8")
+            (repo / ".claude" / "agents" / "code-reviewer.md").write_text("# retired cr\n", encoding="utf-8")
+            (repo / ".claude" / "agents" / "spec-architect.md").write_text("# retired sa\n", encoding="utf-8")
+            (repo / ".claude" / "agents" / "delivery-audit.md").write_text(
+                "---\nname: delivery-audit\n---\nCheck pr review workflow.\n", encoding="utf-8"
+            )
+            (repo / ".claude" / "agents" / "voice-coach.md").write_text(
+                "---\nname: voice-coach\n---\nPure audio domain coach.\n", encoding="utf-8"
+            )
+            (repo / ".claude" / "agents" / ".DS_Store").write_bytes(b"ds")
+            (repo / "_agents" / "rules").mkdir(parents=True)
+            rule_bytes = b"# Keep rule 100% untouched\n"
+            (repo / "_agents" / "rules" / "modular-foundation-boundaries.md").write_bytes(rule_bytes)
+            (repo / "_agents" / "skills.json").write_text(
+                json.dumps({"entries": [{"path": "./.claude/skills/"}, {"path": ".agents/skills"}]}),
+                encoding="utf-8",
+            )
+            (repo / "_agents" / "agents.json").write_text(
+                json.dumps({"entries": [{"path": ".claude/agents"}, {"path": "team/custom-agents"}]}),
+                encoding="utf-8",
+            )
+
+            before = _snap(repo)
+            with redirect_stdout(io.StringIO()):
+                rc_dry = adopt.run_adopt(
+                    repo, components=["baseline", "surfaces"], dry_run=True, payload_source=pyz
+                )
+            self.assertEqual(rc_dry, 0)
+            self.assertEqual(_snap(repo), before)
+
+            out_buf = io.StringIO()
+            with redirect_stdout(out_buf):
+                rc = adopt.run_adopt(repo, components=["baseline", "surfaces"], payload_source=pyz)
+            self.assertEqual(rc, 0)
+            out_txt = out_buf.getvalue()
+
+            # Symlinks created and recorded in manifest["files"]
+            self.assertTrue((repo / ".claude" / "skills").is_symlink())
+            self.assertEqual(os.readlink(repo / ".claude" / "skills"), "../.agents/skills")
+            self.assertTrue((repo / ".claude" / "agents").is_symlink())
+            self.assertEqual(os.readlink(repo / ".claude" / "agents"), "../.agents/agents")
+
+            # Catalog replaced, retired removed, bespoke moved, .DS_Store absent, _agents/rules/* untouched
+            upstream_tdd = (REPO_ROOT / ".agents" / "skills" / "tdd" / "SKILL.md").read_text(encoding="utf-8")
+            self.assertEqual((repo / ".agents" / "skills" / "tdd" / "SKILL.md").read_text(encoding="utf-8"), upstream_tdd)
+            self.assertNotIn("# old verifier", (repo / ".agents" / "agents" / "verifier.md").read_text(encoding="utf-8"))
+            self.assertFalse((repo / ".agents" / "agents" / "code-reviewer.md").exists())
+            self.assertFalse((repo / ".agents" / "agents" / "spec-architect.md").exists())
+            self.assertIn("[REMOVE]", out_txt)
+            self.assertEqual((repo / ".agents" / "skills" / "voice-pipeline" / "SKILL.md").read_text(encoding="utf-8"), "# voice skill\n")
+            self.assertIn("Check pr review workflow.", (repo / ".agents" / "agents" / "delivery-audit.md").read_text(encoding="utf-8"))
+            self.assertIn("Pure audio domain coach.", (repo / ".agents" / "agents" / "voice-coach.md").read_text(encoding="utf-8"))
+            self.assertIn("[ADVISORY]", out_txt)
+            self.assertIn("delivery-audit.md", out_txt)
+            self.assertFalse((repo / ".agents" / "skills" / ".DS_Store").exists())
+            self.assertFalse((repo / ".agents" / "agents" / ".DS_Store").exists())
+            self.assertEqual((repo / "_agents" / "rules" / "modular-foundation-boundaries.md").read_bytes(), rule_bytes)
+
+            # Backups recorded
+            bdirs = list((repo / ".sdlc" / ".backup").iterdir())
+            self.assertTrue(any((b / ".claude" / "skills" / "tdd" / "SKILL.md").is_file() for b in bdirs))
+            self.assertTrue(any((b / ".claude" / "agents" / "verifier.md").is_file() for b in bdirs))
+            self.assertTrue(any((b / ".claude" / "agents" / "code-reviewer.md").is_file() for b in bdirs))
+            self.assertTrue(any((b / "_agents" / "skills.json").is_file() for b in bdirs))
+            self.assertTrue(any((b / "_agents" / "agents.json").is_file() for b in bdirs))
+
+            # Pointer pruning
+            self.assertFalse((repo / "_agents" / "skills.json").exists())
+            agents_ptr = json.loads((repo / "_agents" / "agents.json").read_text(encoding="utf-8"))
+            self.assertEqual(agents_ptr, {"entries": [{"path": "team/custom-agents"}]})
+
+            # Manifest omits bespoke moved files and records symlinks
+            man = manifest.read_manifest(repo)
+            assert man is not None
+            self.assertEqual(
+                man["files"][".claude/skills"],
+                {"ownership": "managed", "symlink_target": "../.agents/skills"},
+            )
+            self.assertEqual(
+                man["files"][".claude/agents"],
+                {"ownership": "managed", "symlink_target": "../.agents/agents"},
+            )
+            self.assertNotIn(".agents/skills/voice-pipeline/SKILL.md", man["files"])
+            self.assertNotIn(".agents/agents/voice-coach.md", man["files"])
+
+            # #62 Nit: repeat --adopt without gates still records .claude/{skills,agents} symlinks in manifest["files"]
+            with redirect_stdout(io.StringIO()):
+                rc_repeat = adopt.run_adopt(repo, components=["baseline", "surfaces"], payload_source=pyz)
+            self.assertEqual(rc_repeat, 0)
+            man_rep = manifest.read_manifest(repo)
+            assert man_rep is not None
+            self.assertEqual(
+                man_rep["files"][".claude/skills"],
+                {"ownership": "managed", "symlink_target": "../.agents/skills"},
+            )
+            self.assertEqual(
+                man_rep["files"][".claude/agents"],
+                {"ownership": "managed", "symlink_target": "../.agents/agents"},
+            )
+
+            # 2. Differing collision --dry-run zero-write, then live backup+preserve + skip pointer prune
+            coll = root / "collision"
+            coll.mkdir()
+            (coll / "pyproject.toml").write_text('[project]\nname="col"\n', encoding="utf-8")
+            (coll / ".claude" / "skills" / "voice-pipeline").mkdir(parents=True)
+            (coll / ".claude" / "skills" / "voice-pipeline" / "SKILL.md").write_text("v1\n", encoding="utf-8")
+            (coll / ".agents" / "skills" / "voice-pipeline").mkdir(parents=True)
+            (coll / ".agents" / "skills" / "voice-pipeline" / "SKILL.md").write_text("v2\n", encoding="utf-8")
+            (coll / "_agents").mkdir()
+            (coll / "_agents" / "skills.json").write_text(
+                json.dumps({"entries": [{"path": ".claude/skills"}]}), encoding="utf-8"
+            )
+            before_col = _snap(coll)
+            with redirect_stdout(io.StringIO()):
+                adopt.run_adopt(coll, components=["baseline", "surfaces"], dry_run=True, payload_source=pyz)
+            self.assertEqual(_snap(coll), before_col)
+            out_col = io.StringIO()
+            with redirect_stdout(out_col):
+                adopt.run_adopt(coll, components=["baseline", "surfaces"], payload_source=pyz)
+            self.assertIn("[MANUAL MIGRATION]", out_col.getvalue())
+            self.assertTrue((coll / ".claude" / "skills").is_dir())
+            self.assertFalse((coll / ".claude" / "skills").is_symlink())
+            self.assertTrue((coll / "_agents" / "skills.json").is_file())
+            self.assertTrue(list((coll / ".sdlc" / ".backup").glob("*/.claude/skills/voice-pipeline/SKILL.md")))
+
+            # 3. Symlink-to-dir safety inside .claude/skills/ + check_write_safety on .agents/agents/ + invalid pointer JSON
+            sym_repo = root / "sym-inside"
+            sym_repo.mkdir()
+            (sym_repo / "pyproject.toml").write_text('[project]\nname="sym"\n', encoding="utf-8")
+            ext_skill = root / "external-skill-target"
+            ext_skill.mkdir()
+            (ext_skill / "SKILL.md").write_text("# external keep intact\n", encoding="utf-8")
+            (sym_repo / ".claude" / "skills").mkdir(parents=True)
+            (sym_repo / ".claude" / "skills" / "linked-skill").symlink_to(ext_skill)
+            (sym_repo / ".claude" / "agents").mkdir(parents=True)
+            (sym_repo / ".claude" / "agents" / "voice-coach.md").write_text("# vc\n", encoding="utf-8")
+            (sym_repo / ".agents" / "agents").mkdir(parents=True)
+            # Case collision inside .agents/agents/ blocks move via check_write_safety
+            (sym_repo / ".agents" / "agents" / "Voice-Coach.md").write_text("# case clash\n", encoding="utf-8")
+            (sym_repo / "_agents").mkdir()
+            (sym_repo / "_agents" / "agents.json").write_text('{"entries": "not-a-list"}\n', encoding="utf-8")
+
+            out_sym = io.StringIO()
+            with redirect_stdout(out_sym):
+                adopt.run_adopt(sym_repo, components=["baseline", "surfaces"], payload_source=pyz)
+            self.assertTrue((ext_skill / "SKILL.md").is_file())
+            self.assertTrue((sym_repo / ".claude" / "skills" / "linked-skill").is_symlink())
+            self.assertFalse((sym_repo / ".claude" / "skills").is_symlink())
+            self.assertFalse((sym_repo / ".claude" / "agents").is_symlink())
+            self.assertTrue((sym_repo / ".claude" / "agents" / "voice-coach.md").is_file())
+            self.assertIn("[MANUAL MIGRATION]", out_sym.getvalue())
+            self.assertEqual(
+                (sym_repo / "_agents" / "agents.json").read_text(encoding="utf-8"),
+                '{"entries": "not-a-list"}\n',
+            )
+
+            # Invalid JSON pointer advisory when agents symlink succeeds
+            bad_ptr = root / "bad-ptr"
+            bad_ptr.mkdir()
+            (bad_ptr / "pyproject.toml").write_text('[project]\nname="bp"\n', encoding="utf-8")
+            (bad_ptr / ".claude" / "skills").mkdir(parents=True)
+            (bad_ptr / "_agents").mkdir()
+            (bad_ptr / "_agents" / "skills.json").write_text("{broken", encoding="utf-8")
+            out_bp = io.StringIO()
+            with redirect_stdout(out_bp):
+                adopt.run_adopt(bad_ptr, components=["baseline", "surfaces"], payload_source=pyz)
+            self.assertTrue((bad_ptr / ".claude" / "skills").is_symlink())
+            self.assertEqual((bad_ptr / "_agents" / "skills.json").read_text(encoding="utf-8"), "{broken")
+            self.assertIn("[ADVISORY] _agents/skills.json is invalid JSON", out_bp.getvalue())
+
+            # 4. abort_agents=True leaves physical .claude/{skills,agents}/ and _agents/skills.json 100% untouched
+            ext_repo = root / "ext-abort"
+            ext_repo.mkdir()
+            _git(ext_repo, "init", "-q", "-b", "main")
+            (ext_repo / "pyproject.toml").write_text('[project]\nname="ea"\n', encoding="utf-8")
+            (ext_repo / ".claude" / "skills" / "voice-pipeline").mkdir(parents=True)
+            (ext_repo / ".claude" / "skills" / "voice-pipeline" / "SKILL.md").write_text("# v\n", encoding="utf-8")
+            (ext_repo / ".claude" / "agents").mkdir(parents=True)
+            (ext_repo / ".claude" / "agents" / "code-reviewer.md").write_text("# r\n", encoding="utf-8")
+            (ext_repo / "_agents").mkdir()
+            ptr_raw = json.dumps({"entries": [{"path": ".claude/skills"}]})
+            (ext_repo / "_agents" / "skills.json").write_text(ptr_raw, encoding="utf-8")
+            ext_file = root / "ext-abort-ignore"
+            ext_file.write_text(".agents/\n", encoding="utf-8")
+            _git(ext_repo, "config", "core.excludesFile", str(ext_file))
+            _git(ext_repo, "add", "--", ".")
+            _git(ext_repo, "commit", "-q", "-m", "init")
+            with redirect_stdout(io.StringIO()):
+                adopt.run_adopt(ext_repo, components=["baseline", "surfaces"], payload_source=pyz)
+            self.assertTrue((ext_repo / ".claude" / "skills" / "voice-pipeline" / "SKILL.md").is_file())
+            self.assertTrue((ext_repo / ".claude" / "agents" / "code-reviewer.md").is_file())
+            self.assertFalse((ext_repo / ".claude" / "skills").is_symlink())
+            self.assertFalse((ext_repo / ".claude" / "agents").is_symlink())
+            self.assertEqual((ext_repo / "_agents" / "skills.json").read_text(encoding="utf-8"), ptr_raw)
+
+    def test_ast_inherited_guard_and_deferred_guard_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pyz = _build_test_payload(root)
+            repo = root / "ast-guard"
+            repo.mkdir()
+            (repo / "pyproject.toml").write_text('[project]\nname="astg"\n', encoding="utf-8")
+            (repo / ".claude" / "hooks").mkdir(parents=True)
+            (repo / ".claude" / "hooks" / "guard.py").write_text(
+                "import re\n"
+                'PROTECTED_PATHS = ["docs/contracts/", "migrations/"]\n'
+                'EM_DASH = "\\u2014"\n'
+                '_COAUTHOR = re.compile(r"co-authored-by\\s*:", re.IGNORECASE)\n'
+                'LIVE_RECEIPT_REL = ".tmp/live-receipt.json"\n',
+                encoding="utf-8",
+            )
+
+            report = adopt.build_audit_report(repo, payload_source=pyz)
+            guard = report["auto_baseline_guard"]
+            self.assertEqual(len(guard), 26)
+            self.assertEqual(guard["protected_paths"], ["docs/contracts/", "migrations/"])
+            self.assertTrue(guard["forbid_em_dash"])
+            self.assertTrue(guard["forbid_coauthored_by"])
+            self.assertTrue(guard["enable_live_receipt_gate"])
+            self.assertEqual(guard["live_receipt_path"], ".tmp/live-receipt.json")
+            self.assertIn(
+                ("dormant-guard-config-deferred", "info", ".sdlc/guard.json"),
+                {(c["code"], c["severity"], c["path"]) for c in report["conflicts"]},
+            )
+
+            # --with-live-gate overrides enable_live_receipt_gate even when absent in guard.py
+            no_live = root / "no-live"
+            no_live.mkdir()
+            (no_live / "pyproject.toml").write_text('[project]\nname="nl"\n', encoding="utf-8")
+            (no_live / ".claude" / "hooks").mkdir(parents=True)
+            (no_live / ".claude" / "hooks" / "guard.py").write_text('EM_DASH = "\\u2014"\n', encoding="utf-8")
+            rep_live = adopt.build_audit_report(no_live, with_live_gate=True, payload_source=pyz)
+            self.assertTrue(rep_live["auto_baseline_guard"]["enable_live_receipt_gate"])
+
+            # Live --adopt without gates defers .sdlc/guard.json to upstream/.sdlc/guard.json and adjusts Next steps
+            out_buf = io.StringIO()
+            with redirect_stdout(out_buf):
+                rc = adopt.run_adopt(repo, payload_source=pyz)
+            self.assertEqual(rc, 0)
+            self.assertFalse((repo / ".sdlc" / "guard.json").exists())
+            man = manifest.read_manifest(repo)
+            assert man is not None
+            self.assertNotIn(".sdlc/guard.json", man["files"])
+            snaps = list((repo / ".sdlc" / ".backup").glob("*/upstream/.sdlc/guard.json"))
+            self.assertEqual(len(snaps), 1)
+            snap_obj = json.loads(snaps[0].read_text(encoding="utf-8"))
+            self.assertEqual(snap_obj["protected_paths"], ["docs/contracts/", "migrations/"])
+            self.assertTrue(snap_obj["forbid_em_dash"])
+            self.assertTrue(snap_obj["forbid_coauthored_by"])
+            self.assertIn("Review preserved .claude/hooks/guard.py (upstream reference in", out_buf.getvalue())
+
+            # With gates included or --force, .sdlc/guard.json IS written at repo root
+            out_g = io.StringIO()
+            with redirect_stdout(out_g):
+                rc_g = adopt.run_adopt(
+                    repo, components=["baseline", "surfaces", "gates"], payload_source=pyz
+                )
+            self.assertEqual(rc_g, 0)
+            self.assertTrue((repo / ".sdlc" / "guard.json").is_file())
+            self.assertIn("1. Review .sdlc/guard.json baseline fields and preserved files.", out_g.getvalue())
+
 
 class TestUpdateEngineSafety(unittest.TestCase):
     def test_update_respects_manifest_components_preserves_custom_verifier_and_guards_apfs_and_scripts(self) -> None:
@@ -928,6 +1533,163 @@ class TestUpdateEngineSafety(unittest.TestCase):
                 check=False,
             ).stdout.strip()
             self.assertEqual(hp_act, ".githooks")
+
+    def test_update_surfaces_without_gates_hooks_dedup_upgrade_and_deferred_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pyz = _build_test_payload(root)
+
+            # 1. Pristine older guard.py .agents/hooks.json upgrades cleanly to PreToolUse-only cwd-safe JSON,
+            #    while un-exempted 00-ROADMAP.md & dormant .sdlc/guard.json stay skipped when gates absent.
+            repo = root / "upd-foreign"
+            repo.mkdir()
+            (repo / "pyproject.toml").write_text('[project]\nname="uf"\n', encoding="utf-8")
+            (repo / "scripts").mkdir()
+            (repo / "scripts" / "check_docs_chain.py").write_text("# strict\n", encoding="utf-8")
+            (repo / ".claude" / "hooks").mkdir(parents=True)
+            (repo / ".claude" / "hooks" / "guard.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+            (repo / ".agents").mkdir()
+            old_hooks = (
+                json.dumps(
+                    {
+                        "sdlc-safety-guard": {
+                            "enabled": True,
+                            "PreToolUse": [
+                                {
+                                    "matcher": "run_command",
+                                    "hooks": [
+                                        {
+                                            "type": "command",
+                                            "command": "python3 ../.claude/hooks/guard.py",
+                                            "timeout": 15,
+                                        }
+                                    ],
+                                }
+                            ],
+                            "Stop": [
+                                {
+                                    "type": "command",
+                                    "command": "python3 ../.claude/hooks/guard.py",
+                                    "timeout": 10,
+                                }
+                            ],
+                        }
+                    },
+                    indent=2,
+                )
+                + "\n"
+            ).encode("utf-8")
+            (repo / ".agents" / "hooks.json").write_bytes(old_hooks)
+            manifest.write_manifest(
+                repo,
+                layout="tidy",
+                project_name="uf",
+                stack="python",
+                components=["baseline", "surfaces"],
+                with_live_gate=False,
+                with_eval_integrity=False,
+                with_ci=False,
+                tools=["antigravity", "claude"],
+                files_map={
+                    ".agents/hooks.json": {
+                        "sha256": adopt.sha256_bytes(old_hooks),
+                        "ownership": "user-owned",
+                    }
+                },
+            )
+
+            rewritten, _ = update._render_hooks_for_claude_guard(
+                layout="tidy", project_name="uf", stack="python", payload_source=pyz
+            )
+            assert rewritten is not None
+
+            out1 = io.StringIO()
+            with redirect_stdout(out1):
+                rc1 = update.run_update(repo, dry_run=False, payload_source=pyz)
+            self.assertEqual(rc1, 0)
+            self.assertIn("[UPDATE] .agents/hooks.json", out1.getvalue())
+            self.assertEqual((repo / ".agents" / "hooks.json").read_bytes(), rewritten)
+            self.assertFalse((repo / "docs" / "plans" / "00-ROADMAP.md").exists())
+            self.assertFalse((repo / ".sdlc" / "guard.json").exists())
+            self.assertTrue(list((repo / ".sdlc" / ".backup").glob("*/upstream/docs/plans/00-ROADMAP.md")))
+            self.assertTrue(list((repo / ".sdlc" / ".backup").glob("*/upstream/.sdlc/guard.json")))
+            man1 = manifest.read_manifest(repo)
+            assert man1 is not None
+            self.assertNotIn("docs/plans/00-ROADMAP.md", man1["files"])
+            self.assertNotIn(".sdlc/guard.json", man1["files"])
+
+            # Repeat --update keeps .agents/hooks.json UNCHANGED and never reverts to agent_guard.py
+            out2 = io.StringIO()
+            with redirect_stdout(out2):
+                rc2 = update.run_update(repo, dry_run=False, payload_source=pyz)
+            self.assertEqual(rc2, 0)
+            self.assertEqual((repo / ".agents" / "hooks.json").read_bytes(), rewritten)
+            self.assertNotIn("[UPDATE] .agents/hooks.json", out2.getvalue())
+            self.assertNotIn("SKIP (user-owned)", out2.getvalue())
+            self.assertIn("UPDATE        : 0", out2.getvalue())
+
+            # 2. Customized .agents/hooks.json preserved (SKIP (user-owned)) and upstream snapshot uses rewritten (never agent_guard.py)
+            custom_hooks = '{"sdlc-safety-guard": {"enabled": true, "PreToolUse": []}}\n'
+            (repo / ".agents" / "hooks.json").write_text(custom_hooks, encoding="utf-8")
+            out3 = io.StringIO()
+            with redirect_stdout(out3):
+                rc3 = update.run_update(repo, dry_run=False, payload_source=pyz)
+            self.assertEqual(rc3, 0)
+            self.assertEqual((repo / ".agents" / "hooks.json").read_text(encoding="utf-8"), custom_hooks)
+            self.assertIn("[SKIP (user-owned)] .agents/hooks.json", out3.getvalue())
+            snaps = sorted((repo / ".sdlc" / ".backup").glob("*/upstream/.agents/hooks.json"))
+            self.assertTrue(any(p.read_bytes() == rewritten for p in snaps))
+            self.assertFalse(any("agent_guard.py" in p.read_text(encoding="utf-8") for p in snaps))
+
+            # 3. _agents/hooks.json deduplication skips creating .agents/hooks.json on --update
+            dedup_upd = root / "upd-dedup"
+            dedup_upd.mkdir()
+            (dedup_upd / "pyproject.toml").write_text('[project]\nname="ud"\n', encoding="utf-8")
+            (dedup_upd / "_agents").mkdir()
+            (dedup_upd / "_agents" / "hooks.json").write_text('{"custom": true}\n', encoding="utf-8")
+            (dedup_upd / ".claude" / "hooks").mkdir(parents=True)
+            (dedup_upd / ".claude" / "hooks" / "guard.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+            manifest.write_manifest(
+                dedup_upd,
+                layout="tidy",
+                project_name="ud",
+                stack="python",
+                components=["baseline", "surfaces"],
+                with_live_gate=False,
+                with_eval_integrity=False,
+                with_ci=False,
+                tools=["antigravity", "claude"],
+            )
+            out4 = io.StringIO()
+            with redirect_stdout(out4):
+                rc4 = update.run_update(dedup_upd, dry_run=False, payload_source=pyz)
+            self.assertEqual(rc4, 0)
+            self.assertFalse((dedup_upd / ".agents" / "hooks.json").exists())
+            self.assertIn("Skipped .agents/hooks.json because _agents/hooks.json already exists", out4.getvalue())
+
+            # 4. --update boundary: RETIRED_SDLC_AGENTS are NOT auto-deleted on --update
+            ret_upd = root / "upd-retired-boundary"
+            ret_upd.mkdir()
+            (ret_upd / "pyproject.toml").write_text('[project]\nname="rb"\n', encoding="utf-8")
+            (ret_upd / ".claude" / "agents").mkdir(parents=True)
+            (ret_upd / ".claude" / "agents" / "code-reviewer.md").write_text(
+                "---\nname: code-reviewer\n---\nKeep during update.\n", encoding="utf-8"
+            )
+            manifest.write_manifest(
+                ret_upd,
+                layout="tidy",
+                project_name="rb",
+                stack="python",
+                components=["baseline", "surfaces"],
+                with_live_gate=False,
+                with_eval_integrity=False,
+                with_ci=False,
+                tools=["antigravity", "claude"],
+            )
+            with redirect_stdout(io.StringIO()):
+                rc5 = update.run_update(ret_upd, dry_run=False, payload_source=pyz)
+            self.assertEqual(rc5, 0)
+            self.assertTrue((ret_upd / ".agents" / "agents" / "code-reviewer.md").is_file())
 
 
 if __name__ == "__main__":
