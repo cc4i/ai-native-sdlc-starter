@@ -1,9 +1,10 @@
 ---
 slug: adopt-foreign-sdlc-polish
 kind: plan
-status: in-progress
+status: shipped
 approved_by: Maintainer
 approved_on: 2026-12-07
+shipped: c80225c
 parent: docs/specs/2026-12-07-adopt-foreign-sdlc-polish-design.md
 ---
 
@@ -221,7 +222,7 @@ This plan delivers all 4 user stories, Scenarios 1.1-4.3, and §3.1-§3.4 contra
      updates `docs/plans/00-ROADMAP.md` and `docs/FEATURE-MAP.md` `Verified against`,
      regenerates `docs/INDEX.md`, and opens/merges the PR via `gh pr merge --merge`. -->
 
-- [ ] **Ship**: Run Stage 5 `pr-review` (`make review-pr` + adversarial diff pass + fresh `verifier`), tick this Ship box, stamp `status: shipped` and `shipped: <impl_sha>` in front matter, update `docs/plans/00-ROADMAP.md` and `docs/FEATURE-MAP.md` `Verified against` stamp, regenerate `docs/INDEX.md`, commit on branch, open PR, and merge via `gh pr merge --merge`.
+- [x] **Ship**: Run Stage 5 `pr-review` (`make review-pr` + adversarial diff pass + fresh `verifier`), tick this Ship box, stamp `status: shipped` and `shipped: <impl_sha>` in front matter, update `docs/plans/00-ROADMAP.md` and `docs/FEATURE-MAP.md` `Verified against` stamp, regenerate `docs/INDEX.md`, commit on branch, open PR, and merge via `gh pr merge --merge`.
 
 ---
 
