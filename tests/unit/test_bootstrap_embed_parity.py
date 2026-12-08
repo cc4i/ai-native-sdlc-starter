@@ -132,6 +132,41 @@ class TestBootstrapEmbedParity(unittest.TestCase):
         self.assertEqual(claude_md.splitlines()[0], "@AGENTS.md")
         self.assertIn("AGENTS.md", dsh_md)
 
+    def test_baseline_and_surfaces_embeds_have_zero_dated_or_roadmap_citations(self) -> None:
+        import re
+
+        from scripts.bootstrap.engine.constants import EMBED_COMPONENT
+
+        citation_re = re.compile(r"docs/(?:specs|plans|intent)/[0-9][0-9A-Za-z._-]*\.md")
+        all_embeds = json.loads(EMBEDS.read_text(encoding="utf-8"))["embeds"]
+        bs_embeds = [e for e in all_embeds if EMBED_COMPONENT.get(e["id"]) in ("baseline", "surfaces")]
+        self.assertEqual(len(bs_embeds), 40)
+
+        _, packed_files = _decoded_zip()
+        for entry in bs_embeds:
+            if entry["id"] == "roadmap":
+                continue
+            src_text = (REPO / entry["source"]).read_text(encoding="utf-8")
+            self.assertEqual(
+                citation_re.findall(src_text),
+                [],
+                f"Source {entry['source']} ({entry['id']}) matched _CITATION",
+            )
+            packed_text = packed_files[f"payload/files/{entry['id']}"].decode("utf-8")
+            self.assertEqual(
+                citation_re.findall(packed_text),
+                [],
+                f"Packed bootstrap.sh embed {entry['id']} matched _CITATION",
+            )
+
+        po_packed = packed_files["payload/files/agent-product-owner"].decode("utf-8")
+        agents_packed = packed_files["payload/files/agents-md"].decode("utf-8")
+        readme_packed = packed_files["payload/files/readme"].decode("utf-8")
+        self.assertIn("00-ROADMAP.md (when present)", po_packed)
+        self.assertIn("00-ROADMAP.md` (when present)", agents_packed)
+        self.assertIn("(docs/plans/README.md)", readme_packed)
+        self.assertIn("(`00-ROADMAP.md` when present)", readme_packed)
+
 
 if __name__ == "__main__":
     unittest.main()

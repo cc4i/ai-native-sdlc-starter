@@ -513,6 +513,68 @@ class TestMultiToolDirectives(unittest.TestCase):
             assert row_match is not None
             self.assertIn("`adopt-sdlc`", row_match.group(0), f"{rel} 6. Maintain missing adopt-sdlc")
 
+        # Spec §3.4.3 / §3.4.5: updated consolidation, triage, pruning, skip, dedup & deferred guard guidance
+        for required_token in (
+            ".claude/skills",
+            ".claude/agents",
+            ".agents/",
+            "_agents/rules/*",
+            "custom-agent-sdlc-check",
+            "_agents/skills.json",
+            "_agents/agents.json",
+            "00-ROADMAP.md",
+            "roadmap-incompatible-docs-chain",
+            "existing-antigravity-hooks",
+            "_agents/hooks.json",
+            "PreToolUse",
+            "dormant-guard-config-deferred",
+            "auto_baseline_guard",
+        ):
+            self.assertIn(
+                required_token,
+                text,
+                f"adopt-sdlc/SKILL.md missing required Spec §3.4.3 token {required_token!r}",
+            )
+        self.assertIn("retired", text.lower())
+        self.assertNotRegex(
+            text,
+            r"docs/(?:specs|plans|intent)/[0-9][0-9A-Za-z._-]*\.md",
+            "adopt-sdlc/SKILL.md must not emit _CITATION paths",
+        )
+        rule10_hits = [
+            v for v in check(self.root_dir) if "rule 10:" in v and "adopt-sdlc/SKILL.md" in v
+        ]
+        self.assertEqual(rule10_hits, [], f"Rule 10 cross-reference violations: {rule10_hits!r}")
+
+    def test_bare_roadmap_citations_in_surfaces_and_templates(self):
+        """product-owner surfaces and templates use bare 00-ROADMAP.md (no docs/plans/00-ROADMAP.md)."""
+        citation_re = re.compile(r"docs/(?:specs|plans|intent)/[0-9][0-9A-Za-z._-]*\.md")
+        po_paths = (
+            ".agents/agents/product-owner.md",
+            ".codex/agents/product-owner.toml",
+            ".github/agents/product-owner.agent.md",
+        )
+        for rel in (*po_paths, "scripts/bootstrap/templates/AGENTS.md", "scripts/bootstrap/templates/README.md"):
+            content = self._read(rel)
+            self.assertNotIn("docs/plans/00-ROADMAP.md", content, f"{rel} still cites full path")
+            self.assertIsNone(
+                citation_re.search(content),
+                f"{rel} must not contain _CITATION-matching path",
+            )
+            self.assertIn("00-ROADMAP.md", content, f"{rel} missing bare 00-ROADMAP.md reference")
+
+        for rel in po_paths:
+            content = self._read(rel)
+            self.assertIn("00-ROADMAP.md (when present)", content, f"{rel} missing description suffix")
+            self.assertIn("`00-ROADMAP.md` (when present)", content, f"{rel} missing body suffix")
+
+        agents_tpl = self._read("scripts/bootstrap/templates/AGENTS.md")
+        self.assertIn("; milestones in `00-ROADMAP.md` (when present).", agents_tpl)
+
+        readme_tpl = self._read("scripts/bootstrap/templates/README.md")
+        self.assertIn("](docs/plans/README.md)", readme_tpl.splitlines()[2])
+        self.assertIn("(`00-ROADMAP.md` when present).", readme_tpl)
+
     def test_polyglot_scaffold_templates(self):
         """Polyglot Makefile, verify.sh, and CI templates exist and honor polyglot contracts."""
         tpl_dir = self.root_dir / "scripts" / "bootstrap" / "templates"

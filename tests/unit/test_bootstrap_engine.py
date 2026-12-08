@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import hashlib
 import io
 import json
@@ -80,6 +81,71 @@ class TestConstants(unittest.TestCase):
                 os.environ.pop("SDLC_BOOTSTRAP_PROG", None)
             else:
                 os.environ["SDLC_BOOTSTRAP_PROG"] = old_prog
+
+    def test_foreign_sdlc_polish_constants(self) -> None:
+        expected_retired = frozenset(
+            {
+                "code-reviewer",
+                "code_reviewer",
+                "pr-reviewer",
+                "pr_reviewer",
+                "reviewer",
+                "security-reviewer",
+                "security_reviewer",
+                "planner",
+                "plan-author",
+                "spec-writer",
+                "spec_writer",
+                "spec-architect",
+                "qa-engineer",
+                "qa_engineer",
+                "test-engineer",
+                "test_engineer",
+                "implementer",
+                "docs-auditor",
+                "docs_auditor",
+                "drift-auditor",
+                "drift_auditor",
+                "release-manager",
+                "release_manager",
+            }
+        )
+        self.assertIsInstance(constants.RETIRED_SDLC_AGENTS, frozenset)
+        self.assertEqual(len(constants.RETIRED_SDLC_AGENTS), 23)
+        self.assertEqual(constants.RETIRED_SDLC_AGENTS, expected_retired)
+        self.assertTrue(constants.CATALOG_AGENTS.isdisjoint(constants.RETIRED_SDLC_AGENTS))
+
+        expected_keywords = (
+            "code review",
+            "pr review",
+            "pull request",
+            "spec review",
+            "plan review",
+            "implementation plan",
+            "sdlc",
+            "docs chain",
+            "docs-chain",
+            "drift report",
+            "drift-report",
+            "adversarial review",
+            "release manager",
+            "roadmap",
+            "00-roadmap",
+            "check_docs_chain",
+            "agent_guard",
+        )
+        self.assertIsInstance(constants.SDLC_AGENT_HINT_KEYWORDS, tuple)
+        self.assertEqual(len(constants.SDLC_AGENT_HINT_KEYWORDS), 17)
+        self.assertEqual(constants.SDLC_AGENT_HINT_KEYWORDS, expected_keywords)
+        self.assertTrue(
+            all(kw == kw.lower() and bool(kw) for kw in constants.SDLC_AGENT_HINT_KEYWORDS)
+        )
+
+        self.assertEqual(
+            constants.CLAUDE_GUARD_HOOK_CMD,
+            "if [ -f .claude/hooks/guard.py ]; then python3 .claude/hooks/guard.py; "
+            "else python3 ../.claude/hooks/guard.py; fi",
+        )
 
 
 class TestCorpus(unittest.TestCase):
@@ -309,6 +375,301 @@ members = [
                 inspect_repo.extract_unspeced(repo),
                 [{"name": "Fallback Item", "path": "pkg/fallback/"}],
             )
+
+    def test_custom_docs_chain_exempts_roadmap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+
+            missing = root / "missing"
+            missing.mkdir()
+            self.assertTrue(inspect_repo.custom_docs_chain_exempts_roadmap(missing))
+
+            sym_repo = root / "symlink-script"
+            sym_repo.mkdir()
+            (sym_repo / "scripts").mkdir()
+            outside = root / "outside_chain.py"
+            outside.write_text("print('no roadmap exemption')\n", encoding="utf-8")
+            (sym_repo / "scripts" / "check_docs_chain.py").symlink_to(outside)
+            self.assertTrue(inspect_repo.custom_docs_chain_exempts_roadmap(sym_repo))
+
+            exempt_repo = root / "exempt"
+            (exempt_repo / "scripts").mkdir(parents=True)
+            exempt_file = exempt_repo / "scripts" / "check_docs_chain.py"
+            exempt_file.write_text(
+                'EXEMPT = {"README.md", "00-ROADMAP.md"}\n', encoding="utf-8"
+            )
+            self.assertTrue(inspect_repo.custom_docs_chain_exempts_roadmap(exempt_repo))
+
+            strict_repo = root / "strict"
+            (strict_repo / "scripts").mkdir(parents=True)
+            (strict_repo / "scripts" / "check_docs_chain.py").write_text(
+                'print("check docs/plans/*.md strictly")\n', encoding="utf-8"
+            )
+            self.assertFalse(inspect_repo.custom_docs_chain_exempts_roadmap(strict_repo))
+
+            # Unreadable regular file must fail closed (False), not assume exemption
+            if hasattr(os, "geteuid") and os.geteuid() != 0:
+                exempt_file.chmod(0o000)
+                try:
+                    self.assertFalse(
+                        inspect_repo.custom_docs_chain_exempts_roadmap(exempt_repo)
+                    )
+                finally:
+                    exempt_file.chmod(0o644)
+            else:
+                with mock.patch.object(
+                    Path, "read_text", side_effect=OSError("unreadable")
+                ):
+                    self.assertFalse(
+                        inspect_repo.custom_docs_chain_exempts_roadmap(exempt_repo)
+                    )
+
+    def test_inspect_claude_guard_static_ast_and_zero_execution(self) -> None:
+        default_guard = inspect_repo.ClaudeGuardInspection()
+        self.assertFalse(default_guard.present)
+        self.assertEqual(default_guard.protected_paths, ())
+        self.assertFalse(default_guard.forbid_em_dash)
+        self.assertFalse(default_guard.forbid_coauthored_by)
+        self.assertFalse(default_guard.enable_live_receipt_gate)
+        self.assertIsNone(default_guard.live_receipt_path)
+        self.assertEqual(default_guard.dynamic_flags, ())
+        self.assertIsNone(default_guard.parse_error)
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            default_guard.present = True  # type: ignore[misc]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+
+            absent = root / "absent"
+            absent.mkdir()
+            self.assertEqual(
+                inspect_repo.inspect_claude_guard(absent),
+                inspect_repo.ClaudeGuardInspection(),
+            )
+
+            sym_repo = root / "symlink-guard"
+            (sym_repo / ".claude" / "hooks").mkdir(parents=True)
+            real_guard = root / "real_guard.py"
+            real_guard.write_text('EM_DASH = "\\u2014"\n', encoding="utf-8")
+            (sym_repo / ".claude" / "hooks" / "guard.py").symlink_to(real_guard)
+            self.assertFalse(inspect_repo.inspect_claude_guard(sym_repo).present)
+
+            repo = root / "static-guard"
+            (repo / ".claude" / "hooks").mkdir(parents=True)
+            marker = root / "SIDE_EFFECT_MARKER"
+            guard_src = (
+                "import re\n"
+                "from pathlib import Path\n"
+                "import nonexistent_third_party_guard_dep\n"
+                f"Path({str(marker)!r}).write_text('EXECUTED', encoding='utf-8')\n"
+                'PROTECTED = ["docs/contracts/", "migrations/", "docs/contracts/", ""]\n'
+                'EM_DASH = "\\u2014"\n'
+                '_COAUTHOR = re.compile(r"co-authored-by\\s*:", re.IGNORECASE)\n'
+                'LIVE_RECEIPT_REL = ".tmp/live-receipt.json"\n'
+            )
+            (repo / ".claude" / "hooks" / "guard.py").write_text(
+                guard_src, encoding="utf-8"
+            )
+            info = inspect_repo.inspect_claude_guard(repo)
+            self.assertFalse(marker.exists())
+            self.assertTrue(info.present)
+            self.assertEqual(info.protected_paths, ("docs/contracts/", "migrations/"))
+            self.assertTrue(info.forbid_em_dash)
+            self.assertTrue(info.forbid_coauthored_by)
+            self.assertTrue(info.enable_live_receipt_gate)
+            self.assertEqual(info.live_receipt_path, ".tmp/live-receipt.json")
+            self.assertEqual(info.dynamic_flags, ())
+            self.assertIsNone(info.parse_error)
+
+    def test_inspect_claude_guard_wrappers_variants_and_async_fn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+
+            repo_wrappers = root / "wrappers"
+            (repo_wrappers / ".claude" / "hooks").mkdir(parents=True)
+            (repo_wrappers / ".claude" / "hooks" / "guard.py").write_text(
+                'PROTECTED_PATHS: frozenset[str] = frozenset(["a/", "b/", "a/"])\n'
+                'COAUTHOR = "Co-Authored-By:"\n'
+                'EM_DASH = "-"\n'
+                'LIVE_RECEIPT_REL = ""\n'
+                "def check_live_receipt_file() -> bool:\n"
+                "    return True\n",
+                encoding="utf-8",
+            )
+            info1 = inspect_repo.inspect_claude_guard(repo_wrappers)
+            self.assertTrue(info1.present)
+            self.assertEqual(info1.protected_paths, ("a/", "b/"))
+            self.assertFalse(info1.forbid_em_dash)
+            self.assertTrue(info1.forbid_coauthored_by)
+            self.assertTrue(info1.enable_live_receipt_gate)
+            self.assertIsNone(info1.live_receipt_path)
+            self.assertEqual(info1.dynamic_flags, ())
+
+            for wrapper_expr, expected in (
+                ('set(("c/", "d/"))', ("c/", "d/")),
+                ('tuple(["e/", "f/"])', ("e/", "f/")),
+                ('list(("g/", "h/"))', ("g/", "h/")),
+                ('{"i/", "j/"}', ("i/", "j/")),
+            ):
+                sub = root / f"wrap_{expected[0].strip('/')}"
+                (sub / ".claude" / "hooks").mkdir(parents=True)
+                (sub / ".claude" / "hooks" / "guard.py").write_text(
+                    f"PROTECTED = {wrapper_expr}\n"
+                    "COAUTHOR = None\n"
+                    "LIVE_RECEIPT_REL = None\n"
+                    "async def check_live_receipt_async() -> None:\n"
+                    "    return None\n",
+                    encoding="utf-8",
+                )
+                sub_info = inspect_repo.inspect_claude_guard(sub)
+                self.assertEqual(sub_info.protected_paths, expected)
+                self.assertFalse(sub_info.forbid_coauthored_by)
+                self.assertTrue(sub_info.enable_live_receipt_gate)
+                self.assertIsNone(sub_info.live_receipt_path)
+                self.assertEqual(sub_info.dynamic_flags, ())
+
+    def test_inspect_claude_guard_dynamic_and_parse_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+
+            dyn = root / "dynamic"
+            (dyn / ".claude" / "hooks").mkdir(parents=True)
+            (dyn / ".claude" / "hooks" / "guard.py").write_text(
+                "import os, re\n"
+                'PROTECTED = os.environ.get("PROT", "").split(",")\n'
+                "EM_DASH = chr(0x2014)\n"
+                '_COAUTHOR = re.compile(os.environ.get("COAUTH", "x"))\n'
+                'LIVE_RECEIPT_REL = os.environ.get("RECEIPT")\n',
+                encoding="utf-8",
+            )
+            dyn_info = inspect_repo.inspect_claude_guard(dyn)
+            self.assertTrue(dyn_info.present)
+            self.assertEqual(dyn_info.protected_paths, ())
+            self.assertFalse(dyn_info.forbid_em_dash)
+            self.assertFalse(dyn_info.forbid_coauthored_by)
+            self.assertFalse(dyn_info.enable_live_receipt_gate)
+            self.assertIsNone(dyn_info.live_receipt_path)
+            self.assertEqual(
+                set(dyn_info.dynamic_flags),
+                {
+                    "protected_paths",
+                    "forbid_em_dash",
+                    "forbid_coauthored_by",
+                    "live_receipt_path",
+                },
+            )
+            self.assertIsNone(dyn_info.parse_error)
+
+            bad_syn = root / "syntax-err"
+            (bad_syn / ".claude" / "hooks").mkdir(parents=True)
+            (bad_syn / ".claude" / "hooks" / "guard.py").write_text(
+                "def broken(:\n    pass\n", encoding="utf-8"
+            )
+            syn_info = inspect_repo.inspect_claude_guard(bad_syn)
+            self.assertTrue(syn_info.present)
+            self.assertEqual(syn_info.dynamic_flags, ("parse_error",))
+            self.assertIsNotNone(syn_info.parse_error)
+            assert syn_info.parse_error is not None
+            self.assertTrue(syn_info.parse_error.startswith("SyntaxError:"))
+
+            bad_utf8 = root / "utf8-err"
+            (bad_utf8 / ".claude" / "hooks").mkdir(parents=True)
+            (bad_utf8 / ".claude" / "hooks" / "guard.py").write_bytes(
+                b"\xff\xfe\x00\x80"
+            )
+            utf8_info = inspect_repo.inspect_claude_guard(bad_utf8)
+            self.assertTrue(utf8_info.present)
+            self.assertEqual(utf8_info.dynamic_flags, ("parse_error",))
+            self.assertIsNotNone(utf8_info.parse_error)
+            assert utf8_info.parse_error is not None
+            self.assertTrue(utf8_info.parse_error.startswith("UnicodeDecodeError:"))
+
+            os_err = root / "os-err"
+            (os_err / ".claude" / "hooks").mkdir(parents=True)
+            unreadable_guard = os_err / ".claude" / "hooks" / "guard.py"
+            unreadable_guard.write_text('EM_DASH = "\\u2014"\n', encoding="utf-8")
+            if hasattr(os, "geteuid") and os.geteuid() != 0:
+                unreadable_guard.chmod(0o000)
+                try:
+                    os_info = inspect_repo.inspect_claude_guard(os_err)
+                finally:
+                    unreadable_guard.chmod(0o644)
+            else:
+                with mock.patch.object(
+                    Path, "read_text", side_effect=OSError("unreadable")
+                ):
+                    os_info = inspect_repo.inspect_claude_guard(os_err)
+            self.assertTrue(os_info.present)
+            self.assertEqual(os_info.dynamic_flags, ("parse_error",))
+            self.assertIsNotNone(os_info.parse_error)
+            assert os_info.parse_error is not None
+            self.assertRegex(os_info.parse_error, r"^(PermissionError|OSError):")
+
+    def test_repo_inspection_defaults_and_inspect_repo_population(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            direct = inspect_repo.RepoInspection(
+                target=root,
+                classification="brownfield",
+                layout="tidy",
+                has_prev_manifest=False,
+                manifest=None,
+                project_name="Demo",
+                stack="python",
+                detected_stacks=["python"],
+                recommended_stack="python",
+                tools=["antigravity", "claude"],
+                with_live_gate=False,
+                with_eval_integrity=False,
+                with_ci=True,
+                components=None,
+                gitignored_agents=False,
+                case_mismatches=[],
+                symlinked_directives={},
+                custom_scripts=[],
+                custom_skills=[],
+                custom_agents=[],
+                existing_ci_workflows=[],
+                existing_makefile=False,
+                existing_hooks_path="",
+                legacy_max_number=-1,
+                inherited_root_stamps=0,
+                agents_md_words=0,
+                home_path_hits_in_docs=0,
+                code_prefixes=["src/"],
+                docs_index_unspeced=[],
+            )
+            self.assertTrue(direct.roadmap_exempted)
+            self.assertFalse(direct.has_antigravity_hooks)
+            self.assertFalse(direct.has_claude_guard)
+            self.assertEqual(direct.claude_guard, inspect_repo.ClaudeGuardInspection())
+
+            foreign = root / "foreign"
+            (foreign / "scripts").mkdir(parents=True)
+            (foreign / "_agents").mkdir()
+            (foreign / ".claude" / "hooks").mkdir(parents=True)
+            (foreign / "scripts" / "check_docs_chain.py").write_text(
+                "def main():\n    return 0\n", encoding="utf-8"
+            )
+            (foreign / "_agents" / "hooks.json").write_text("{}\n", encoding="utf-8")
+            (foreign / ".claude" / "hooks" / "guard.py").write_text(
+                'PROTECTED = ("db/",)\nEM_DASH = "\\u2014"\n', encoding="utf-8"
+            )
+            populated = inspect_repo.inspect_repo(foreign)
+            self.assertFalse(populated.roadmap_exempted)
+            self.assertTrue(populated.has_antigravity_hooks)
+            self.assertTrue(populated.has_claude_guard)
+            self.assertTrue(populated.claude_guard.present)
+            self.assertEqual(populated.claude_guard.protected_paths, ("db/",))
+            self.assertTrue(populated.claude_guard.forbid_em_dash)
+
+            empty = root / "empty"
+            empty.mkdir()
+            clean = inspect_repo.inspect_repo(empty)
+            self.assertTrue(clean.roadmap_exempted)
+            self.assertFalse(clean.has_antigravity_hooks)
+            self.assertFalse(clean.has_claude_guard)
+            self.assertEqual(clean.claude_guard, inspect_repo.ClaudeGuardInspection())
 
 
 class TestEmit(unittest.TestCase):

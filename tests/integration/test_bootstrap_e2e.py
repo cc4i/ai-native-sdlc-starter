@@ -2182,9 +2182,19 @@ class TestBootstrapE2E(unittest.TestCase):
                 ".gitignore": ".agents/\n.claude/*\n!.claude/skills/\n!.claude/agents/\n__pycache__/\n",
                 ".github/workflows/ci.yml": "name: Existing CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
                 "Makefile": "check:\n\techo existing custom make\n",
-                ".claude/hooks/guard.py": "#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n",
+                ".claude/hooks/guard.py": (
+                    "#!/usr/bin/env python3\n"
+                    "import os, pathlib, sys\n"
+                    "if os.environ.get('GUARD_MARKER'):\n"
+                    "    pathlib.Path(os.environ['GUARD_MARKER']).write_text('ok', encoding='utf-8')\n"
+                    "sys.exit(0)\n"
+                ),
                 ".claude/skills/custom-skill/SKILL.md": "---\nname: custom-skill\ndescription: Custom repo skill.\n---\nBody\n",
                 ".claude/agents/verifier.md": "# Team Custom Verifier\n",
+                ".claude/agents/domain-auditor.md": (
+                    "---\nname: domain-auditor\ndescription: Domain telemetry auditor.\ntools: [Read]\nreadonly: true\n---\n"
+                    "Domain telemetry audit body.\n"
+                ),
                 "scripts/check_docs_chain.py": "# custom docs chain checker\nprint('custom docs chain')\n",
                 "scripts/check_agents_md.py": "# custom agents checker\nprint('custom agents')\n",
                 "scripts/generate_docs_index.py": (
@@ -2284,6 +2294,12 @@ class TestBootstrapE2E(unittest.TestCase):
                     conflict,
                 )
                 self.assertIn(conflict["severity"], ("blocker", "warning", "info"))
+            conflict_pairs = {(c["code"], c["path"]) for c in report["conflicts"]}
+            self.assertIn(("roadmap-incompatible-docs-chain", "docs/plans/00-ROADMAP.md"), conflict_pairs)
+            self.assertIn(("dormant-guard-config-deferred", ".sdlc/guard.json"), conflict_pairs)
+            self.assertIn(("catalog-agent-replace", ".claude/agents/verifier.md"), conflict_pairs)
+            self.assertIn(("custom-agent", ".claude/agents/domain-auditor.md"), conflict_pairs)
+            self.assertNotIn(("custom-agent", ".claude/agents/verifier.md"), conflict_pairs)
 
             # --adopt --dry-run writes nothing
             dry = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--adopt", "--dry-run", "--yes"], Path(tmpdir))
@@ -2326,10 +2342,69 @@ class TestBootstrapE2E(unittest.TestCase):
             chk_ign = subprocess.run(["git", "-C", str(target), "check-ignore", "-q", ".agents/hooks.json"], check=False)
             self.assertNotEqual(chk_ign.returncode, 0)
 
-            # .agents/hooks.json wired to ../.claude/hooks/guard.py + upstream snapshot saved
+            # .agents/hooks.json wired to cwd-safe PreToolUse-only .claude/hooks/guard.py + upstream snapshot saved
             hooks_text = (target / ".agents" / "hooks.json").read_text(encoding="utf-8")
             self.assertIn("../.claude/hooks/guard.py", hooks_text)
+            hooks_obj = json.loads(hooks_text)
+            self.assertIn("PreToolUse", hooks_obj["sdlc-safety-guard"])
+            self.assertNotIn("Stop", hooks_obj["sdlc-safety-guard"])
+            hook_cmd = hooks_obj["sdlc-safety-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+            for idx, run_cwd in enumerate((target, target / ".agents")):
+                marker = Path(tmpdir) / f"guard-marker-{idx}.txt"
+                chk_hook = _run(["sh", "-c", hook_cmd], run_cwd, env_extra={"GUARD_MARKER": str(marker)})
+                self.assertEqual(chk_hook.returncode, 0, chk_hook.stderr)
+                self.assertTrue(marker.is_file(), f"guard.py did not run from {run_cwd}")
             self.assertTrue(list((target / ".sdlc" / ".backup").glob("*/upstream/.agents/hooks.json")))
+
+            # Catalog verifier.md replaced after backup; bespoke domain-auditor.md & custom-skill moved intact; symlinks recorded
+            self.assertTrue((target / ".claude" / "skills").is_symlink())
+            self.assertEqual(os.readlink(target / ".claude" / "skills"), "../.agents/skills")
+            self.assertTrue((target / ".claude" / "agents").is_symlink())
+            self.assertEqual(os.readlink(target / ".claude" / "agents"), "../.agents/agents")
+            self.assertEqual(
+                manifest["files"].get(".claude/skills"),
+                {"ownership": "managed", "symlink_target": "../.agents/skills"},
+            )
+            self.assertEqual(
+                manifest["files"].get(".claude/agents"),
+                {"ownership": "managed", "symlink_target": "../.agents/agents"},
+            )
+            self.assertTrue(list((target / ".sdlc" / ".backup").glob("*/.claude/agents/verifier.md")))
+            self.assertNotIn(
+                "# Team Custom Verifier",
+                (target / ".agents" / "agents" / "verifier.md").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                "Domain telemetry audit body.",
+                (target / ".agents" / "agents" / "domain-auditor.md").read_text(encoding="utf-8"),
+            )
+            self.assertTrue((target / ".agents" / "skills" / "custom-skill" / "SKILL.md").is_file())
+
+            # Un-exempted 00-ROADMAP.md skipped & dormant .sdlc/guard.json deferred; emitted surfaces carry zero _CITATION hits
+            self.assertFalse((target / "docs" / "plans" / "00-ROADMAP.md").exists())
+            self.assertNotIn("docs/plans/00-ROADMAP.md", manifest["files"])
+            self.assertTrue(list((target / ".sdlc" / ".backup").glob("*/upstream/docs/plans/00-ROADMAP.md")))
+            self.assertFalse((target / ".sdlc" / "guard.json").exists())
+            self.assertNotIn(".sdlc/guard.json", manifest["files"])
+            self.assertTrue(list((target / ".sdlc" / ".backup").glob("*/upstream/.sdlc/guard.json")))
+            citation_re = re.compile(r"docs/(?:specs|plans|intent)/[0-9][0-9A-Za-z._-]*\.md")
+            for emitted_rel in ("README.md", ".agents/agents/product-owner.md"):
+                emitted_txt = (target / emitted_rel).read_text(encoding="utf-8")
+                self.assertEqual(citation_re.findall(emitted_txt), [], emitted_rel)
+
+            # Repeat --adopt --yes keeps symlinks in manifest["files"], keeps hooks uncorrupted, and keeps skipped files absent
+            repeat_adopt = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--adopt", "--yes"], Path(tmpdir))
+            self.assertEqual(repeat_adopt.returncode, 0, repeat_adopt.stdout + repeat_adopt.stderr)
+            self.assertEqual((target / ".agents" / "hooks.json").read_text(encoding="utf-8"), hooks_text)
+            repeat_man = json.loads((target / ".sdlc" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                repeat_man["files"].get(".claude/skills"),
+                {"ownership": "managed", "symlink_target": "../.agents/skills"},
+            )
+            self.assertEqual(
+                repeat_man["files"].get(".claude/agents"),
+                {"ownership": "managed", "symlink_target": "../.agents/agents"},
+            )
 
             # Subsequent --update --yes skips absent gates/ci cleanly and keeps moved_sdlc_scripts empty (does not rewrite docs/FEATURE-MAP.md)
             _run(["git", "-C", str(target), "add", "--", "."], Path(tmpdir))
@@ -2338,6 +2413,9 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertEqual(upd_after.returncode, 0, upd_after.stdout + upd_after.stderr)
             self.assertFalse((target / ".github" / "workflows" / "sdlc-ci.yml").exists())
             self.assertFalse((target / "docs" / "INDEX.md").exists())
+            self.assertFalse((target / "docs" / "plans" / "00-ROADMAP.md").exists())
+            self.assertFalse((target / ".sdlc" / "guard.json").exists())
+            self.assertEqual((target / ".agents" / "hooks.json").read_text(encoding="utf-8"), hooks_text)
             self.assertEqual(_sha(target / "Makefile"), custom_make_sha)
             self.assertIn("`scripts/check_docs_chain.py`", (target / "docs" / "FEATURE-MAP.md").read_text(encoding="utf-8"))
             self.assertNotIn("`.sdlc/scripts/check_docs_chain.py`", (target / "docs" / "FEATURE-MAP.md").read_text(encoding="utf-8"))
@@ -2665,6 +2743,123 @@ class TestBootstrapE2E(unittest.TestCase):
             self.assertFalse((ext_target / ".claude" / "skills").is_symlink())
             self.assertFalse((ext_target / ".claude" / "agents").exists())
             self.assertFalse((ext_target / ".claude" / "agents").is_symlink())
+
+    def test_adopt_foreign_sdlc_polish_consolidation_hooks_dedup_and_ast_guard_e2e(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            target = root / "polish-foreign"
+            target.mkdir()
+            (target / "pyproject.toml").write_text('[project]\nname = "polish-foreign"\n', encoding="utf-8")
+            for rel, body in {
+                "_agents/hooks.json": '{"custom-hook": {"PreToolUse": []}}\n',
+                "_agents/rules/custom-rule.md": "# Keep rule 100% untouched\n",
+                "_agents/skills.json": json.dumps(
+                    {"entries": [{"path": "./.claude/skills/"}, {"path": ".agents/skills"}]}
+                )
+                + "\n",
+                "_agents/agents.json": json.dumps(
+                    {"entries": [{"path": ".claude/agents"}, {"path": "team/custom-agents"}]}
+                )
+                + "\n",
+                ".claude/hooks/guard.py": (
+                    "import re\n"
+                    'PROTECTED = ("docs/contracts/", "migrations/")\n'
+                    'EM_DASH = "\\u2014"\n'
+                    '_COAUTHOR = re.compile(r"co-authored-by\\s*:", re.IGNORECASE)\n'
+                    'LIVE_RECEIPT_REL = ".tmp/receipt.json"\n'
+                ),
+                ".claude/skills/tdd/SKILL.md": "# Custom old TDD\n",
+                ".claude/skills/voice-pipeline/SKILL.md": "# Voice pipeline\n",
+                ".claude/agents/code-reviewer.md": "# Retired reviewer\n",
+                ".claude/agents/spec-architect.md": "# Retired spec-architect\n",
+                ".claude/agents/delivery-audit.md": "---\nname: delivery-audit\n---\nCheck pr review rules.\n",
+                "scripts/check_docs_chain.py": "# strict docs chain without roadmap\n",
+            }.items():
+                p = target / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body, encoding="utf-8")
+            (target / ".claude" / "skills" / ".DS_Store").write_bytes(b"ds")
+            (target / ".claude" / "agents" / ".DS_Store").write_bytes(b"ds")
+            self._git_init_and_commit(target, "init foreign polish fixture")
+
+            # 1. Audit JSON: AST-inherited 26-key guard + deduplication + retired/hint/pointer conflicts
+            audit = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--adopt", "--audit", "--json"], root)
+            self.assertEqual(audit.returncode, 0, audit.stdout + audit.stderr)
+            report = json.loads(audit.stdout)
+            guard = report["auto_baseline_guard"]
+            self.assertEqual(len(guard), 26)
+            self.assertEqual(guard["protected_paths"], ["docs/contracts/", "migrations/"])
+            self.assertTrue(guard["forbid_em_dash"])
+            self.assertTrue(guard["forbid_coauthored_by"])
+            self.assertTrue(guard["enable_live_receipt_gate"])
+            self.assertEqual(guard["live_receipt_path"], ".tmp/receipt.json")
+            codes = {(c["code"], c["severity"], c["path"]) for c in report["conflicts"]}
+            self.assertIn(("existing-antigravity-hooks", "info", "_agents/hooks.json"), codes)
+            self.assertIn(("roadmap-incompatible-docs-chain", "warning", "docs/plans/00-ROADMAP.md"), codes)
+            self.assertIn(("dormant-guard-config-deferred", "info", ".sdlc/guard.json"), codes)
+            self.assertIn(("catalog-skill-replace", "info", ".claude/skills/tdd"), codes)
+            self.assertIn(("retired-sdlc-agent", "warning", ".claude/agents/code-reviewer.md"), codes)
+            self.assertIn(("custom-agent-sdlc-check", "warning", ".claude/agents/delivery-audit.md"), codes)
+            self.assertIn(("redundant-agents-pointer", "info", "_agents/skills.json"), codes)
+            self.assertIn(("redundant-agents-pointer", "info", "_agents/agents.json"), codes)
+
+            # 2. Apply --adopt --yes: _agents/hooks.json deduplication, .claude consolidation, pointer prune, deferred guard
+            res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--adopt", "--yes"], root)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertFalse((target / ".agents" / "hooks.json").exists())
+            self.assertTrue(list((target / ".sdlc" / ".backup").glob("*/upstream/.agents/hooks.json")))
+            self.assertFalse((target / "docs" / "plans" / "00-ROADMAP.md").exists())
+            self.assertFalse((target / ".sdlc" / "guard.json").exists())
+            guard_snaps = list((target / ".sdlc" / ".backup").glob("*/upstream/.sdlc/guard.json"))
+            self.assertEqual(len(guard_snaps), 1)
+            self.assertEqual(
+                json.loads(guard_snaps[0].read_text(encoding="utf-8"))["protected_paths"],
+                ["docs/contracts/", "migrations/"],
+            )
+            self.assertTrue((target / ".claude" / "skills").is_symlink())
+            self.assertTrue((target / ".claude" / "agents").is_symlink())
+            self.assertFalse((target / ".agents" / "skills" / ".DS_Store").exists())
+            self.assertFalse((target / ".agents" / "agents" / ".DS_Store").exists())
+            self.assertFalse((target / ".agents" / "agents" / "code-reviewer.md").exists())
+            self.assertFalse((target / ".agents" / "agents" / "spec-architect.md").exists())
+            self.assertTrue((target / ".agents" / "skills" / "voice-pipeline" / "SKILL.md").is_file())
+            self.assertTrue((target / ".agents" / "agents" / "delivery-audit.md").is_file())
+            self.assertEqual(
+                (target / "_agents" / "rules" / "custom-rule.md").read_text(encoding="utf-8"),
+                "# Keep rule 100% untouched\n",
+            )
+            self.assertFalse((target / "_agents" / "skills.json").exists())
+            self.assertEqual(
+                json.loads((target / "_agents" / "agents.json").read_text(encoding="utf-8")),
+                {"entries": [{"path": "team/custom-agents"}]},
+            )
+            citation_re = re.compile(r"docs/(?:specs|plans|intent)/[0-9][0-9A-Za-z._-]*\.md")
+            self.assertEqual(citation_re.findall((target / "AGENTS.md").read_text(encoding="utf-8")), [])
+            self.assertEqual(citation_re.findall((target / "README.md").read_text(encoding="utf-8")), [])
+
+            # 3. abort_agents=True protection: physical .claude/{skills,agents}/ and _agents/skills.json stay untouched
+            abort_repo = root / "abort-polish"
+            abort_repo.mkdir()
+            (abort_repo / "pyproject.toml").write_text('[project]\nname = "ab"\n', encoding="utf-8")
+            (abort_repo / ".claude" / "skills" / "voice-pipeline").mkdir(parents=True)
+            (abort_repo / ".claude" / "skills" / "voice-pipeline" / "SKILL.md").write_text("# v\n", encoding="utf-8")
+            (abort_repo / ".claude" / "agents").mkdir(parents=True)
+            (abort_repo / ".claude" / "agents" / "code-reviewer.md").write_text("# r\n", encoding="utf-8")
+            (abort_repo / "_agents").mkdir()
+            (abort_repo / "_agents" / "skills.json").write_text(
+                json.dumps({"entries": [{"path": ".claude/skills"}]}), encoding="utf-8"
+            )
+            ext_ig = root / "abort-excludes"
+            ext_ig.write_text(".agents/\n", encoding="utf-8")
+            self._git_init_and_commit(abort_repo, "init abort polish")
+            _run(["git", "-C", str(abort_repo), "config", "core.excludesFile", str(ext_ig)], abort_repo)
+            abort_res = _run(["bash", str(BOOTSTRAP_ROOT), str(abort_repo), "--adopt", "--yes"], root)
+            self.assertEqual(abort_res.returncode, 0, abort_res.stdout + abort_res.stderr)
+            self.assertTrue((abort_repo / ".claude" / "skills" / "voice-pipeline" / "SKILL.md").is_file())
+            self.assertTrue((abort_repo / ".claude" / "agents" / "code-reviewer.md").is_file())
+            self.assertFalse((abort_repo / ".claude" / "skills").is_symlink())
+            self.assertFalse((abort_repo / ".claude" / "agents").is_symlink())
+            self.assertTrue((abort_repo / "_agents" / "skills.json").is_file())
 
 
 if __name__ == "__main__":

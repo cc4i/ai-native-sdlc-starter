@@ -47,6 +47,56 @@ CATALOG_SKILLS: frozenset[str] = frozenset(
 CATALOG_AGENTS: frozenset[str] = frozenset(
     {"product-owner", "architect", "engineer", "verifier"}
 )
+RETIRED_SDLC_AGENTS: frozenset[str] = frozenset(
+    {
+        "code-reviewer",
+        "code_reviewer",
+        "pr-reviewer",
+        "pr_reviewer",
+        "reviewer",
+        "security-reviewer",
+        "security_reviewer",
+        "planner",
+        "plan-author",
+        "spec-writer",
+        "spec_writer",
+        "spec-architect",
+        "qa-engineer",
+        "qa_engineer",
+        "test-engineer",
+        "test_engineer",
+        "implementer",
+        "docs-auditor",
+        "docs_auditor",
+        "drift-auditor",
+        "drift_auditor",
+        "release-manager",
+        "release_manager",
+    }
+)
+SDLC_AGENT_HINT_KEYWORDS: tuple[str, ...] = (
+    "code review",
+    "pr review",
+    "pull request",
+    "spec review",
+    "plan review",
+    "implementation plan",
+    "sdlc",
+    "docs chain",
+    "docs-chain",
+    "drift report",
+    "drift-report",
+    "adversarial review",
+    "release manager",
+    "roadmap",
+    "00-roadmap",
+    "check_docs_chain",
+    "agent_guard",
+)
+CLAUDE_GUARD_HOOK_CMD = (
+    "if [ -f .claude/hooks/guard.py ]; then python3 .claude/hooks/guard.py;"
+    " else python3 ../.claude/hooks/guard.py; fi"
+)
 
 DEFAULT_CODE_PREFIXES: tuple[str, ...] = (
     "src/",

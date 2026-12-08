@@ -18,6 +18,7 @@ from typing import Any, Sequence
 
 from .constants import (
     CATALOG_SKILLS,
+    CLAUDE_GUARD_HOOK_CMD,
     DIRECTIVE_AND_LIVING_DOCS,
     JSON_CONFIG_SET,
     LAYOUT_CONFIG_MOVES,
@@ -48,6 +49,7 @@ from .emit import (
     safe_write_bytes,
 )
 from .inspect_repo import (
+    custom_docs_chain_exempts_roadmap,
     detect_legacy_max_number,
     exact_regular_file,
     git_ls_files,
@@ -337,12 +339,30 @@ def _render_hooks_for_claude_guard(
     raw = read_packed_file(entry, payload_source)
     reps = build_layout_replacements(layout=layout, project_name=project_name, stack=stack)
     upstream = render_embed_bytes(raw, replacements=reps)
-    upstream_text = upstream.decode("utf-8")
-    rewritten_text = (
-        upstream_text.replace("../.sdlc/scripts/agent_guard.py", "../.claude/hooks/guard.py")
-        .replace("../scripts/agent_guard.py", "../.claude/hooks/guard.py")
-    )
-    return rewritten_text.encode("utf-8"), upstream
+    try:
+        data = json.loads(upstream.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, upstream
+    if not isinstance(data, dict):
+        return None, upstream
+    for section_obj in data.values():
+        if not isinstance(section_obj, dict):
+            continue
+        section_obj.pop("Stop", None)
+        pre_list = section_obj.get("PreToolUse")
+        if not isinstance(pre_list, list):
+            continue
+        for matcher_block in pre_list:
+            if not isinstance(matcher_block, dict):
+                continue
+            hooks = matcher_block.get("hooks")
+            if not isinstance(hooks, list):
+                continue
+            for hook_entry in hooks:
+                if isinstance(hook_entry, dict) and "command" in hook_entry:
+                    hook_entry["command"] = CLAUDE_GUARD_HOOK_CMD
+    rewritten = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+    return rewritten, upstream
 
 
 def _handle_surfaces_without_gates_hooks(
@@ -362,42 +382,11 @@ def _handle_surfaces_without_gates_hooks(
 ) -> tuple[list[tuple[str, pathlib.Path]], pathlib.Path | None]:
     """Adapt staged hook configs when ``gates`` is omitted and ``agent_guard.py`` is absent."""
     has_claude_guard = exact_regular_file(target, ".claude/hooks/guard.py")
+    has_antigravity_hooks = exact_regular_file(target, "_agents/hooks.json")
     out: list[tuple[str, pathlib.Path]] = []
     temp_dir_path: pathlib.Path | None = None
 
-    for rel, src_path in staged_files:
-        if rel not in (".agents/hooks.json", ".claude/settings.json"):
-            out.append((rel, src_path))
-            continue
-
-        exists_on_disk = (target / rel).exists() or (target / rel).is_symlink()
-        if exists_on_disk and not force:
-            out.append((rel, src_path))
-            continue
-
-        if rel == ".agents/hooks.json" and has_claude_guard:
-            rewritten, upstream = _render_hooks_for_claude_guard(
-                layout=layout,
-                project_name=project_name,
-                stack=stack,
-                payload_source=payload_source,
-            )
-            if rewritten is not None and upstream is not None:
-                if temp_dir_path is None:
-                    temp_dir_path = pathlib.Path(tempfile.mkdtemp(prefix="sdlc-hooks-"))
-                rewritten_file = temp_dir_path / "hooks.json"
-                upstream_file = temp_dir_path / "upstream_hooks.json"
-                rewritten_file.write_bytes(rewritten)
-                upstream_file.write_bytes(upstream)
-                out.append((rel, rewritten_file))
-                upstream_sha = sha256_bytes(upstream)
-                upstream_copies.append((rel, upstream_file, upstream_sha))
-                advisories.append(
-                    "[ADVISORY] .agents/hooks.json points to existing ../.claude/hooks/guard.py; "
-                    f"merge upstream hook rules from __UPSTREAM_REF__:{rel}"
-                )
-                continue
-
+    def _defer_advisory(rel: str) -> None:
         advisories.append(
             f"[ADVISORY] Deferred {rel} because 'gates' component is excluded and no "
             + (
@@ -406,6 +395,66 @@ def _handle_surfaces_without_gates_hooks(
                 else "agent_guard.py or .claude/hooks/guard.py exists."
             )
         )
+
+    for rel, src_path in staged_files:
+        if rel not in (".agents/hooks.json", ".claude/settings.json"):
+            out.append((rel, src_path))
+            continue
+
+        exists_on_disk = (target / rel).exists() or (target / rel).is_symlink()
+        if rel == ".agents/hooks.json":
+            if has_antigravity_hooks and not force:
+                if temp_dir_path is None:
+                    temp_dir_path = pathlib.Path(tempfile.mkdtemp(prefix="sdlc-hooks-"))
+                upstream_bytes = src_path.read_bytes()
+                upstream_file = temp_dir_path / "upstream_hooks.json"
+                upstream_file.write_bytes(upstream_bytes)
+                upstream_copies.append((rel, upstream_file, sha256_bytes(upstream_bytes)))
+                advisories.append(
+                    "[ADVISORY] Skipped .agents/hooks.json because _agents/hooks.json already exists; "
+                    f"merge upstream hook rules from __UPSTREAM_REF__:{rel}"
+                )
+                continue
+
+            if has_claude_guard:
+                rewritten, upstream = _render_hooks_for_claude_guard(
+                    layout=layout,
+                    project_name=project_name,
+                    stack=stack,
+                    payload_source=payload_source,
+                )
+                if rewritten is None or upstream is None:
+                    _defer_advisory(rel)
+                    continue
+                if temp_dir_path is None:
+                    temp_dir_path = pathlib.Path(tempfile.mkdtemp(prefix="sdlc-hooks-"))
+                rewritten_file = temp_dir_path / "hooks.json"
+                rewritten_file.write_bytes(rewritten)
+                if not exists_on_disk or force:
+                    upstream_file = temp_dir_path / "upstream_hooks.json"
+                    upstream_file.write_bytes(upstream)
+                    out.append((rel, rewritten_file))
+                    upstream_copies.append((rel, upstream_file, sha256_bytes(upstream)))
+                    advisories.append(
+                        "[ADVISORY] .agents/hooks.json points to .claude/hooks/guard.py "
+                        "(PreToolUse only, cwd-safe); "
+                        f"merge upstream hook rules from __UPSTREAM_REF__:{rel}"
+                    )
+                else:
+                    out.append((rel, rewritten_file))
+                continue
+
+            if exists_on_disk and not force:
+                out.append((rel, src_path))
+                continue
+            _defer_advisory(rel)
+            continue
+
+        # rel == ".claude/settings.json"
+        if exists_on_disk and not force:
+            out.append((rel, src_path))
+            continue
+        _defer_advisory(rel)
     return out, temp_dir_path
 
 
@@ -954,6 +1003,33 @@ def _execute_update(
                     src_bytes = src_path.read_bytes()
                     src_sha = sha256_bytes(src_bytes)
                     dst_bytes = _read_effective_bytes(rel)
+
+                    if dst_bytes is None and "gates" not in active_set and not force:
+                        exists_or_sym = dst_path.exists() or dst_path.is_symlink()
+                        if (
+                            rel == "docs/plans/00-ROADMAP.md"
+                            and not exists_or_sym
+                            and not custom_docs_chain_exempts_roadmap(target, git_tracked=tracked)
+                        ):
+                            upstream_copies.append((rel, src_path, src_sha))
+                            upstream_copy_rels.add(rel)
+                            advisories.append(
+                                f"[ADVISORY] Skipped {rel} because 'gates' is excluded and "
+                                f"scripts/check_docs_chain.py does not exempt it; template saved in __UPSTREAM_REF__:{rel}"
+                            )
+                            continue
+                        if (
+                            rel in (".sdlc/guard.json", "sdlc-guard.json")
+                            and not exists_or_sym
+                            and exact_regular_file(target, ".claude/hooks/guard.py", git_tracked=tracked)
+                        ):
+                            upstream_copies.append((rel, src_path, src_sha))
+                            upstream_copy_rels.add(rel)
+                            advisories.append(
+                                f"[ADVISORY] Omitted dormant {rel} because 'gates' is excluded and "
+                                f".claude/hooks/guard.py is active; reference baseline saved in __UPSTREAM_REF__:{rel}"
+                            )
+                            continue
 
                     if dst_bytes is None:
                         safety = check_write_safety(
