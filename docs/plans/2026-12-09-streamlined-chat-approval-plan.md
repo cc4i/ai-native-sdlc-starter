@@ -110,7 +110,7 @@ parent: docs/specs/2026-12-09-streamlined-chat-approval-design.md
 
 ### Execution Group 4: Commit & Corpus Sync
 - [x] **Step 4.1**: Stage explicit modified/new paths (never `git add -A`) and commit the implementation on `feat/streamlined-chat-approval` (triggers `.githooks/pre-commit`).
-- [ ] **Step 4.2**: Run `python3 scripts/build_bootstrap.py refresh-corpus && python3 scripts/build_bootstrap.py build` to record updated release template hashes in `scripts/bootstrap/corpus.json` and repack `bootstrap.sh`, tick all Build checkboxes above, run `make verify && make eval`, and commit the refreshed corpus and plan updates.
+- [x] **Step 4.2**: Run `python3 scripts/build_bootstrap.py refresh-corpus && python3 scripts/build_bootstrap.py build` to record updated release template hashes in `scripts/bootstrap/corpus.json` and repack `bootstrap.sh`, tick all Build checkboxes above, run `make verify && make eval`, and commit the refreshed corpus and plan updates.
 
 ### Execution Group 5: Ship (Stage 5, `pr-review` only)
 - [ ] **Ship**: `pr-review` ticks this box, updates `docs/plans/00-ROADMAP.md` with the milestone row and implementation SHA, stamps `status: shipped` and `shipped: <sha>` in the same edit on `feat/streamlined-chat-approval`, opens the PR, and merges with `gh pr merge --merge`. The engineer never ticks it.
@@ -131,9 +131,9 @@ parent: docs/specs/2026-12-09-streamlined-chat-approval-design.md
 
 ## 5. Proof of Correctness & Harness
 
-- [ ] **Command**: `make verify` exits code 0.
-- [ ] **Command**: `make eval` exits code 0.
-- [ ] **Command**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits code 0.
-- [ ] **Command**: `python3 scripts/agent_surfaces.py check && python3 scripts/build_bootstrap.py --check` exits code 0.
-- [ ] **Unit & Integration Tests**: Updated directive/adopt/bootstrap E2E tests and new `tests/unit/test_agent_guard.py` default-config promotion regression test pass without skips.
-- [ ] **Zero Anti-Shortcuts**: No `TODO`, `FIXME`, skipped tests, or weakened guards.
+- [x] **Command**: `make verify` exits code 0.
+- [x] **Command**: `make eval` exits code 0.
+- [x] **Command**: `python3 scripts/check_docs_chain.py --require-plan-for-code --base main` exits code 0.
+- [x] **Command**: `python3 scripts/agent_surfaces.py check && python3 scripts/build_bootstrap.py --check` exits code 0.
+- [x] **Unit & Integration Tests**: Updated directive/adopt/bootstrap E2E tests and new `tests/unit/test_agent_guard.py` default-config promotion regression test pass without skips.
+- [x] **Zero Anti-Shortcuts**: No `TODO`, `FIXME`, skipped tests, or weakened guards.
