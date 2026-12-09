@@ -1,6 +1,6 @@
 # AI-Native SDLC Starter Feature Map
 
-**Verified against `c80225c` (2026-12-08).**
+**Verified against `be2653a` (2026-12-09).**
 
 Current user-facing and developer-facing surface of `project-start`. `scripts/check_feature_map.py` enforces that branches modifying surface paths defined in `sdlc-surface.json` update this file (or supply a `Feature-map: none - <reason>` git commit trailer).
 

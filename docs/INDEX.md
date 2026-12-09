@@ -137,7 +137,7 @@ No design spec (`parent: none`).
 |---|---|---|---|
 | [2026-12-09-streamlined-chat-approval-intent.md](intent/2026-12-09-streamlined-chat-approval-intent.md) | intent | accepted | - |
 | [2026-12-09-streamlined-chat-approval-design.md](specs/2026-12-09-streamlined-chat-approval-design.md) | spec | approved | - |
-| [2026-12-09-streamlined-chat-approval-plan.md](plans/2026-12-09-streamlined-chat-approval-plan.md) | plan | in-progress | - |
+| [2026-12-09-streamlined-chat-approval-plan.md](plans/2026-12-09-streamlined-chat-approval-plan.md) | plan | shipped | be2653a |
 
 ## tidy-sdlc-layout-and-updater
 

@@ -1,9 +1,10 @@
 ---
 slug: streamlined-chat-approval
 kind: plan
-status: in-progress
+status: shipped
 approved_by: Maintainer
 approved_on: 2026-12-09
+shipped: be2653a
 parent: docs/specs/2026-12-09-streamlined-chat-approval-design.md
 ---
 
@@ -113,7 +114,7 @@ parent: docs/specs/2026-12-09-streamlined-chat-approval-design.md
 - [x] **Step 4.2**: Run `python3 scripts/build_bootstrap.py refresh-corpus && python3 scripts/build_bootstrap.py build` to record updated release template hashes in `scripts/bootstrap/corpus.json` and repack `bootstrap.sh`, tick all Build checkboxes above, run `make verify && make eval`, and commit the refreshed corpus and plan updates.
 
 ### Execution Group 5: Ship (Stage 5, `pr-review` only)
-- [ ] **Ship**: `pr-review` ticks this box, updates `docs/plans/00-ROADMAP.md` with the milestone row and implementation SHA, stamps `status: shipped` and `shipped: <sha>` in the same edit on `feat/streamlined-chat-approval`, opens the PR, and merges with `gh pr merge --merge`. The engineer never ticks it.
+- [x] **Ship**: `pr-review` ticks this box, updates `docs/plans/00-ROADMAP.md` with the milestone row and implementation SHA, stamps `status: shipped` and `shipped: <sha>` in the same edit on `feat/streamlined-chat-approval`, opens the PR, and merges with `gh pr merge --merge`. The engineer never ticks it.
 
 ---
 
