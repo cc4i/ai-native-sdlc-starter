@@ -1235,10 +1235,7 @@ def _execute_update(
                                 if legacy_max >= 0 and guard_obj.get("legacy_max_number", -1) < legacy_max:
                                     guard_obj["legacy_max_number"] = legacy_max
                                     guard_changed = True
-                                if (
-                                    guard_obj.get("require_approval_stamp") is True
-                                    and guard_obj.get("approval_stamp_since") == ""
-                                ):
+                                if guard_obj.get("approval_stamp_since") == "":
                                     guard_obj["approval_stamp_since"] = (
                                         dt.date.today() + dt.timedelta(days=1)
                                     ).isoformat()

@@ -332,6 +332,8 @@ class TestAdoptEngine(unittest.TestCase):
             guard = report["auto_baseline_guard"]
             tomorrow = (dt.date.today() + dt.timedelta(days=1)).isoformat()
             self.assertEqual(len(guard), 26)
+            self.assertIs(guard["block_self_promotion"], False)
+            self.assertIs(guard["require_approval_stamp"], False)
             self.assertEqual(guard["approval_stamp_since"], tomorrow)
             self.assertEqual(guard["spec_mermaid_since"], tomorrow)
             self.assertEqual(guard["spec_alternatives_since"], tomorrow)
@@ -1265,6 +1267,8 @@ class TestAdoptEngine(unittest.TestCase):
             report = adopt.build_audit_report(repo, payload_source=pyz)
             guard = report["auto_baseline_guard"]
             self.assertEqual(len(guard), 26)
+            self.assertIs(guard["block_self_promotion"], False)
+            self.assertIs(guard["require_approval_stamp"], False)
             self.assertEqual(guard["protected_paths"], ["docs/contracts/", "migrations/"])
             self.assertTrue(guard["forbid_em_dash"])
             self.assertTrue(guard["forbid_coauthored_by"])

@@ -1983,8 +1983,8 @@ class TestBootstrapE2E(unittest.TestCase):
             res = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--stack=python", "--yes"], Path(tmpdir))
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             guard_cfg = json.loads((target / ".sdlc" / "guard.json").read_text(encoding="utf-8"))
-            self.assertIs(guard_cfg.get("block_self_promotion"), True)
-            self.assertIs(guard_cfg.get("require_approval_stamp"), True)
+            self.assertIs(guard_cfg.get("block_self_promotion"), False)
+            self.assertIs(guard_cfg.get("require_approval_stamp"), False)
             self.assertEqual(guard_cfg.get("approval_stamp_since"), "")
             self.assertIs(guard_cfg.get("enable_stop_gate"), True)
 
@@ -2020,6 +2020,8 @@ class TestBootstrapE2E(unittest.TestCase):
             upd = _run(["bash", str(BOOTSTRAP_ROOT), str(target), "--update", "--yes"], Path(tmpdir))
             self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
             guard_cfg = json.loads((target / ".sdlc" / "guard.json").read_text(encoding="utf-8"))
+            self.assertIs(guard_cfg.get("block_self_promotion"), False)
+            self.assertIs(guard_cfg.get("require_approval_stamp"), False)
             self.assertEqual(guard_cfg.get("approval_stamp_since"), tomorrow_str)
 
             chk = _run(["python3", ".sdlc/scripts/check_docs_chain.py"], target)

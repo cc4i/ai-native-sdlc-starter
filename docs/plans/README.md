@@ -4,7 +4,7 @@ This directory houses all Stage 2b implementation plans and the release roadmap.
 
 ## 🎯 Rules
 1. **Plan Before Code**: Never implement non-trivial code changes without an approved plan in `docs/plans/`.
-2. **Hard Pause Before Implementation**: A newly written plan stops at `status: draft` until the user explicitly approves it (`status: approved`) and it is promoted to `status: in-progress`. Never write code in the same turn that drafts the plan. On approval, the front matter gains `approved_by` and `approved_on` (AGENTS.md rule 2), validated by `check_docs_chain.py` when `require_approval_stamp` is on.
+2. **Hard Pause Before Implementation**: A newly written plan stops at `status: draft` until the user approves it in chat ("yes", "ok", "looks good", etc.) and the agent flips `status: approved` (or `status: in-progress`). Never write code in the same turn that drafts the plan. Stamps (`approved_by`, `approved_on`) are optional unless `require_approval_stamp: true` is enabled (AGENTS.md rule 2).
 3. **Micro-Stepped Tasks**: Break work into small, atomic execution groups with explicit `Red -> Green -> Refactor` TDD steps.
 4. **Traceability & YAML Front Matter**: Every new plan carries YAML front matter (`slug`, `kind: plan`, `status`, `parent`) pointing to a valid `docs/specs/` file. `scripts/check_docs_chain.py` enforces the status state machine (`draft -> approved -> in-progress -> shipped` with reachable `shipped: <sha>`).
 5. **Spec-Amendment-on-Removal**: Removing, renaming, or retiring an existing user-facing feature, CLI command, API endpoint, or invariant requires amending the parent spec first (marking the retired behavior with `status: superseded` or explicit removal criteria) before executing the deletion plan.

@@ -131,6 +131,14 @@ No design spec (`parent: none`).
 | [2026-12-04-stack-native-scaffolds-and-dx-design.md](specs/2026-12-04-stack-native-scaffolds-and-dx-design.md) | spec | approved | - |
 | [2026-12-04-stack-native-scaffolds-and-dx-plan.md](plans/2026-12-04-stack-native-scaffolds-and-dx-plan.md) | plan | shipped | 326761d |
 
+## streamlined-chat-approval
+
+| Artifact | Kind | Status | Shipped |
+|---|---|---|---|
+| [2026-12-09-streamlined-chat-approval-intent.md](intent/2026-12-09-streamlined-chat-approval-intent.md) | intent | accepted | - |
+| [2026-12-09-streamlined-chat-approval-design.md](specs/2026-12-09-streamlined-chat-approval-design.md) | spec | approved | - |
+| [2026-12-09-streamlined-chat-approval-plan.md](plans/2026-12-09-streamlined-chat-approval-plan.md) | plan | in-progress | - |
+
 ## tidy-sdlc-layout-and-updater
 
 | Artifact | Kind | Status | Shipped |

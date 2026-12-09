@@ -16,7 +16,7 @@
   "require_plan_before_code": true,
   "require_design_confirm": true,
   "block_self_promotion": false,
-  "require_approval_stamp": true,
+  "require_approval_stamp": false,
   "approval_stamp_since": "2026-12-05",
   "enable_stop_gate": true,
   "enforce_plan_file_boundary": false,

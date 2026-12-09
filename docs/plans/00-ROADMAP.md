@@ -65,7 +65,7 @@ This roadmap tracks all active and planned milestones for the repository across 
 
 ## 📊 Artifact Status State Machine
 
-YAML front matter `status:` is the source of truth; `scripts/check_docs_chain.py` enforces it and only a human sets `accepted` / `approved`:
+YAML front matter `status:` is the source of truth; `scripts/check_docs_chain.py` enforces it and only a human decides `accepted` / `approved`:
 ```
 intent: proposed ──► accepted | rejected | superseded
 spec:   draft ──► approved ──► superseded
