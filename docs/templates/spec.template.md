@@ -2,8 +2,6 @@
 slug: [feature-slug]
 kind: spec
 status: draft
-# approved_by: <human name>  (set with status: approved, only on explicit human instruction)
-# approved_on: YYYY-MM-DD
 ---
 
 # Spec: [Feature / Improvement Name]
@@ -143,5 +141,5 @@ sequenceDiagram
 ## 7. Adversarial Review & Sign-Off
 
 - **Spec Gate Verdict**: [ ] PASSED by `adversarial-review` (stateless Goldfish review; bounded max 2 passes)
-- **Sign-off**: [ ] Approved by <approved_by> on <approved_on> (mirrors front matter)
+- **Approval**: Controlled by YAML front matter `status: approved` (AGENTS.md rule 2)
 - **Ready for Stage 2b (Plan)**: `docs/plans/YYYY-MM-DD-[feature-slug]-plan.md` (multi-phase work: `-phase-N.md`)

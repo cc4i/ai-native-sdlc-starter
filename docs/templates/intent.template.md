@@ -58,5 +58,5 @@ status: proposed
 ---
 
 ## 6. Approval & Handover
-- **Product Owner Review**: [ ] Approved by @username on YYYY-MM-DD
+- **Acceptance**: Controlled by YAML front matter `status: accepted` (AGENTS.md rule 2)
 - **Ready for Stage 2a (Spec)**: `docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md`

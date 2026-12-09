@@ -18,7 +18,7 @@ Use this skill when a user or team member brings an idea, problem, bug, or incid
    - Which edge cases and data flows could break it?
 3. **Synthesize**: Fill every template section. Record unresolved items under `## 5. Open Questions & Assumptions`; never invent answers.
 4. **Index**: regenerate `docs/INDEX.md` with `python3 scripts/generate_docs_index.py`; `make verify` fails while the index is stale.
-5. **Handoff**: Ask the human to review and accept the intent (`status: accepted`). Only then move to Stage 2a (`spec-architect`).
+5. **Handoff**: Ask the human to review and accept the intent. On any clear affirmative reply ("yes", "ok", "looks good", etc.), set `status: accepted` (AGENTS.md rule 2) and move to Stage 2a (`spec-architect`).
 
 ## Do NOT use when
 - An intent for this slug is already `accepted` (→ `spec-architect`).

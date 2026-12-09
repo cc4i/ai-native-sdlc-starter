@@ -1633,6 +1633,68 @@ class TestAgentGuard(unittest.TestCase):
         self.assertEqual(res["decision"], "deny", res)
         self.assertIn("cannot self-promote existing design spec", res["reason"])
 
+    def test_streamlined_default_unstamped_promotion_allowed_and_draft_code_blocked(self):
+        t = datetime.date.today().isoformat()
+        (self.repo / "sdlc-guard.json").write_text(
+            json.dumps(
+                {
+                    "block_self_promotion": False,
+                    "require_approval_stamp": False,
+                    "require_design_confirm": True,
+                    "require_plan_before_code": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+        (self.repo / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs" / "plans").mkdir(parents=True, exist_ok=True)
+        spec_path = self.repo / "docs" / "specs" / f"{t}-x-design.md"
+        plan_path = self.repo / "docs" / "plans" / f"{t}-x-plan.md"
+        draft_spec = "---\nslug: x\nkind: spec\nstatus: draft\n---\n# X\n"
+        approved_spec = "---\nslug: x\nkind: spec\nstatus: approved\n---\n# X\n"
+        draft_plan = f"---\nslug: x\nkind: plan\nstatus: draft\nparent: docs/specs/{t}-x-design.md\n---\n- [ ] Task\n"
+        approved_plan = f"---\nslug: x\nkind: plan\nstatus: approved\nparent: docs/specs/{t}-x-design.md\n---\n- [ ] Task\n"
+        spec_path.write_text(draft_spec, encoding="utf-8")
+        plan_path.write_text(draft_plan, encoding="utf-8")
+
+        src_write = {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(self.repo / "src" / "app.py"), "Content": "x = 1\n"},
+            }
+        }
+        res_draft_spec = evaluate_pre_tool_use(src_write, repo_root=self.repo)
+        self.assertEqual(res_draft_spec["decision"], "deny", res_draft_spec)
+        self.assertIn("sits at `status: draft`", res_draft_spec["reason"])
+
+        def _promo_payloads(target_path: Path, approved_text: str):
+            return [
+                ("write_file", {"toolCall": {"name": "write_file", "args": {"Path": str(target_path), "Content": approved_text}}}),
+                ("Write", {"tool_name": "Write", "tool_input": {"file_path": str(target_path), "content": approved_text}}),
+                ("Edit", {"tool_name": "Edit", "tool_input": {"file_path": str(target_path), "old_string": "status: draft", "new_string": "status: approved"}}),
+                ("edit_file", {"toolCall": {"name": "edit_file", "args": {"Path": str(target_path), "Target": "status: draft", "Replacement": "status: approved"}}}),
+                ("replace_file_content", {"toolCall": {"name": "replace_file_content", "args": {"TargetFile": str(target_path), "TargetContent": "status: draft", "ReplacementContent": "status: approved"}}}),
+            ]
+
+        for label, payload in _promo_payloads(spec_path, approved_spec):
+            with self.subTest(spec_promo=label):
+                res = evaluate_pre_tool_use(payload, repo_root=self.repo)
+                self.assertEqual(res["decision"], "allow", res)
+
+        spec_path.write_text(approved_spec, encoding="utf-8")
+        res_draft_plan = evaluate_pre_tool_use(src_write, repo_root=self.repo)
+        self.assertEqual(res_draft_plan["decision"], "deny", res_draft_plan)
+        self.assertIn("sits at `status: draft`", res_draft_plan["reason"])
+
+        for label, payload in _promo_payloads(plan_path, approved_plan):
+            with self.subTest(plan_promo=label):
+                res = evaluate_pre_tool_use(payload, repo_root=self.repo)
+                self.assertEqual(res["decision"], "allow", res)
+
+        plan_path.write_text(approved_plan, encoding="utf-8")
+        res_allowed = evaluate_pre_tool_use(src_write, repo_root=self.repo)
+        self.assertEqual(res_allowed["decision"], "allow", res_allowed)
+
     def test_restorative_plan_parent_none_allows_code_edit(self):
         t = datetime.date.today().isoformat()
         (self.repo / "docs" / "plans").mkdir(parents=True, exist_ok=True)

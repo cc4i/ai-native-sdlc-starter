@@ -315,11 +315,13 @@ class TestMultiToolDirectives(unittest.TestCase):
             self.assertIn(name, overlay)
 
     def test_rule2_human_instructed_approval_text(self):
-        """AGENTS.md rule 2 requires explicit human approval and an approval stamp."""
+        """AGENTS.md rule 2 allows affirmative chat approval and status-only flips."""
         agents_md = self._read("AGENTS.md")
-        self.assertIn("approved_by: <human name>", agents_md)
-        self.assertIn("approved_on: <YYYY-MM-DD>", agents_md)
-        self.assertIn('"ok", "looks good", "continue", and silence are not approval', agents_md)
+        self.assertIn('such as "yes", "y", "ok", "looks good"', agents_md)
+        self.assertIn("Flip only the `status` field", agents_md)
+        self.assertIn("unless `require_approval_stamp: true`", agents_md)
+        self.assertIn("With `block_self_promotion: true`", agents_md)
+        self.assertNotIn('"ok", "looks good", "continue", and silence are not approval', agents_md)
 
     def test_engineer_never_stamps_shipped(self):
         """Engineer leaves Ship unticked and hands off to pr-review; never stamps shipped."""
@@ -329,14 +331,11 @@ class TestMultiToolDirectives(unittest.TestCase):
         self.assertIn("Leave the plan's Ship (Stage 5) box unticked", engineer)
         self.assertIn("hand off to `pr-review`", engineer)
 
-    def test_plan_template_has_ship_group_and_stamp_comments(self):
-        """plan.template.md ends Section 3 with a single-box Ship group and has stamp comments."""
+    def test_plan_template_has_ship_group_and_no_default_stamp_comments(self):
+        """plan.template.md ends Section 3 with a single-box Ship group and omits stamp comments."""
         tpl = self._read("docs/templates/plan.template.md")
-        self.assertIn(
-            "# approved_by: <human name>  (set with status: approved, only on explicit human instruction)",
-            tpl,
-        )
-        self.assertIn("# approved_on: YYYY-MM-DD", tpl)
+        self.assertNotIn("# approved_by:", tpl)
+        self.assertNotIn("# approved_on:", tpl)
         heading = "### Execution Group 4: Ship (Stage 5, `pr-review` only)"
         self.assertIn(heading, tpl)
         sec3_tail = tpl.split(heading, 1)[1].split("\n## 4.", 1)[0]
@@ -344,17 +343,19 @@ class TestMultiToolDirectives(unittest.TestCase):
         self.assertEqual(len(boxes), 1, f"Expected 1 box under Ship group, got {boxes!r}")
         self.assertTrue(boxes[0].startswith("- [ ] "))
 
-    def test_spec_template_sign_off_mirrors_front_matter(self):
-        """spec.template.md has stamp comments and matching §7 sign-off line."""
-        tpl = self._read("docs/templates/spec.template.md")
+    def test_spec_and_intent_templates_use_status_only_approval(self):
+        """spec.template.md and intent.template.md use YAML status without stamp wording."""
+        spec_tpl = self._read("docs/templates/spec.template.md")
+        self.assertNotIn("# approved_by:", spec_tpl)
+        self.assertNotIn("# approved_on:", spec_tpl)
         self.assertIn(
-            "# approved_by: <human name>  (set with status: approved, only on explicit human instruction)",
-            tpl,
+            "- **Approval**: Controlled by YAML front matter `status: approved` (AGENTS.md rule 2)",
+            spec_tpl,
         )
-        self.assertIn("# approved_on: YYYY-MM-DD", tpl)
+        intent_tpl = self._read("docs/templates/intent.template.md")
         self.assertIn(
-            "- **Sign-off**: [ ] Approved by <approved_by> on <approved_on> (mirrors front matter)",
-            tpl,
+            "- **Acceptance**: Controlled by YAML front matter `status: accepted` (AGENTS.md rule 2)",
+            intent_tpl,
         )
 
     def test_pr_review_stamps_shipped_with_ship_box(self):

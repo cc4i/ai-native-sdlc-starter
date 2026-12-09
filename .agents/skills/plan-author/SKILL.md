@@ -14,7 +14,7 @@ Use this skill after the human promotes a spec to `status: approved`. Invoke it 
 4. **Zero-Decision Rule**: settle every name, schema, route, flag, and library choice in the plan. If a choice cannot be made, stop and escalate instead of deferring it to the implementer.
 5. **Execution Groups**: sequential groups of `Red -> Green -> Refactor/Verify` steps small enough to finish and verify independently. Each Build group ends with `make verify`. The last group is always the Ship (Stage 5) group with exactly one unticked box.
 6. **Risk Matrix & Proof**: list risks with mitigations and the exact commands that prove completion (`make verify`, `make eval`, `python3 scripts/check_docs_chain.py --require-plan-for-code --base main`).
-7. **Review & Hard Confirm**: run the `adversarial-review` skill (plan pass), apply fixes, regenerate `docs/INDEX.md` with `python3 scripts/generate_docs_index.py`, then ask the human to approve. On explicit approval, set `status: approved`, `approved_by`, and `approved_on` in one edit (AGENTS.md rule 2).
+7. **Review & Hard Confirm**: run the `adversarial-review` skill (plan pass), apply fixes, regenerate `docs/INDEX.md` with `python3 scripts/generate_docs_index.py`, then ask the human to approve. On any clear affirmative reply ("yes", "ok", "looks good", etc.), flip `status: draft` to `status: approved` (AGENTS.md rule 2; add `approved_by`/`approved_on` only if `require_approval_stamp: true`).
 
 ## Do NOT use when
 - The parent spec is `draft` or missing, unless `bug-fix` classified the work as restorative (`parent: none`) (→ `spec-architect`).

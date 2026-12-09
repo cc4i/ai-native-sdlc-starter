@@ -2,8 +2,6 @@
 slug: [feature-slug]
 kind: plan
 status: draft
-# approved_by: <human name>  (set with status: approved, only on explicit human instruction)
-# approved_on: YYYY-MM-DD
 parent: docs/specs/[YYYY-MM-DD]-[feature-slug]-design.md
 ---
 

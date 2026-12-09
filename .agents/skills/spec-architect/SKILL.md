@@ -21,7 +21,7 @@ Use this skill to convert `docs/intent/YYYY-MM-DD-[feature-slug]-intent.md` into
 4. **Zero-Decision Readiness & Save**:
    - Resolve schema, route, and edge-case choices inside the spec so downstream plans obey the Zero-Decision Rule.
    - Format strictly using `docs/templates/spec.template.md` and save to `docs/specs/YYYY-MM-DD-[feature-slug]-design.md` with YAML front matter (`status: draft`).
-5. **Review & Hard Confirm**: Run the `adversarial-review` skill (or the `verifier` subagent) on the draft, apply fixes, regenerate `docs/INDEX.md` with `python3 scripts/generate_docs_index.py`, then ask the human to approve. On explicit approval, set `status: approved`, `approved_by`, and `approved_on` in one edit (AGENTS.md rule 2) and tick the §7 Sign-off line with the same name and date. Plans and code edits stay blocked while any spec is `draft`.
+5. **Review & Hard Confirm**: Run the `adversarial-review` skill (or the `verifier` subagent) on the draft, apply fixes, regenerate `docs/INDEX.md` with `python3 scripts/generate_docs_index.py`, then ask the human to approve. On any clear affirmative reply ("yes", "ok", "looks good", etc.), flip `status: draft` to `status: approved` (AGENTS.md rule 2; add `approved_by`/`approved_on` only if `require_approval_stamp: true`). Plans and code edits stay blocked while any spec is `draft`.
 
 ## Do NOT use when
 - The intent is not `accepted` (→ `intent-capture`).
